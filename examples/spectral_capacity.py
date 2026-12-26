@@ -11,11 +11,10 @@ import json
 from pathlib import Path
 
 import numpy as np
-from scipy.signal import stft
-
 from notes import SpectralTone
 from notes.ears import load, spectral_profile
 from notes.engine import RenderContext, Voice, write_wav
+from scipy.signal import stft
 
 
 def rms(x: np.ndarray) -> float:
