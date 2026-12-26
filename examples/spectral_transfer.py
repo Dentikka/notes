@@ -12,6 +12,7 @@ from notes.ears import load
 from notes.ears.note_profile import profile_note
 from notes.engine import RenderContext, Voice, build_instrument, write_wav
 from scipy.signal import stft
+from spectral_capacity import analysis_band
 
 
 def rms(x):
@@ -38,6 +39,8 @@ def transfer(cases, output: Path):
                     amplitude_policy=item.get('amplitude_policy', 'power'))
         start = case['analysis_start']
         prefix = load(path, sr=sr, start=start, end=start+.9).mean(0)
+        cutoff = case.get('analysis_highpass_hz')
+        prefix = analysis_band(prefix, sr, cutoff, case['f0_prior'])
         measured = profile_note(prefix, sr, case['f0_prior'], harmonics=2,
                                 partial_mode='tracked', analysis_window=.12)
         if not measured.frequency_supported or abs(1200*np.log2(measured.f0/case['f0_prior'])) > 50:
@@ -45,6 +48,7 @@ def transfer(cases, output: Path):
             continue
         # All profiles were loaded and frozen before full-reference evaluation.
         reference = load(path, sr=sr, start=start, end=start+4.).mean(0)
+        reference = analysis_band(reference, sr, cutoff, case['f0_prior'])
         target = reference*.02/rms(reference[4410:13230])
         instruments = {label: SpectralTone(profile=profile) for label, profile in profiles.items()}
         instruments.update({label: build_instrument(spec) for label, spec in case.get('baselines', {}).items()})
@@ -64,6 +68,11 @@ def transfer(cases, output: Path):
                    'source_pitch': profile.pitch if profile is not None else None,
                    'target_pitch': case['pitch'], 'velocity': velocity,
                    'preview_gain_db': float(20*np.log10(preview_gain)), 'windows': {}}
+            row['analysis_highpass_hz'] = cutoff
+            row['preview_is_analysis_filtered'] = False
+            if cutoff is not None:
+                audio = analysis_band(audio, sr, cutoff, case['f0_prior'])
+                audio *= .02/rms(audio[4410:13230])
             for name, a, b in [('attack', 0., .14), ('early', .14, .8), ('late', 2., 3.)]:
                 sl = slice(round(a*sr), round(b*sr))
                 if len(reference) < sl.stop or rms(target[sl]) < .02*10**(-45/20):
