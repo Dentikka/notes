@@ -14,6 +14,7 @@ from notes.engine.effects import (
     GuitarAmp,
     Reverb,
     Room,
+    SpectralGuide,
 )
 from notes.engine.instruments import (
     FM,
@@ -89,6 +90,7 @@ __all__ = [
     "Pluck",
     "RockKit",
     "SpectralBank",
+    "SpectralGuide",
     "SpectralProfile",
     "SpectralTone",
     "Reverb",

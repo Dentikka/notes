@@ -4,6 +4,8 @@ from notes.engine.effects.body import Body
 from notes.engine.effects.dynamics import Compressor
 from notes.engine.effects.room import Room
 from notes.engine.effects.space import Chorus, Delay, Reverb
+from notes.engine.effects.spectral_guide import SpectralGuide
 from notes.engine.effects.tone import EQ, Cabinet, Drive, Filter, GuitarAmp
 
-__all__ = ["EQ", "Body", "Cabinet", "Chorus", "Compressor", "Delay", "Drive", "Filter", "GuitarAmp", "Reverb", "Room"]
+__all__ = ["EQ", "Body", "Cabinet", "Chorus", "Compressor", "Delay", "Drive", "Filter", "GuitarAmp", "Reverb",
+           "Room", "SpectralGuide"]

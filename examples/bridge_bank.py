@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
-from notes import ElectricGuitar, Note, Rest, Song, SpectralBank, SpectralTone, Track, cat
+from notes import ElectricGuitar, Note, Rest, Song, SpectralBank, SpectralGuide, SpectralTone, Track, cat
 from notes.ears import MertEar, load, spectral_profile
 from notes.ears.note_profile import profile_note
 from notes.engine import RenderContext, Voice, build_instrument, write_wav
@@ -53,7 +53,7 @@ def bridge():
                           pickup_position=.06, pickup_width=.04, pickup_q=.7)
 
 
-def sources(bank, v, seed, *, detail=False):
+def sources(bank, v, seed, *, detail=False, guided=False):
     from reference_rock_guitar import cabinet_correction
 
     ctx = RenderContext(SR, 60)
@@ -62,9 +62,21 @@ def sources(bank, v, seed, *, detail=False):
     for fx in guitar.inserts():
         wave = fx.process(wave[None], ctx).mean(0)
     yield 'amp', wave
+    amp = wave
     for fx in cabinet_correction():
         wave = fx.process(wave[None], ctx).mean(0)
     yield 'corrected', wave
+    if guided:
+        guide = bank.voice(v, ctx, np.random.default_rng(seed))
+        for fx in bank.inserts():
+            guide = fx.process(guide[None], ctx).mean(0)
+        yield 'bank', guide
+        if len(guide) < len(wave):
+            guide = np.pad(guide, (0, len(wave)-len(guide)))
+        effect = SpectralGuide(bank=bank)
+        for label, carrier in [('guided', amp), ('corrected_guided', wave)]:
+            yield label, effect.process(carrier[None], ctx, guide=guide[None, :len(carrier)])[0]
+        return
     row = min(range(len(bank.velocities)), key=lambda i: abs(bank.velocities[i]-v.vel))
     anchor = min(bank.layers[row], key=lambda p: abs(p.pitch-v.pitch))
     nearest = SpectralTone(profile=anchor, level=bank.level, velocity_power=bank.velocity_power)
@@ -96,7 +108,7 @@ def features(x, ear):
     return spectra, edge, ear.embed_audio(x, SR) if ear else None
 
 
-def evaluate(cases, bank, output, ear=None, *, detail=False):
+def evaluate(cases, bank, output, ear=None, *, detail=False, guided=False):
     output.mkdir(parents=True, exist_ok=True)
     rows = []
     for i, case in enumerate(cases):
@@ -115,7 +127,7 @@ def evaluate(cases, bank, output, ear=None, *, detail=False):
         v = Voice(measured.f0, case['pitch'], len(x)/SR, case['velocity'], {'string': case['string']})
         ref = normalized(x)
         signals = {}
-        for label, wave in sources(bank, v, case.get('seed', 271), detail=detail):
+        for label, wave in sources(bank, v, case.get('seed', 271), detail=detail, guided=guided):
             y = normalized(wave)
             signals[label] = y
             gain = min(1., .89/max(float(abs(y).max()), 1e-12))
@@ -138,7 +150,7 @@ def evaluate(cases, bank, output, ear=None, *, detail=False):
     (output/'scores.json').write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
 
 
-def demo(instrument):
+def demo(instrument, effects=()):
     # Original single-note line, same events and accent pattern on both voices.
     def pick(pitch, beats, vel, string):
         return Note(pitch, beats, vel).param(string=string)
@@ -153,14 +165,18 @@ def demo(instrument):
         pick(57, .5, .62, 3), pick(55, .5, .48, 3),
         pick(52, .75, .72, 4), pick(50, .25, .49, 4), pick(48, .5, .68, 5),
         pick(45, 2.25, .82, 5).vibrato(.1, 4.7, .31), Rest(.25))
-    return Song(Track('lead', instrument)(phrase), bpm=92, loudness=-24, seed=271,
+    return Song(Track('lead', instrument, fx=effects)(phrase), bpm=92, loudness=-24, seed=271,
                 title='Copper arc', sample_rate=SR)
 
 
 if __name__ == '__notes__':
     # The notes render CLI loads this file with the __notes__ run name.
     path = os.environ.get('NOTES_BRIDGE_BANK')
-    song = demo(build_instrument(json.loads(Path(path).read_text())) if path else bridge())
+    bank = build_instrument(json.loads(Path(path).read_text())) if path else None
+    if bank and os.environ.get('NOTES_BRIDGE_GUIDE') == '1':
+        song = demo(bridge(), (SpectralGuide(bank=bank),))
+    else:
+        song = demo(bank or bridge())
 
 
 if __name__ == '__main__':
@@ -169,7 +185,9 @@ if __name__ == '__main__':
     parser.add_argument('bank', type=Path)
     parser.add_argument('--evaluate', type=Path, help='output directory, skips fitting')
     parser.add_argument('--checkpoint', type=Path, help='optional local MERT checkpoint')
-    parser.add_argument('--detail', action='store_true', help='compare output filtering and unison')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--detail', action='store_true', help='compare output filtering and unison')
+    modes.add_argument('--guided', action='store_true', help='compare guided and ordinary amp chains')
     args = parser.parse_args()
     cases = json.loads(args.manifest.read_text())
     if args.evaluate:
@@ -182,6 +200,6 @@ if __name__ == '__main__':
         spec = json.loads(args.bank.read_text())
         if spec.get('type') != 'spectral_bank':
             raise ValueError('expected a spectral bank')
-        evaluate(cases, build_instrument(spec), args.evaluate, ear, detail=args.detail)
+        evaluate(cases, build_instrument(spec), args.evaluate, ear, detail=args.detail, guided=args.guided)
     else:
         fit(cases, args.bank)
