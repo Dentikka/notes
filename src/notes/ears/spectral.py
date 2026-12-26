@@ -36,10 +36,11 @@ def spectral_profile(audio: np.ndarray, sr: int, expected_hz: float, *, pitch: f
         if not np.isfinite(normalize_rms) or normalize_rms <= 0:
             raise ValueError('normalize_rms must be positive or None')
         x = x*(normalize_rms/level)
-    measured = profile_note(x, sr, expected_hz, harmonics=harmonics, partial_mode='tracked', analysis_window=.12)
+    measured = profile_note(x, sr, expected_hz, harmonics=max(2, harmonics),
+                            partial_mode='tracked', analysis_window=.12)
     if not measured.frequency_supported:
         raise ValueError('spectral analysis could not support the intended fundamental')
-    frequencies = np.unique(np.r_[measured.f0, measured.partial_hz[1:]])
+    frequencies = np.unique(np.r_[measured.f0, measured.partial_hz[1:harmonics]])
     end = len(x)/sr-.05
     knots = np.array([0., .008, .02, .05, .1, .2, .4, .8, 1.6, 3.2, 5., 7., 9., 11., 13.])
     knots = np.r_[knots[knots < end], end]
