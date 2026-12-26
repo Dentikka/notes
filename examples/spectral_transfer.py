@@ -56,6 +56,8 @@ def transfer(cases, output: Path):
             profile = profiles.get(label)
             velocity = .7 if profile is not None else case.get('velocity', .7)
             seed = case.get('seed', 271)
+            if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+                raise ValueError('seed must be a nonnegative integer')
             ctx = RenderContext(sr, 60)
             audio = instrument.voice(
                 Voice(measured.f0, case['pitch'], len(reference)/sr, velocity, {}),

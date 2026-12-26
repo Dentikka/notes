@@ -2,7 +2,11 @@ import copy
 import runpy
 from pathlib import Path
 
+import numpy as np
 import pytest
+from notes import Note, Song, Track
+from notes.engine import build_instrument, render_score
+from notes.ir import Score
 
 
 def proposal_function(monkeypatch):
@@ -44,3 +48,20 @@ def test_decay_initializer_refuses_changed_losses_and_misaligned_rows(monkeypatc
     rows[0]['id'] = 'different'
     with pytest.raises(ValueError, match='identical order'):
         propose(cases, rows, 'source')
+
+
+def test_decay_proposal_renders_through_normal_score_json(monkeypatch):
+    cases, rows = inputs()
+    proposal = proposal_function(monkeypatch)(cases, rows, 'source')
+    changed = build_instrument(proposal[0]['baselines']['modal_proposal'])
+    before = build_instrument(cases[0]['baselines']['source'])
+
+    def score(instrument):
+        return Song(Track('bass', instrument)(Note(33, dur=.8, vel=.7)),
+                    bpm=60, sample_rate=8000, seed=911).compile()
+
+    ir = score(changed)
+    audio = render_score(ir).audio
+    assert np.isfinite(audio).all()
+    assert not np.array_equal(audio, render_score(score(before)).audio)
+    assert np.array_equal(audio, render_score(Score.from_json(ir.to_json())).audio)
