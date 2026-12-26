@@ -84,3 +84,32 @@ def test_slur_moves_harmonic_balance_without_changing_the_noise_stream():
     np.testing.assert_allclose(x[:7000], y[:7000], atol=1e-12)
     spectra = [abs(np.fft.rfft(sig[10000:14000]*np.hanning(4000))) for sig in (x, y)]
     assert 20*np.log10(spectra[1][220]/spectra[0][220]) == pytest.approx(-12., abs=.01)
+
+
+def test_finger_change_dip_is_local_and_preserves_repeated_notes():
+    line = cat(Note(57, .5), Note(62, .5), Note(62, .5))
+    track = Track('v', Violin(vibrato=0.))
+
+    def render(depth):
+        phrase = line.slur(transition=.01, dip_time=.14, dip_db=depth)
+        ir = Song(track(phrase), sample_rate=16000, loudness=None, bpm=60).compile()
+        return render_score(Score.from_json(ir.to_json())).audio[0]
+
+    base, changed = render(0.), render(6.)
+    np.testing.assert_array_equal(base[:6800], changed[:6800])
+    np.testing.assert_array_equal(base[9200:], changed[9200:])
+    assert np.linalg.norm(changed[7990:8010])/np.linalg.norm(base[7990:8010]) == pytest.approx(10**(-6/20), abs=.001)
+    with pytest.raises(ValueError, match='dip_db'):
+        line.slur(dip_db=-3)
+    with pytest.raises(ValueError, match='dip_time'):
+        line.slur(dip_time=np.nan)
+
+
+def test_long_glide_keeps_a_plateau_on_short_intervening_notes():
+    line = cat(Note(60, 1), Note(67, .1), Note(62, 1)).slur(transition=.4)
+    score = Song(Track('v', Violin())(line), bpm=60).compile()
+    event, = bow_phrases(score.events, score.tempo_map())
+    points = event.param('bow_points')
+    np.testing.assert_allclose([row[0] for row in points], [.96, 1.04, 1.06, 1.14])
+    with pytest.raises(ValueError, match='transition'):
+        line.slur(transition=1.1)

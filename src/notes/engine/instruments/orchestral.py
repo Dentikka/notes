@@ -8,7 +8,7 @@ from scipy.signal import lfilter
 
 from notes.engine.articulation import _partial_gain_points, _unison_strings, pitch_curve
 from notes.engine.base import Instrument, RenderContext, Voice
-from notes.engine.bow_phrase import bow_curves, bow_response, response_gains
+from notes.engine.bow_phrase import bow_curves, bow_response, response_gains, soften_changes
 from notes.engine.dsp import adsr, biquad, filt, vel_gain
 from notes.engine.hammer import _radiation_loss_scale
 from notes.engine.piano_impact import _impact_controls, impact_duration, piano_impact
@@ -544,6 +544,8 @@ class BowedString(Instrument):
             count = min(n, max(2, ctx.samples(0.002)))
             env[-count:] *= np.linspace(1, 0, count)
         gain = touch**1.5 if moving else vel_gain(v.vel)
+        if moving and '_bow_dips' in v.params:
+            soften_changes(y, ctx.sr, v.params['_bow_dips'])
         return _body_equalize(self.level * gain * y * env, ctx.sr, body_eq, self.release)
 
 

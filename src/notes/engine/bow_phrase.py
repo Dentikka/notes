@@ -63,13 +63,14 @@ def bow_phrases(events: Sequence[NoteEvent], tempo: TempoMap) -> list[NoteEvent]
         indices.sort(key=lambda i: events[i].time)
         first = indices[0]
         points = []
+        dips = []
         for pos, j in enumerate(indices[1:], start=1):
             i = indices[pos-1]
             prev, note = events[i], events[j]
             if prev.end > note.time:
                 raise ValueError('overlapping notes on one bow, use separate bow groups')
             if prev.end < note.time:
-                first, points = j, []
+                first, points, dips = j, [], []
                 continue
             start = events[first]
             params = dict(start.params)
@@ -78,19 +79,39 @@ def bow_phrases(events: Sequence[NoteEvent], tempo: TempoMap) -> list[NoteEvent]
             if any(name in params for name in ('pitch_points', 'bend', 'slide', 'bow_points')):
                 raise ValueError('continuous bow already defines its own pitch path')
             width = params.get('bow_transition', .045)
-            if isinstance(width, bool) or not isinstance(width, (float, int)) or not 0 < width <= .25:
-                raise ValueError('bow_transition must be in (0, .25] seconds')
+            if isinstance(width, bool) or not isinstance(width, (float, int)) or not 0 < width <= 1.:
+                raise ValueError('bow_transition must be in (0, 1] seconds')
             boundary = tempo.seconds(note.time)
-            half = min(width/2, .4*(boundary-tempo.seconds(prev.time)), .4*(tempo.seconds(note.end)-boundary))
+            room = .4*min(boundary-tempo.seconds(prev.time), tempo.seconds(note.end)-boundary)
+            half = min(width/2, room)
             local = boundary-tempo.seconds(start.time)
+            depth, duration = params.get('bow_dip_db', 0.), params.get('bow_dip_time', .14)
+            if (any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (depth, duration))
+                    or not 0 <= depth <= 24 or not 0 < duration <= .5):
+                raise ValueError('invalid bow dip depth or duration')
+            if depth and note.pitch != prev.pitch:
+                dips.append((local, min(duration/2, room), depth))
             points.extend(((local-half, prev.pitch-start.pitch, prev.vel),
                            (local+half, note.pitch-start.pitch, note.vel)))
             del result[j]
             # Only materialize the complete path once per connected phrase.
             if pos+1 == len(indices) or events[indices[pos+1]].time != note.end:
                 params['bow_points'] = tuple(points)
+                if dips:
+                    params['_bow_dips'] = tuple(dips)
                 result[first] = replace(start, dur=note.end-start.time, params=tuple(sorted(params.items())))
     return list(result.values())
+
+
+def soften_changes(wave, sr, dips):
+    """Apply a raised cosine attenuation in dB around finger changes in place."""
+    for center, half, depth in dips:
+        if not (np.isfinite(center) and center >= 0 and 0 < half <= .25 and 0 <= depth <= 24):
+            raise ValueError('invalid bow dip')
+        lo = max(0, int(np.ceil((center-half)*sr)))
+        hi = min(len(wave), int(np.ceil((center+half)*sr)))
+        phase = np.pi*(np.arange(lo, hi)/sr-center)/half
+        wave[lo:hi] *= 10**(-depth*(1+np.cos(phase))/40.)
 
 
 def bow_curves(points, t):

@@ -20,6 +20,8 @@ Give adjacent strokes and simultaneous voices distinct group names.
 Rests break a group. Overlapping notes with the same group are rejected.
 The transition is centred on the tempo-mapped boundary and capped at 40%
 of each adjacent note on its side. The default total duration is 45 ms.
+Durations up to one second are accepted. Short adjacent notes still cap
+the transition to leave time at the target pitch.
 Touch follows the same smooth curve as pitch and changes both level and
 spectral tilt. Keep note parameters common throughout the stroke. Any time
 points for expression and harmonic gain are relative to the entire stroke.
@@ -57,3 +59,44 @@ The comparison matches a supported fundamental and equalizes steady RMS.
 Residual power between partials also includes frequency modulation and
 window leakage. These tests cover tone colour on individual notes. They
 cannot establish the realism of transitions, bow direction or string changes.
+
+## Finger changes and glissando
+
+The pitch movement and the brief loss of level can be set independently.
+`dip_db` (0–24, default 0) applies a raised cosine attenuation in decibels
+over `dip_time` seconds (up to 0.5, default 0.14). Both are centred on the
+same boundary. The attenuation also respects the adjacent note durations.
+Repeated pitches skip the dip. The sound is attenuated before body EQ.
+
+```python
+from notes import Note
+
+pair = Note("E4", 1) + Note("A4", 1)
+quick = pair.slur("change", transition=.010, dip_db=5.5, dip_time=.14)
+slide = pair.slur("slide", transition=.400)
+```
+
+In `examples/violin_transitions.py` the original eight-bar demo accepts
+`NOTES_VIOLIN_TRANSITION` values `slur`, `fast`, `finger` and `glide`.
+The first three compare a 45 ms slur, a 10 ms transition and the same
+10 ms transition with attenuation. Use the last for slow slides.
+
+The audit in that example accepts a local manifest of isolated two-note
+exercises using the [TU-Note Violin Sample Library](https://doi.org/10.14279/depositonce-6747)
+by Henrik von Coler, Jonas Margraf and Paul Schuladen, performed by
+Michiko Feuerlein (CC BY-ND 4.0). It reads the unmodified DPA recordings
+and segmentation locally. Rows provide id, first and second pitch names,
+interval, strings, articulation, dynamic, direction, audio and labels paths,
+and audio_sha256 and labels_sha256. Evaluation saves only measurements.
+
+`notes.ears.bow_transition.bow_transition` brackets the change with steady
+flanks. A 24 ms normalized autocorrelation window moves in 1 ms steps.
+The estimated width spans 15–85% of the change in pitch. A one-frame switch
+can reflect a jump between correlation peaks. It cannot resolve the physical
+finger motion to one millisecond. Dip depth is relative to the average of
+the two steady levels in dB. It includes pitch-dependent differences in
+radiation. The measured transition is distinct from the full hand-labelled
+transient, which may contain a much longer settling period.
+
+The quick setting was tested on violin fourths and fifths without vibrato.
+It is optional. Its transfer to cello and smaller intervals is unverified.
