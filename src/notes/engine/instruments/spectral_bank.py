@@ -8,7 +8,8 @@ from typing import Any
 
 import numpy as np
 
-from notes.engine.base import Instrument, RenderContext, Voice
+from notes.engine.base import Effect, Instrument, RenderContext, Voice
+from notes.engine.effects.tone import Filter
 from notes.engine.instruments.spectral import SpectralTone
 from notes.engine.registry import register_instrument
 from notes.engine.spectral import SpectralProfile
@@ -57,11 +58,16 @@ class SpectralBank(Instrument):
     select up to four neighbours at note onset. Outside the grid the timbre
     clamps, but the voice still follows the score pitch, articulation and gain.
     formant_mix in [0, 1] holds some upper spectral coloration at absolute Hz.
+    Optional unison adds a detuned partner to each partial before mixing noise.
+    output_lowpass sets an eighth-order Butterworth cutoff after the voice sum.
     """
 
     layers: tuple[tuple[SpectralProfile, ...], ...] = ((SpectralProfile(),),)
     velocities: tuple[float, ...] = (.7,)
     formant_mix: float = 0.
+    output_lowpass: float | None = None
+    unison_cents: float = 4.
+    unison_gain: float = 0.
     release: float = .12
     level: float = 1.
     velocity_reference: float = .7
@@ -88,8 +94,13 @@ class SpectralBank(Instrument):
                 if (p.times != first.times or p.noise_bands != first.noise_bands
                         or not np.array_equal(np.rint(p.ratios), np.rint(first.ratios))):
                     raise ValueError('incompatible partial, noise or time grid')
-        if isinstance(self.formant_mix, bool) or not 0 <= self.formant_mix <= 1:
-            raise ValueError('formant_mix must be in [0, 1]')
+        for name, lo, hi in [('formant_mix', 0., 1.), ('unison_gain', 0., 1.), ('unison_cents', 0., 50.),
+                             ('output_lowpass', 10., 96000.)]:
+            value = getattr(self, name)
+            if name == 'output_lowpass' and value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not lo <= value <= hi:
+                raise ValueError(f'{name} must be in [{lo}, {hi}]')
         object.__setattr__(self, 'layers', layers)
         object.__setattr__(self, 'velocities', tuple(self.velocities))
         self._tone(first)  # Share validation of release, gain and velocity with the renderer.
@@ -105,6 +116,12 @@ class SpectralBank(Instrument):
 
     def release_time(self):
         return self.release
+
+    def inserts(self) -> tuple[Effect, ...]:
+        if self.output_lowpass is None:
+            return ()
+        return tuple(Filter(kind='lowpass', cutoff=self.output_lowpass,
+                            q=float(.5/np.cos(np.pi*(2*i+1)/16))) for i in range(4))
 
     def profile_at(self, pitch: float, velocity: float) -> SpectralProfile:
         columns = _bracket(tuple(p.pitch for p in self.layers[0]), pitch)
@@ -122,4 +139,5 @@ class SpectralBank(Instrument):
                                noise_bands=first.noise_bands, noise_rms=np.sqrt(noise))
 
     def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
-        return self._tone(self.profile_at(v.pitch, v.vel)).voice(v, ctx, rng)
+        tone = self._tone(self.profile_at(v.pitch, v.vel))
+        return tone._render(v, ctx, rng, unison_cents=self.unison_cents, unison_gain=self.unison_gain)

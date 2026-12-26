@@ -53,7 +53,7 @@ def bridge():
                           pickup_position=.06, pickup_width=.04, pickup_q=.7)
 
 
-def sources(bank, v, seed):
+def sources(bank, v, seed, *, detail=False):
     from reference_rock_guitar import cabinet_correction
 
     ctx = RenderContext(SR, 60)
@@ -68,8 +68,17 @@ def sources(bank, v, seed):
     row = min(range(len(bank.velocities)), key=lambda i: abs(bank.velocities[i]-v.vel))
     anchor = min(bank.layers[row], key=lambda p: abs(p.pitch-v.pitch))
     nearest = SpectralTone(profile=anchor, level=bank.level, velocity_power=bank.velocity_power)
-    for label, instrument in [('nearest', nearest), ('power', bank), ('fixed_hz', replace(bank, formant_mix=.8))]:
-        yield label, instrument.voice(v, ctx, np.random.default_rng(seed))
+    fixed = replace(bank, formant_mix=.8)
+    if detail:
+        filtered = replace(fixed, output_lowpass=5200.)
+        variants = [('fixed_hz', fixed), ('filtered', filtered), ('paired', replace(filtered, unison_gain=.2))]
+    else:
+        variants = [('nearest', nearest), ('power', bank), ('fixed_hz', fixed)]
+    for label, instrument in variants:
+        wave = instrument.voice(v, ctx, np.random.default_rng(seed))
+        for fx in instrument.inserts():
+            wave = fx.process(wave[None], ctx).mean(0)
+        yield label, wave
 
 
 def normalized(x):
@@ -87,7 +96,7 @@ def features(x, ear):
     return spectra, edge, ear.embed_audio(x, SR) if ear else None
 
 
-def evaluate(cases, bank, output, ear=None):
+def evaluate(cases, bank, output, ear=None, *, detail=False):
     output.mkdir(parents=True, exist_ok=True)
     rows = []
     for i, case in enumerate(cases):
@@ -106,7 +115,7 @@ def evaluate(cases, bank, output, ear=None):
         v = Voice(measured.f0, case['pitch'], len(x)/SR, case['velocity'], {'string': case['string']})
         ref = normalized(x)
         signals = {}
-        for label, wave in sources(bank, v, case.get('seed', 271)):
+        for label, wave in sources(bank, v, case.get('seed', 271), detail=detail):
             y = normalized(wave)
             signals[label] = y
             gain = min(1., .89/max(float(abs(y).max()), 1e-12))
@@ -160,6 +169,7 @@ if __name__ == '__main__':
     parser.add_argument('bank', type=Path)
     parser.add_argument('--evaluate', type=Path, help='output directory, skips fitting')
     parser.add_argument('--checkpoint', type=Path, help='optional local MERT checkpoint')
+    parser.add_argument('--detail', action='store_true', help='compare output filtering and unison')
     args = parser.parse_args()
     cases = json.loads(args.manifest.read_text())
     if args.evaluate:
@@ -172,6 +182,6 @@ if __name__ == '__main__':
         spec = json.loads(args.bank.read_text())
         if spec.get('type') != 'spectral_bank':
             raise ValueError('expected a spectral bank')
-        evaluate(cases, build_instrument(spec), args.evaluate, ear)
+        evaluate(cases, build_instrument(spec), args.evaluate, ear, detail=args.detail)
     else:
         fit(cases, args.bank)

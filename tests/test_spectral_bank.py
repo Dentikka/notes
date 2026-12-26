@@ -63,3 +63,33 @@ def test_reject_incompatible_grid_and_malformed_layers():
         replace(bank(), velocities=(.8, .8))
     with pytest.raises(ValueError, match='formant_mix'):
         bank(float('nan'))
+
+
+def test_output_band_limit_matches_butterworth_and_preserves_passband():
+    from scipy.signal import butter, sosfilt
+
+    ctx = RenderContext(44100, 60)
+    instrument = replace(bank(), output_lowpass=5200.)
+    impulse = np.zeros(2048)
+    impulse[0] = 1.
+    actual = impulse.copy()
+    for effect in instrument.inserts():
+        actual = effect.process(actual, ctx)
+    reference = sosfilt(butter(8, 5200., fs=ctx.sr, output='sos'), impulse)
+    np.testing.assert_allclose(actual, reference, atol=1e-12)
+    assert bank().inserts() == ()
+
+
+def test_unison_adds_resolved_partner_without_changing_noise():
+    p = SpectralProfile(times=(0., .01, 2.), amplitudes=((0., .2, .2),))
+    v = Voice(440., 69., 2., .7, {})
+    ctx = RenderContext(8000, 60)
+
+    def render(profile, gain):
+        source = SpectralBank(layers=((profile,),), unison_gain=gain, unison_cents=1200*np.log2(444/440))
+        return source.voice(v, ctx, np.random.default_rng(1))[4000:12000]
+
+    peaks = abs(np.fft.rfft(render(p, .2)))
+    assert peaks[444]/peaks[440] == pytest.approx(.2)
+    noise = replace(p, amplitudes=((0., 0., 0.),), noise_bands=((400., 800.),), noise_rms=((0., .01, .01),))
+    np.testing.assert_array_equal(render(noise, .2), render(noise, 0.))
