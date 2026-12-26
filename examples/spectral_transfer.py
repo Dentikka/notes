@@ -58,10 +58,12 @@ def transfer(cases, output: Path):
             for effect in instrument.inserts():
                 audio = effect.process(np.atleast_2d(audio), ctx).mean(0)
             audio *= .02/rms(audio[4410:13230])
-            write_wav(output/f'case-{i:02d}-{label}.wav', np.stack([audio, audio]), sr, bits=24)
+            preview_gain = min(1., .89/max(float(abs(audio).max()), 1e-30))
+            write_wav(output/f'case-{i:02d}-{label}.wav', np.stack([audio, audio])*preview_gain, sr, bits=24)
             row = {'id': case['id'], 'profile': label, 'target_hz': float(measured.f0),
                    'source_pitch': profile.pitch if profile is not None else None,
-                   'target_pitch': case['pitch'], 'velocity': velocity, 'windows': {}}
+                   'target_pitch': case['pitch'], 'velocity': velocity,
+                   'preview_gain_db': float(20*np.log10(preview_gain)), 'windows': {}}
             for name, a, b in [('attack', 0., .14), ('early', .14, .8), ('late', 2., 3.)]:
                 sl = slice(round(a*sr), round(b*sr))
                 if len(reference) < sl.stop or rms(target[sl]) < .02*10**(-45/20):

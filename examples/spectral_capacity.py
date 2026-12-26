@@ -70,7 +70,10 @@ def probe(cases: list[dict], output: Path, sr: int = 44100, knot_policy: str = '
         stem = output/f'case-{index:02d}'
         stem.with_suffix('.profile.json').write_text(json.dumps(profile.to_dict(), indent=2)+'\n')
         stem.with_suffix('.controls.json').write_text(json.dumps(params, indent=2)+'\n')
-        write_wav(stem.with_suffix('.wav'), np.stack([audio, audio]), sr, bits=24)
+        preview_gain = min(1., .89/max(float(abs(audio).max()), 1e-30))
+        write_wav(stem.with_suffix('.wav'), np.stack([audio, audio])*preview_gain, sr, bits=24)
+        row['preview_gain_db'] = float(20*np.log10(preview_gain))
+        row['preview_peak_dbfs'] = float(20*np.log10(max(float(abs(audio).max())*preview_gain, 1e-30)))
         anchor = slice(round(.1*sr), round(.3*sr))
         target = reference*.02/rms(reference[anchor])
         audio = audio*.02/rms(audio[anchor])
