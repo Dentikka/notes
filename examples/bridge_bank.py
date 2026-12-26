@@ -9,15 +9,15 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
-from notes import ElectricGuitar, SpectralBank, SpectralTone
+from notes import ElectricGuitar, Note, Rest, Song, SpectralBank, SpectralTone, Track, cat
 from notes.ears import MertEar, load, spectral_profile
 from notes.ears.note_profile import profile_note
 from notes.engine import RenderContext, Voice, build_instrument, write_wav
-from reference_rock_guitar import cabinet_correction
 from scipy.signal import stft
 
 SR = 44100
@@ -48,10 +48,16 @@ def fit(cases, output):
     output.write_text(json.dumps(bank.to_spec(), allow_nan=False)+'\n')
 
 
+def bridge():
+    return ElectricGuitar(drive=.65, tone=.5, level=.5, fretting=True,
+                          pickup_position=.06, pickup_width=.04, pickup_q=.7)
+
+
 def sources(bank, v, seed):
+    from reference_rock_guitar import cabinet_correction
+
     ctx = RenderContext(SR, 60)
-    guitar = ElectricGuitar(drive=.65, tone=.5, level=.5, fretting=True,
-                            pickup_position=.06, pickup_width=.04, pickup_q=.7)
+    guitar = bridge()
     wave = guitar.voice(v, ctx, np.random.default_rng(seed))
     for fx in guitar.inserts():
         wave = fx.process(wave[None], ctx).mean(0)
@@ -121,6 +127,31 @@ def evaluate(cases, bank, output, ear=None):
         print(case['id'], round(measured.f0, 3), round(measured.onset, 4), flush=True)
         (output/'scores.json').write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
     (output/'scores.json').write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
+
+
+def demo(instrument):
+    # Original single-note line, same events and accent pattern on both voices.
+    def pick(pitch, beats, vel, string):
+        return Note(pitch, beats, vel).param(string=string)
+
+    phrase = cat(
+        pick(45, .75, .83, 5), pick(48, .25, .48, 5), pick(52, 1.5, .76, 4).vibrato(.12),
+        Rest(.25), pick(50, .5, .55, 4), pick(48, .75, .68, 5),
+        pick(47, .5, .61, 5), pick(50, .5, .71, 4), pick(55, 1.75, .87, 3).bend(2., .21, .14),
+        Rest(.25), pick(55, .5, .59, 3), pick(52, .5, .48, 4),
+        pick(57, .75, .8, 3).slide(-2., .065), pick(60, .25, .58, 2),
+        pick(62, 1.5, .86, 2).vibrato(.16, 5., .21), pick(60, .5, .68, 2),
+        pick(57, .5, .62, 3), pick(55, .5, .48, 3),
+        pick(52, .75, .72, 4), pick(50, .25, .49, 4), pick(48, .5, .68, 5),
+        pick(45, 2.25, .82, 5).vibrato(.1, 4.7, .31), Rest(.25))
+    return Song(Track('lead', instrument)(phrase), bpm=92, loudness=-24, seed=271,
+                title='Copper arc', sample_rate=SR)
+
+
+if __name__ == '__notes__':
+    # The notes render CLI loads this file with the __notes__ run name.
+    path = os.environ.get('NOTES_BRIDGE_BANK')
+    song = demo(build_instrument(json.loads(Path(path).read_text())) if path else bridge())
 
 
 if __name__ == '__main__':
