@@ -72,3 +72,14 @@ fundamental-only adaptation. A normal-strength profile did not consistently
 transfer to another normal-strength take. Strongly distorted spectra, late tails,
 other pitches, dynamics and continuous articulation remain unproven. This source
 is an optional reconstruction tool; accepted instrument presets are unchanged.
+
+`lower.interpolate(upper, fraction)` constructs a bounded numeric profile between
+two `SpectralProfile` anchors. Ratios interpolate geometrically; tone and noise
+powers interpolate linearly. Interior fractions use a shared fixed grid of at
+most 16 times through the shorter observed endpoint. Zero and one return the
+original endpoint objects exactly. Equal component counts, compatible rounded
+component numbers and identical noise bands are required. No extrapolation,
+velocity inference, automatic source selection or physical register law is
+provided. The shared grid may lose temporal detail; compare each anchor on the
+same grid before attributing a change to timbre interpolation. A target recording
+used to select the fraction is calibration data, not independent validation.
