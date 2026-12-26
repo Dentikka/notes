@@ -75,7 +75,8 @@ class SpectralProfile:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
-    def interpolate(self, other: SpectralProfile, fraction: float) -> SpectralProfile:
+    def interpolate(self, other: SpectralProfile, fraction: float, *,
+                    amplitude_policy: str = 'power') -> SpectralProfile:
         """Interpolate corresponding magnitude components, never recorded waves.
 
         Effective ratios interpolate geometrically, tone/noise powers linearly.
@@ -86,6 +87,8 @@ class SpectralProfile:
         """
         if not isinstance(other, SpectralProfile):
             raise ValueError('interpolation requires another SpectralProfile')
+        if amplitude_policy not in ('power', 'shape_decay'):
+            raise ValueError('amplitude_policy must be power or shape_decay')
         if isinstance(fraction, bool) or not np.isfinite(fraction) or not 0 <= fraction <= 1:
             raise ValueError('fraction must be finite and between zero and one')
         if fraction == 0:
@@ -106,8 +109,27 @@ class SpectralProfile:
                                        + w*np.interp(grid, other.times, y)**2))
                          for x, y in zip(a, b, strict=True))
 
+        amplitudes = powers(self.amplitudes, other.amplitudes)
+        if amplitude_policy == 'shape_decay':
+            anchor_times = np.linspace(.1, min(.3, end), 9)
+            if end < .3:
+                raise ValueError('shape_decay requires at least .3s in both profiles')
+            result = []
+            for a, b, fallback in zip(self.amplitudes, other.amplitudes, amplitudes, strict=True):
+                aa = float(np.sqrt(np.mean(np.interp(anchor_times, self.times, a)**2)))
+                ab = float(np.sqrt(np.mean(np.interp(anchor_times, other.times, b)**2)))
+                if min(aa, ab) < 1e-12:
+                    result.append(fallback)
+                    continue
+                x = np.interp(grid, self.times, a)/aa
+                y = np.interp(grid, other.times, b)/ab
+                relative = np.exp((1-w)*np.log(np.maximum(x, 1e-6))+w*np.log(np.maximum(y, 1e-6)))
+                relative[(x == 0) & (y == 0)] = 0.
+                result.append(tuple(np.sqrt((1-w)*aa**2+w*ab**2)*relative))
+            amplitudes = tuple(result)
+
         return SpectralProfile(pitch=(1-w)*self.pitch+w*other.pitch,
                                reference_hz=float(self.reference_hz**(1-w)*other.reference_hz**w),
                                ratios=tuple(np.exp((1-w)*np.log(self.ratios)+w*np.log(other.ratios))),
-                               times=tuple(grid), amplitudes=powers(self.amplitudes, other.amplitudes),
+                               times=tuple(grid), amplitudes=amplitudes,
                                noise_rms=powers(self.noise_rms, other.noise_rms), noise_bands=self.noise_bands)

@@ -24,3 +24,17 @@ def test_interpolation_rejects_mismatched_component_basis():
         left.interpolate(replace(left, ratios=(2.,)), .5)
     with pytest.raises(ValueError):
         left.interpolate(left, 1.1)
+
+
+def test_shape_decay_interpolates_log_decay_rate_and_preserves_other_factors():
+    grid = (0., .008, .02, .05, .1, .2, .4, .8, 1.2, 1.6, 2., 2.4, 2.8, 3.2, 3.6, 4.)
+    left = SpectralProfile(times=grid, amplitudes=(tuple(.1*np.exp(-np.array(grid))),))
+    right = replace(left, amplitudes=(tuple(.3*np.exp(-3*np.array(grid))),))
+    shape = left.interpolate(right, .5, amplitude_policy='shape_decay')
+    power = left.interpolate(right, .5)
+    a = np.interp(.4, shape.times, shape.amplitudes[0])
+    b = np.interp(.8, shape.times, shape.amplitudes[0])
+    assert b/a == pytest.approx(np.exp(-2*.4))
+    assert shape.times == power.times and shape.ratios == power.ratios and shape.noise_rms == power.noise_rms
+    assert power == left.interpolate(right, .5, amplitude_policy='power')
+    assert left.interpolate(right, 0, amplitude_policy='shape_decay') is left

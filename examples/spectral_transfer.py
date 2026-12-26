@@ -34,7 +34,8 @@ def transfer(cases, output: Path):
                 other = Path(item['other_path']).read_bytes()
                 assert hashlib.sha256(other).hexdigest() == item['other_sha256']
                 profiles[label] = profiles[label].interpolate(
-                    SpectralProfile.from_dict(json.loads(other)), item['fraction'])
+                    SpectralProfile.from_dict(json.loads(other)), item['fraction'],
+                    amplitude_policy=item.get('amplitude_policy', 'power'))
         start = case['analysis_start']
         prefix = load(path, sr=sr, start=start, end=start+.9).mean(0)
         measured = profile_note(prefix, sr, case['f0_prior'], harmonics=2,
