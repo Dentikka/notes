@@ -55,3 +55,17 @@ def test_bad_guide_and_unaligned_input_are_rejected():
         SpectralGuide(limit_db=100.)
     with pytest.raises(ValueError, match='aligned'):
         SpectralGuide(bank=SpectralBank()).process(np.zeros((1, 100)), CTX, guide=np.zeros((1, 80)))
+
+
+def test_guide_follows_relative_dynamics_independently_of_timbre_and_gain():
+    t = np.arange(4*CTX.sr)/CTX.sr
+    x = np.sin(2*np.pi*330*t)[None]
+    guide = x*np.where(t < 2., 1., .25)
+    fx = SpectralGuide(bank=SpectralBank(), amount=0., level_amount=.5)
+    y = fx.process(x, CTX, guide=guide)
+    np.testing.assert_allclose(fx.process(x, CTX, guide=guide*.03), y, atol=1e-11)
+    np.testing.assert_allclose(fx.process(x, CTX, guide=guide*0), x, atol=1e-11)
+    first, last = (np.linalg.norm(y[:, (t > a) & (t < a+.5)]) for a in (.5, 3.))
+    assert last/first == pytest.approx(.5, rel=1e-5)
+    with pytest.raises(ValueError, match='level_amount'):
+        SpectralGuide(level_amount=1.1)

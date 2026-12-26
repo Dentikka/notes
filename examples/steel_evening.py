@@ -65,20 +65,21 @@ def phrase():
 
 
 def build(mode='waveguide', profile=None):
-    if mode not in ('waveguide', 'modal', 'bank', 'guided_waveguide', 'guided_modal'):
+    if mode not in ('waveguide', 'modal', 'bank', 'guided_waveguide', 'guided_modal',
+                    'dynamic_waveguide', 'dynamic_modal'):
         raise ValueError('unknown acoustic voice')
     options = dict(model='modal', pick_position=.08, brightness=1., treble_decay=1.5,
                    prompt_decay=.7, pick_noise=.3) if mode.endswith('modal') else {}
     instrument = AcousticGuitar(fretting=True, body_sampling='fixed', **options)
     effects = ()
-    if mode == 'bank' or mode.startswith('guided_'):
+    if mode == 'bank' or mode.startswith(('guided_', 'dynamic_')):
         if not isinstance(profile, SpectralBank):
             raise ValueError('supply the numeric steel bank via NOTES_STEEL_BANK')
         bank = replace(profile, formant_mix=.8)
         if mode == 'bank':
             instrument = bank
         else:
-            effects = (SpectralGuide(bank=bank),)
+            effects = (SpectralGuide(bank=bank, level_amount=.5 if mode.startswith('dynamic_') else 0.),)
     guitar = Track('steel', instrument, fx=effects)
     return Song(guitar(phrase()), bpm=84, meter='6/8', key='E minor', seed=271,
                 tempo=[(0, 84), (12, 88), (18, 83), (20, 75), (21, 68)],
