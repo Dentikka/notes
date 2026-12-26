@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
@@ -33,9 +34,12 @@ def audit(cases, output: Path):
                      'first_RMS': float(level[0]), 'scope': '10% first-second peak energy, not contact time'})
         aligned.append({**case, 'analysis_start': start})
         ax.plot(np.arange(len(level))*step/sr, level)
-        ax.axhline(threshold, color='gray'); ax.axvline(start, color='red')
+        ax.axhline(threshold, color='gray')
+        ax.axvline(start, color='red')
         ax.set(title=case['id'], xlabel='seconds in existing clip', ylabel='RMS')
-    fig.tight_layout(); fig.savefig(output/'onsets.png', dpi=120); plt.close(fig)
+    fig.tight_layout()
+    fig.savefig(output/'onsets.png', dpi=120)
+    plt.close(fig)
     (output/'audit.json').write_text(json.dumps(rows, indent=2)+'\n')
     (output/'candidates.json').write_text(json.dumps(aligned, indent=2)+'\n')
     return rows
