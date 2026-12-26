@@ -1,0 +1,80 @@
+"""Same-record capacity probe, not an instrument-generalization benchmark.
+
+Run with a JSON list of cases containing id, path, sha256, pitch, f0_prior.
+Only numeric profiles, generated audio and measurements are written to output.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+from notes import SpectralTone
+from notes.ears import load, spectral_profile
+from notes.engine import RenderContext, Voice, write_wav
+from scipy.signal import stft
+
+
+def rms(x: np.ndarray) -> float:
+    return float(np.sqrt(np.mean(x*x)))
+
+
+def probe(cases: list[dict], output: Path, sr: int = 44100) -> list[dict]:
+    output.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for index, case in enumerate(cases):
+        path = Path(case['path'])
+        if hashlib.sha256(path.read_bytes()).hexdigest() != case['sha256']:
+            raise ValueError(f"reference hash mismatch: {case['id']}")
+        reference = load(path, sr=sr, end=4.).mean(0)
+        row = {'id': case['id'], 'family': case.get('family'), 'scope': 'same-record capacity'}
+        try:
+            profile = spectral_profile(reference, sr, case['f0_prior'], pitch=case['pitch'])
+        except ValueError as error:
+            row['analysis_rejected'] = str(error)
+            rows.append(row)
+            continue
+        source = SpectralTone(profile=profile)
+        audio = source.voice(Voice(profile.reference_hz, case['pitch'], len(reference)/sr, .7, {}),
+                             RenderContext(sr, 60), np.random.default_rng(271))
+        if not np.isfinite(audio).all():
+            raise ValueError('nonfinite generated audio')
+        stem = output/f'case-{index:02d}'
+        stem.with_suffix('.profile.json').write_text(json.dumps(profile.to_dict(), indent=2)+'\n')
+        write_wav(stem.with_suffix('.wav'), np.stack([audio, audio]), sr, bits=24)
+        anchor = slice(round(.1*sr), round(.3*sr))
+        target = reference*.02/rms(reference[anchor])
+        audio = audio*.02/rms(audio[anchor])
+        row['windows'] = {}
+        for name, a, b in [('attack', 0., .14), ('early', .14, .8), ('middle', .8, 1.6), ('late', 2., 3.)]:
+            if len(reference) < round(b*sr):
+                row['windows'][name] = None
+                continue
+            sl = slice(round(a*sr), round(b*sr))
+            level = 20*np.log10(max(rms(target[sl])/.02, 1e-30))
+            if level < -45:
+                row['windows'][name] = {'reference_relative_db': float(level), 'supported': False}
+                continue
+            errors = []
+            for size in [512, 2048]:
+                r = abs(stft(target[sl], sr, nperseg=size, noverlap=size//2)[2])
+                y = abs(stft(audio[sl], sr, nperseg=size, noverlap=size//2)[2])
+                errors.append(float(np.linalg.norm(y-r)/max(np.linalg.norm(r), 1e-30)))
+            row['windows'][name] = {'supported': True, 'spectral_convergence': float(np.mean(errors)),
+                                    'RMS_error_db': float(20*np.log10(rms(audio[sl])/rms(target[sl])))}
+        row['peak_dbfs'] = float(20*np.log10(max(abs(audio).max(), 1e-30)))
+        rows.append(row)
+        (output/'scores.json').write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
+        print(json.dumps(row), flush=True)
+    (output/'scores.json').write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
+    return rows
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('manifest', type=Path)
+    parser.add_argument('output', type=Path)
+    args = parser.parse_args()
+    probe(json.loads(args.manifest.read_text(encoding='utf-8')), args.output)
