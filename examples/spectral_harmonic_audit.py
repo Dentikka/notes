@@ -9,7 +9,6 @@ from pathlib import Path
 import numpy as np
 from notes.ears import load
 from notes.ears.note_profile import profile_note
-
 from spectral_capacity import analysis_band
 
 
