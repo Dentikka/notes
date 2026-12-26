@@ -13,6 +13,7 @@ os.environ['TRANSFORMERS_OFFLINE'] = '1'
 import numpy as np
 import torch
 from notes.ears import MertEar, load
+from spectral_capacity import analysis_band
 
 
 def compare(cases, first: Path, second: Path, output: Path, checkpoint: Path):
@@ -28,7 +29,12 @@ def compare(cases, first: Path, second: Path, output: Path, checkpoint: Path):
         reference = load(path, sr=sr, start=start, end=start+4.).mean(0)
         signals = {'first': load(first/f'case-{i:02d}.wav', sr=sr).mean(0),
                    'second': load(second/f'case-{i:02d}.wav', sr=sr).mean(0)}
-        row = {'id': case['id'], 'analysis_start': start, 'windows': {}}
+        cutoff = case.get('analysis_highpass_hz')
+        if cutoff is not None:
+            reference = analysis_band(reference, sr, cutoff, case['f0_prior'])
+            signals = {name: analysis_band(signal, sr, cutoff, case['f0_prior'])
+                       for name, signal in signals.items()}
+        row = {'id': case['id'], 'analysis_start': start, 'analysis_highpass_hz': cutoff, 'windows': {}}
         anchor = np.sqrt(np.mean(reference[4410:13230]**2))
         for label, a, b in [('early', .14, .8), ('late', 2., 3.)]:
             sl = slice(round(a*sr), round(b*sr))
