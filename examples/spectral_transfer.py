@@ -10,7 +10,7 @@ import numpy as np
 from notes import SpectralProfile, SpectralTone
 from notes.ears import load
 from notes.ears.note_profile import profile_note
-from notes.engine import RenderContext, Voice, write_wav
+from notes.engine import RenderContext, Voice, build_instrument, write_wav
 from scipy.signal import stft
 
 
@@ -46,14 +46,22 @@ def transfer(cases, output: Path):
         # All profiles were loaded and frozen before full-reference evaluation.
         reference = load(path, sr=sr, start=start, end=start+4.).mean(0)
         target = reference*.02/rms(reference[4410:13230])
-        for label, profile in profiles.items():
-            audio = SpectralTone(profile=profile).voice(
-                Voice(measured.f0, case['pitch'], len(reference)/sr, .7, {}),
-                RenderContext(sr, 60), np.random.default_rng(271))
+        instruments = {label: SpectralTone(profile=profile) for label, profile in profiles.items()}
+        instruments.update({label: build_instrument(spec) for label, spec in case.get('baselines', {}).items()})
+        for label, instrument in instruments.items():
+            profile = profiles.get(label)
+            velocity = .7 if profile is not None else case.get('velocity', .7)
+            ctx = RenderContext(sr, 60)
+            audio = instrument.voice(
+                Voice(measured.f0, case['pitch'], len(reference)/sr, velocity, {}),
+                ctx, np.random.default_rng(271))
+            for effect in instrument.inserts():
+                audio = effect.process(np.atleast_2d(audio), ctx).mean(0)
             audio *= .02/rms(audio[4410:13230])
             write_wav(output/f'case-{i:02d}-{label}.wav', np.stack([audio, audio]), sr, bits=24)
             row = {'id': case['id'], 'profile': label, 'target_hz': float(measured.f0),
-                   'source_pitch': profile.pitch, 'target_pitch': case['pitch'], 'windows': {}}
+                   'source_pitch': profile.pitch if profile is not None else None,
+                   'target_pitch': case['pitch'], 'velocity': velocity, 'windows': {}}
             for name, a, b in [('attack', 0., .14), ('early', .14, .8), ('late', 2., 3.)]:
                 sl = slice(round(a*sr), round(b*sr))
                 if len(reference) < sl.stop or rms(target[sl]) < .02*10**(-45/20):
