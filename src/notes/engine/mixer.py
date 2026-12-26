@@ -24,6 +24,7 @@ from notes.engine.articulation import expression_curve
 from notes.engine.audio import write_wav
 from notes.engine.base import Instrument, RenderContext, Voice
 from notes.engine.dsp import db_to_gain, stable_seed
+from notes.engine.effects.spectral_guide import SpectralGuide
 from notes.engine.loudness import limit, lufs, peak_db
 from notes.engine.registry import build_effect, build_instrument
 from notes.ir.score import NoteEvent, Score, TempoMap
@@ -158,7 +159,13 @@ def _render_track(score: Score, name: str) -> tuple[int, np.ndarray, dict[str, A
         x = fx.process(x, ctx)
     x = _pan(x, spec.pan) * db_to_gain(spec.gain_db)
     for fx in effects:
-        x = fx.process(x, ctx)
+        if isinstance(fx, SpectralGuide) and fx.active:
+            guide = _render_voices(fx.bank, events, tempo, ctx, n, name, offset)[None, :]
+            for insert in fx.bank.inserts():
+                guide = insert.process(guide, ctx)
+            x = fx.process(x, ctx, guide=guide)
+        else:
+            x = fx.process(x, ctx)
     stats = {"notes": len(events), "lufs": lufs(x, score.sample_rate), "peak_dbfs": peak_db(x)}
     return offset, x.astype(np.float32), stats
 
