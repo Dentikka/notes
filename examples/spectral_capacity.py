@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 from notes import SpectralTone
 from notes.ears import load, spectral_profile
+from notes.ears.note_profile import profile_note
 from notes.engine import RenderContext, Voice, write_wav
 from scipy.signal import stft
 
@@ -21,7 +22,8 @@ def rms(x: np.ndarray) -> float:
     return float(np.sqrt(np.mean(x*x)))
 
 
-def probe(cases: list[dict], output: Path, sr: int = 44100, knot_policy: str = 'fixed') -> list[dict]:
+def probe(cases: list[dict], output: Path, sr: int = 44100, knot_policy: str = 'fixed',
+          measured_pitch: bool = False) -> list[dict]:
     output.mkdir(parents=True, exist_ok=True)
     rows = []
     for index, case in enumerate(cases):
@@ -37,12 +39,29 @@ def probe(cases: list[dict], output: Path, sr: int = 44100, knot_policy: str = '
             rows.append(row)
             continue
         source = SpectralTone(profile=profile)
-        audio = source.voice(Voice(profile.reference_hz, case['pitch'], len(reference)/sr, .7, {}),
+        params = {}
+        if measured_pitch:
+            tracked = profile_note(reference, sr, case['f0_prior'], harmonics=2,
+                                   partial_mode='tracked', analysis_window=.12)
+            valid = tracked.pitch_tracking_valid & np.isfinite(tracked.fundamental_hz)
+            time = tracked.time+tracked.onset
+            support = time[valid]
+            if len(support) < 3 or valid.mean() < .8 or np.max(np.diff(support)) > .15:
+                row['pitch_control_rejected'] = 'insufficient continuous frequency support'
+                rows.append(row)
+                continue
+            knots = np.linspace(support[0], support[-1], 128)
+            cents = 12*np.log2(np.interp(knots, support, tracked.fundamental_hz[valid])/profile.reference_hz)
+            params['pitch_points'] = list(zip(knots.tolist(), cents.tolist(), strict=True))
+            row['pitch_control'] = {'points': 128, 'support_fraction': float(valid.mean()),
+                                    'supported_seconds': [float(support[0]), float(support[-1])]}
+        audio = source.voice(Voice(profile.reference_hz, case['pitch'], len(reference)/sr, .7, params),
                              RenderContext(sr, 60), np.random.default_rng(271))
         if not np.isfinite(audio).all():
             raise ValueError('nonfinite generated audio')
         stem = output/f'case-{index:02d}'
         stem.with_suffix('.profile.json').write_text(json.dumps(profile.to_dict(), indent=2)+'\n')
+        stem.with_suffix('.controls.json').write_text(json.dumps(params, indent=2)+'\n')
         write_wav(stem.with_suffix('.wav'), np.stack([audio, audio]), sr, bits=24)
         anchor = slice(round(.1*sr), round(.3*sr))
         target = reference*.02/rms(reference[anchor])
@@ -77,5 +96,7 @@ if __name__ == '__main__':
     parser.add_argument('manifest', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--knot-policy', choices=['fixed', 'adaptive'], default='fixed')
+    parser.add_argument('--measured-pitch', action='store_true')
     args = parser.parse_args()
-    probe(json.loads(args.manifest.read_text(encoding='utf-8')), args.output, knot_policy=args.knot_policy)
+    probe(json.loads(args.manifest.read_text(encoding='utf-8')), args.output,
+          knot_policy=args.knot_policy, measured_pitch=args.measured_pitch)
