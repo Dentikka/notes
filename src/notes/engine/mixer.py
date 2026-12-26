@@ -23,8 +23,10 @@ import numpy as np
 from notes.engine.articulation import expression_curve
 from notes.engine.audio import write_wav
 from notes.engine.base import Instrument, RenderContext, Voice
+from notes.engine.bow_phrase import bow_phrases
 from notes.engine.dsp import db_to_gain, stable_seed
 from notes.engine.effects.spectral_guide import SpectralGuide
+from notes.engine.instruments.orchestral import BowedString
 from notes.engine.loudness import limit, lufs, peak_db
 from notes.engine.registry import build_effect, build_instrument
 from notes.ir.score import NoteEvent, Score, TempoMap
@@ -76,6 +78,8 @@ def _render_voices(
 ) -> np.ndarray:
     """Sum of all voices into a buffer of `n` samples that starts `offset` samples into the song."""
     out = np.zeros(n)
+    if isinstance(instrument, BowedString) and any(e.param('bow_group') is not None for e in events):
+        events = bow_phrases(events, tempo)
     cuts = _choke_cuts(instrument.choke_groups(), events,
                        group_for=lambda event: instrument.choke_group_for(event.pitch, dict(event.params)))
     seen: dict[tuple[Fraction, float], int] = {}
