@@ -65,6 +65,18 @@ def test_reject_incompatible_grid_and_malformed_layers():
         bank(float('nan'))
 
 
+def test_independent_velocity_layers_use_their_own_neighbours_and_clamp():
+    low, high = bank().layers
+    source = replace(bank(), layers=(low[:1], high), independent_pitches=True)
+    assert source.profile_at(65, .3) is low[0]
+    assert source.profile_at(69, .9) is high[1]
+    assert source.profile_at(63, .6).amplitudes[0][1] == pytest.approx(
+        np.sqrt(.5*.1**2+.25*.3**2+.25*.4**2))
+    assert SpectralBank(**{k: v for k, v in source.to_spec().items() if k != 'type'}) == source
+    with pytest.raises(ValueError, match='pitch axis'):
+        replace(source, layers=(low, high[::-1]))
+
+
 def test_output_band_limit_matches_butterworth_and_preserves_passband():
     from scipy.signal import butter, sosfilt
 
