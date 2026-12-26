@@ -25,6 +25,27 @@ recording's amplitude. Analysis uses tracked spectral peaks, complex demodulatio
 for magnitudes, and coarse residual noise bands. It does not infer note onset,
 velocity, physical material, or a transferable instrument model.
 
+Optional analysis controls retain the original behavior by default:
+
+- `knot_policy="adaptive"` chooses up to 16 magnitude knots using interpolation
+  error; `"fixed"` preserves the original grid. Initial attack knots remain.
+- `noise_estimator="power_fit"` estimates nonnegative source powers while
+  accounting for overlapping analysis/synthesis filters. `"band_rms"` retains
+  the original estimate. A stationary synthetic control improves, while real
+  attack comparisons remain mixed.
+- `cap_noise_energy=True` bounds the sum of independent noise powers at each
+  knot by local reference RMS squared. It does not bound every intermediate
+  sample or identify physical noise; false preserves the old result.
+- `demod_boundary="zero"` adds 0.5 s of zeros at each end for demodulation's
+  low-pass filter only. `"legacy"` retains the original boundary treatment.
+  The zero-extension assumption is unsuitable for an arbitrary mid-note crop.
+
+Audit onset and choose an audible normalization anchor before comparing attacks.
+The probe example accepts explicit per-case `analysis_start`; the onset-audit
+example proposes energy-rise candidates that require review. The analysis does
+not automatically align a recording. `harmonics=1` is supported and exports one
+tone, although internal fundamental measurement uses at least two spectral bands.
+
 Profiles are immutable and validated. `profile.to_dict()` and
 `SpectralProfile.from_dict(data)` support plain JSON. The instrument's profile
 also round-trips through normal score JSON and the instrument registry. Unknown
