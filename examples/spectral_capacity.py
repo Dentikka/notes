@@ -15,11 +15,20 @@ from notes import SpectralTone
 from notes.ears import load, spectral_profile
 from notes.ears.note_profile import profile_note
 from notes.engine import RenderContext, Voice, write_wav
-from scipy.signal import stft
+from scipy.signal import butter, sosfiltfilt, stft
 
 
 def rms(x: np.ndarray) -> float:
     return float(np.sqrt(np.mean(x*x)))
+
+
+def analysis_band(audio: np.ndarray, sr: int, cutoff: float | None, expected_hz: float) -> np.ndarray:
+    """Explicit symmetric analysis filter; None preserves the original array."""
+    if cutoff is None:
+        return audio
+    if not np.isfinite(cutoff) or not 0 < cutoff < expected_hz/4:
+        raise ValueError('analysis highpass must be positive and below one quarter of the known fundamental')
+    return sosfiltfilt(butter(4, cutoff, fs=sr, btype='highpass', output='sos'), audio)
 
 
 def probe(cases: list[dict], output: Path, sr: int = 44100, knot_policy: str = 'fixed',
@@ -35,8 +44,11 @@ def probe(cases: list[dict], output: Path, sr: int = 44100, knot_policy: str = '
         if not np.isfinite(analysis_start) or analysis_start < 0:
             raise ValueError('analysis_start must be finite and nonnegative')
         reference = load(path, sr=sr, start=analysis_start, end=analysis_start+4.).mean(0)
+        cutoff = case.get('analysis_highpass_hz')
+        reference = analysis_band(reference, sr, cutoff, case['f0_prior'])
         row = {'id': case['id'], 'family': case.get('family'), 'scope': 'same-record capacity'}
         row['analysis_start'] = analysis_start
+        row['analysis_highpass_hz'] = cutoff
         try:
             profile = spectral_profile(reference, sr, case['f0_prior'], pitch=case['pitch'],
                                        knot_policy=knot_policy, noise_estimator=noise_estimator,
@@ -70,8 +82,12 @@ def probe(cases: list[dict], output: Path, sr: int = 44100, knot_policy: str = '
         stem = output/f'case-{index:02d}'
         stem.with_suffix('.profile.json').write_text(json.dumps(profile.to_dict(), indent=2)+'\n')
         stem.with_suffix('.controls.json').write_text(json.dumps(params, indent=2)+'\n')
-        write_wav(stem.with_suffix('.wav'), np.stack([audio, audio]), sr, bits=24)
+        preview_gain = min(1., .89/max(float(abs(audio).max()), 1e-30))
+        write_wav(stem.with_suffix('.wav'), np.stack([audio, audio])*preview_gain, sr, bits=24)
+        row['preview_gain_db'] = float(20*np.log10(preview_gain))
+        row['preview_peak_dbfs'] = float(20*np.log10(max(float(abs(audio).max())*preview_gain, 1e-30)))
         anchor = slice(round(.1*sr), round(.3*sr))
+        audio = analysis_band(audio, sr, cutoff, case['f0_prior'])
         target = reference*.02/rms(reference[anchor])
         audio = audio*.02/rms(audio[anchor])
         row['windows'] = {}
