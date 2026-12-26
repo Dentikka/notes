@@ -74,8 +74,8 @@ other pitches, dynamics and continuous articulation remain unproven. This source
 is an optional reconstruction tool; accepted instrument presets are unchanged.
 
 `lower.interpolate(upper, fraction)` constructs a bounded numeric profile between
-two `SpectralProfile` anchors. Ratios interpolate geometrically; tone and noise
-powers interpolate linearly. Interior fractions use a shared fixed grid of at
+two `SpectralProfile` anchors. Ratios interpolate geometrically; by default tone
+and noise powers interpolate linearly. Interior fractions use a shared fixed grid of at
 most 16 times through the shorter observed endpoint. Zero and one return the
 original endpoint objects exactly. Equal component counts, compatible rounded
 component numbers and identical noise bands are required. No extrapolation,
@@ -83,3 +83,16 @@ velocity inference, automatic source selection or physical register law is
 provided. The shared grid may lose temporal detail; compare each anchor on the
 same grid before attributing a change to timbre interpolation. A target recording
 used to select the fraction is calibration data, not independent validation.
+
+`amplitude_policy="shape_decay"` separates a per-component early RMS anchor
+(nine points between 0.1 and 0.3 s) from relative log-amplitude evolution. Missing
+anchors fall back to power interpolation. This experimental policy did not give
+a consistent improvement on the checked piano transfers; `"power"` remains the
+default. Neither policy changes an existing profile or instrument preset.
+
+Diagnostic case manifests may specify `analysis_highpass_hz`, constrained below
+one quarter of the known fundamental. Fitting then analyzes that band, and
+evaluation/embedding checks apply the same filter to reference and render.
+Exported WAV previews remain raw synthesis with a recorded peak-safe gain;
+they are not implicitly high-pass filtered. Matched-domain scores must not be
+described as a change in the synthesizer. Original references remain untouched.
