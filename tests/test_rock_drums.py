@@ -1,6 +1,5 @@
 import numpy as np
 import pytest
-
 from notes import RockKit
 from notes.engine import RenderContext, Voice
 from notes.engine.drum_physics import MEMBRANE_RATIOS, membrane, wash
@@ -18,6 +17,21 @@ def _hit(sound, vel=0.8, seed=0, **kw):
 def _centroid(y):
     spec = np.abs(np.fft.rfft(y))
     return float(np.sum(spec * np.fft.rfftfreq(y.size, 1 / SR)) / np.sum(spec))
+
+
+def test_damped_snare_preserves_other_hits_and_reduces_late_wire_energy():
+    np.testing.assert_array_equal(_hit('kick'), _hit('kick', damped_snare=True))
+    control = _hit('snare')
+    damped = _hit('snare', damped_snare=True)
+    assert len(control) == len(damped)
+    assert np.linalg.norm(np.diff(damped[SR//3:])) < .2 * np.linalg.norm(np.diff(control[SR//3:]))
+    ctx = RenderContext(SR, 120)
+    v = Voice(0., 38., .1, .8, {'damped_snare': False})
+    np.testing.assert_array_equal(RockKit(damped_snare=True).voice(v, ctx, np.random.default_rng(0)), control)
+    with pytest.raises(ValueError, match='damped_snare'):
+        RockKit(damped_snare='false')
+    with pytest.raises(ValueError, match='snare sound'):
+        RockKit().voice(Voice(0., 36., .1, .8, {'damped_snare': True}), ctx, np.random.default_rng(0))
 
 
 @pytest.mark.parametrize("sound", SOUNDS)

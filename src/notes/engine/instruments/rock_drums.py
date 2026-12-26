@@ -45,7 +45,8 @@ def _kick(sr: int, rng: np.random.Generator, vel: float, k: float, d: float, cli
     return filt(filt(y, "peak", 3500.0, sr, 1.0, 4.0 * click), "lowpass", 9000.0, sr, 0.7)
 
 
-def _snare(sr: int, rng: np.random.Generator, vel: float, k: float, d: float, wires: float, rimshot: float):
+def _snare(sr: int, rng: np.random.Generator, vel: float, k: float, d: float, wires: float, rimshot: float,
+           damped: bool = False):
     t = _time(0.7 * d, sr)
     head = membrane(t, _SNARE_HZ * k, 0.09 * d, rng, strike=0.45, glide=0.12 * vel, n_modes=10, damping=1.2)
     # The wires buzz against the snare-side head: noise gated by the head's own motion.
@@ -55,12 +56,23 @@ def _snare(sr: int, rng: np.random.Generator, vel: float, k: float, d: float, wi
     body = filt(rng.uniform(-1.0, 1.0, t.size), "bandpass", 450.0, sr, 0.8)
     rattle = (0.85 * buzz + 0.3 * body) * (0.4 * motion + np.exp(-t / (0.16 * d)))
     stick = impact(t.size, sr, rng, hardness=0.7 + 0.3 * vel, length=0.0008)
+    if damped:
+        # Direct head motion falls rapidly, leaving a quieter resonant tail.
+        u = t / d
+        head *= .94 * np.exp(-u / .042)
+        head += .038 * np.sin(2 * np.pi * 216. * k * t) * np.exp(-u / .154)
+        # Wire contact loses its bright edge before the lower rattle dies away.
+        dark = filt(buzz, "lowpass", 3300., sr, .7)
+        contact = (1. - np.exp(-u / .003)) * (.8 + .2 * motion)
+        rattle = contact * (.66 * dark * np.exp(-u / .082) + .055 * buzz * np.exp(-u / .044)
+                            + .22 * body * np.exp(-u / .112))
+        stick = filt(stick, "lowpass", 3900., sr, .7)
     y = head + wires * (0.5 + 0.5 * vel) * rattle + 0.7 * stick
     if rimshot:
         # Stick across head and rim at once: the shell and rim ring, a hard crack on top.
         ring = metal(t, rng, n_modes=12, low=420.0, high=1900.0, tau_low=0.06, tau_high=0.03)
         y = y + rimshot * (0.8 * ring + 0.6 * impact(t.size, sr, rng, hardness=1.0, length=0.0005))
-    return y
+    return filt(y, "lowpass", 4900., sr, .7) if damped else y
 
 
 def _tom(sr: int, rng: np.random.Generator, vel: float, f0: float, d: float, ring: float, *,
@@ -152,6 +164,8 @@ class RockKit(Instrument):
     shapes the timbre; closed hats choke the open hat. `kick_damping` controls
     frequency-dependent losses of the kick head; `kick_body` its second-head share.
     Defaults retain the original kit.
+    ``damped_snare=True`` shortens the direct head response and darkens the
+    wire decay. It can also be toggled on individual snare notes.
     Per-note ``tune`` and ``decay`` override their absolute instrument values,
     so one track can tune each drum independently while sharing hat chokes.
     Tune is supported on pitched heads/cymbals/cowbell; decay also on clap.
@@ -187,8 +201,11 @@ class RockKit(Instrument):
     tom_velocity_glide: float = 1.
     tom_modes: int = 7
     tom_damping: float = 1.6
+    damped_snare: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.damped_snare, bool):
+            raise ValueError('damped_snare must be boolean')
         if not np.isfinite(self.tune):
             raise ValueError('tune must be finite')
         if not np.isfinite(self.decay) or self.decay <= 0:
@@ -246,7 +263,7 @@ class RockKit(Instrument):
         k, d = 2.0 ** (self.tune / 12.0), self.decay
         sounds = {
             "kick": (lambda r: _kick(sr, r, vel, k, d, self.click, self.kick_damping, self.kick_body), 0.95),
-            "snare": (lambda r: _snare(sr, r, vel, k, d, self.wires, self.rimshot), 0.8),
+            "snare": (lambda r: _snare(sr, r, vel, k, d, self.wires, self.rimshot, self.damped_snare), 0.8),
             "rim": (lambda r: _cross_stick(sr, r, vel), 0.45),
             "hat": (lambda r: _hat(sr, r, vel, k, 0.035 * d, 0.25), 0.28),
             "pedal_hat": (lambda r: _pedal_hat(sr, r), 0.22),
@@ -265,6 +282,10 @@ class RockKit(Instrument):
     def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
         name = v.params.get("sound") or GM_DRUM_NAMES.get(int(round(v.pitch)))
         controls = self._note_controls(v.params)
+        if 'damped_snare' in v.params:
+            if name != 'snare':
+                raise ValueError('damped_snare requires a snare sound')
+            controls['damped_snare'] = v.params['damped_snare']
         if 'tune' in controls and name in ('rim', 'pedal_hat', 'clap'):
             raise ValueError(f'per-note tune is unsupported for {name}')
         if 'decay' in controls and name in ('rim', 'pedal_hat'):
