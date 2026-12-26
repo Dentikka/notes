@@ -18,6 +18,7 @@ STYLES = {
     'slur': dict(transition=.045),
     'fast': dict(transition=.010),
     'finger': dict(transition=.010, dip_db=5.5, dip_time=.14),
+    'glide': dict(transition=.400),
 }
 
 
@@ -78,8 +79,9 @@ def audit(cases, output):
             song = Song(Track('test', Violin(vibrato=0.))(pair), bpm=60, sample_rate=SR,
                         a4=443., loudness=None, seed=271)
             signal = render_score(song.compile()).audio[0]
+            start_s, end_s = (.35, .85) if case['articulation'] == 'glissando' else (.45, .75)
             row[name] = describe(bow_transition(signal, SR, first, second,
-                                                start=.45, end=.75, tuning=443.))
+                                                start=start_s, end=end_s, tuning=443.))
         print(case['id'], round(ref.width*1000), round(ref.dip_db, 2), flush=True)
     output.write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
 

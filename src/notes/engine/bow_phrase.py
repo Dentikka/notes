@@ -79,8 +79,8 @@ def bow_phrases(events: Sequence[NoteEvent], tempo: TempoMap) -> list[NoteEvent]
             if any(name in params for name in ('pitch_points', 'bend', 'slide', 'bow_points')):
                 raise ValueError('continuous bow already defines its own pitch path')
             width = params.get('bow_transition', .045)
-            if isinstance(width, bool) or not isinstance(width, (float, int)) or not 0 < width <= .25:
-                raise ValueError('bow_transition must be in (0, .25] seconds')
+            if isinstance(width, bool) or not isinstance(width, (float, int)) or not 0 < width <= 1.:
+                raise ValueError('bow_transition must be in (0, 1] seconds')
             boundary = tempo.seconds(note.time)
             room = .4*min(boundary-tempo.seconds(prev.time), tempo.seconds(note.end)-boundary)
             half = min(width/2, room)

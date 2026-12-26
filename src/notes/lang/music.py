@@ -237,8 +237,8 @@ class Music:
         """
         if not isinstance(group, str) or not group:
             raise ValueError('slur group must be a nonempty string')
-        if isinstance(transition, bool) or not isinstance(transition, (float, int)) or not 0 < transition <= .25:
-            raise ValueError('slur transition must be in (0, .25] seconds')
+        if isinstance(transition, bool) or not isinstance(transition, (float, int)) or not 0 < transition <= 1.:
+            raise ValueError('slur transition must be in (0, 1] seconds')
         if isinstance(dip_db, bool) or not isinstance(dip_db, (float, int)) or not 0 <= dip_db <= 24:
             raise ValueError('slur dip_db must be in [0, 24]')
         if isinstance(dip_time, bool) or not isinstance(dip_time, (float, int)) or not 0 < dip_time <= .5:

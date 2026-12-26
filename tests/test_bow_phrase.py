@@ -103,3 +103,13 @@ def test_finger_change_dip_is_local_and_preserves_repeated_notes():
         line.slur(dip_db=-3)
     with pytest.raises(ValueError, match='dip_time'):
         line.slur(dip_time=np.nan)
+
+
+def test_long_glide_keeps_a_plateau_on_short_intervening_notes():
+    line = cat(Note(60, 1), Note(67, .1), Note(62, 1)).slur(transition=.4)
+    score = Song(Track('v', Violin())(line), bpm=60).compile()
+    event, = bow_phrases(score.events, score.tempo_map())
+    points = event.param('bow_points')
+    np.testing.assert_allclose([row[0] for row in points], [.96, 1.04, 1.06, 1.14])
+    with pytest.raises(ValueError, match='transition'):
+        line.slur(transition=1.1)
