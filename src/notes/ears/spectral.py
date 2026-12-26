@@ -9,7 +9,8 @@ from notes.engine.spectral import SpectralProfile
 
 
 def spectral_profile(audio: np.ndarray, sr: int, expected_hz: float, *, pitch: float,
-                     harmonics: int = 32, normalize_rms: float | None = .02) -> SpectralProfile:
+                     harmonics: int = 32, normalize_rms: float | None = .02,
+                     knot_policy: str = 'fixed') -> SpectralProfile:
     """Analyze one known steady mono note into <=16 magnitude knots per component.
 
     Complex demodulation estimates magnitudes and residual noise energy only;
@@ -18,6 +19,8 @@ def spectral_profile(audio: np.ndarray, sr: int, expected_hz: float, *, pitch: f
     noise bands are approximate, not a calibrated model of an instrument body.
     No automatic onset correction or cross-note/velocity transfer is inferred.
     """
+    if knot_policy not in ('fixed', 'adaptive'):
+        raise ValueError('knot_policy must be fixed or adaptive')
     if np.iscomplexobj(audio):
         raise ValueError('spectral analysis requires real mono audio')
     x = np.asarray(audio, dtype=float)
@@ -40,6 +43,8 @@ def spectral_profile(audio: np.ndarray, sr: int, expected_hz: float, *, pitch: f
     end = len(x)/sr-.05
     knots = np.array([0., .008, .02, .05, .1, .2, .4, .8, 1.6, 3.2, 5., 7., 9., 11., 13.])
     knots = np.r_[knots[knots < end], end]
+    if knot_policy == 'adaptive':
+        knots = np.unique(np.r_[np.linspace(0., end, 400), knots])
 
     def values(signal: np.ndarray) -> tuple[float, ...]:
         result = []
@@ -69,6 +74,20 @@ def spectral_profile(audio: np.ndarray, sr: int, expected_hz: float, *, pitch: f
         power = sosfiltfilt(butter(2, 20., fs=sr, output='sos'), band*band)
         noise.append(values(np.sqrt(np.maximum(power, 0.))))
         bands.append((low, high))
+    if knot_policy == 'adaptive':
+        curves = np.asarray([*amplitudes, *noise])
+        energy = np.linalg.norm(curves, axis=0)
+        scale = np.maximum(energy, .02*energy.max()+1e-30)
+        selected = sorted({0, len(knots)-1, *(int(np.argmin(abs(knots-t))) for t in [.008, .02, .05, .1, .2])})
+        while len(selected) < 16:
+            approximation = np.array([np.interp(knots, knots[selected], row[selected]) for row in curves])
+            error = np.linalg.norm(curves-approximation, axis=0)/scale
+            error[selected] = -1.
+            selected.append(int(np.argmax(error)))
+            selected.sort()
+        knots = knots[selected]
+        amplitudes = [tuple(row[selected]) for row in curves[:len(amplitudes)]]
+        noise = [tuple(row[selected]) for row in curves[len(amplitudes):]]
     return SpectralProfile(pitch=pitch, reference_hz=measured.f0,
                            ratios=tuple(frequencies/measured.f0), times=tuple(knots),
                            amplitudes=tuple(amplitudes), noise_rms=tuple(noise), noise_bands=tuple(bands))
