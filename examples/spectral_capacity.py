@@ -24,7 +24,7 @@ def rms(x: np.ndarray) -> float:
 
 def probe(cases: list[dict], output: Path, sr: int = 44100, knot_policy: str = 'fixed',
           measured_pitch: bool = False, noise_estimator: str = 'band_rms',
-          cap_noise_energy: bool = False) -> list[dict]:
+          cap_noise_energy: bool = False, demod_boundary: str = 'legacy') -> list[dict]:
     output.mkdir(parents=True, exist_ok=True)
     rows = []
     for index, case in enumerate(cases):
@@ -36,7 +36,7 @@ def probe(cases: list[dict], output: Path, sr: int = 44100, knot_policy: str = '
         try:
             profile = spectral_profile(reference, sr, case['f0_prior'], pitch=case['pitch'],
                                        knot_policy=knot_policy, noise_estimator=noise_estimator,
-                                       cap_noise_energy=cap_noise_energy)
+                                       cap_noise_energy=cap_noise_energy, demod_boundary=demod_boundary)
         except ValueError as error:
             row['analysis_rejected'] = str(error)
             rows.append(row)
@@ -105,7 +105,8 @@ if __name__ == '__main__':
     parser.add_argument('--measured-pitch', action='store_true')
     parser.add_argument('--noise-estimator', choices=['band_rms', 'power_fit'], default='band_rms')
     parser.add_argument('--cap-noise-energy', action='store_true')
+    parser.add_argument('--demod-boundary', choices=['legacy', 'zero'], default='legacy')
     args = parser.parse_args()
     probe(json.loads(args.manifest.read_text(encoding='utf-8')), args.output,
           knot_policy=args.knot_policy, measured_pitch=args.measured_pitch, noise_estimator=args.noise_estimator,
-          cap_noise_energy=args.cap_noise_energy)
+          cap_noise_energy=args.cap_noise_energy, demod_boundary=args.demod_boundary)

@@ -12,7 +12,7 @@ from notes.engine.spectral import SpectralProfile
 def spectral_profile(audio: np.ndarray, sr: int, expected_hz: float, *, pitch: float,
                      harmonics: int = 32, normalize_rms: float | None = .02,
                      knot_policy: str = 'fixed', noise_estimator: str = 'band_rms',
-                     cap_noise_energy: bool = False) -> SpectralProfile:
+                     cap_noise_energy: bool = False, demod_boundary: str = 'legacy') -> SpectralProfile:
     """Analyze one known steady mono note into <=16 magnitude knots per component.
 
     Complex demodulation estimates magnitudes and residual noise energy only;
@@ -27,6 +27,8 @@ def spectral_profile(audio: np.ndarray, sr: int, expected_hz: float, *, pitch: f
         raise ValueError('noise_estimator must be band_rms or power_fit')
     if not isinstance(cap_noise_energy, bool):
         raise ValueError('cap_noise_energy must be boolean')
+    if demod_boundary not in ('legacy', 'zero'):
+        raise ValueError('demod_boundary must be legacy or zero')
     if np.iscomplexobj(audio):
         raise ValueError('spectral analysis requires real mono audio')
     x = np.asarray(audio, dtype=float)
@@ -68,7 +70,12 @@ def spectral_profile(audio: np.ndarray, sr: int, expected_hz: float, *, pitch: f
     amplitudes = []
     for frequency in frequencies:
         carrier = np.exp(2j*np.pi*frequency*t)
-        envelope = sosfiltfilt(lowpass, x*carrier.conj())
+        baseband = x*carrier.conj()
+        if demod_boundary == 'zero':
+            margin = round(.5*sr)
+            envelope = sosfiltfilt(lowpass, np.pad(baseband, margin))[margin:-margin]
+        else:
+            envelope = sosfiltfilt(lowpass, baseband)
         reconstruction += 2*(envelope*carrier).real
         amplitudes.append(values(2*abs(envelope)))
     residual = x-reconstruction
