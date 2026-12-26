@@ -17,3 +17,12 @@ At `.2`, this readout suppresses the fifth harmonic of an ideal periodic string.
 Changing it can recover that harmonic, but also changes all other harmonic gains.
 Dispersion, pitch attack, clank and downstream drive further affect the measured
 spectrum. Moving a comb null alone is not proof of a more realistic bass.
+
+A fixed `.17` control was compared with `.2` on 13 existing isolated reference
+notes, without fitting other parameters. Fifth-harmonic shape error improved
+13/13 early and 10/10 available late windows. Early spectral convergence improved
+4/13 and MERT 3/13; late convergence improved 2/10 and MERT 4/10. The common preset
+therefore remains unchanged. Nine original default/muted/legato voices at three
+sample rates matched the preceding implementation bit for bit. Focused controls,
+normal score JSON, constructor/note validation and engine regressions passed
+57 tests. These checks cover this readout extension, not full bass realism.
