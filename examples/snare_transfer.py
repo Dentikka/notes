@@ -38,13 +38,28 @@ def features(x, ear):
     return start, spectra, np.array(levels), ear.embed_audio(y, SR)
 
 
-def audit(cases, output, ear):
-    rows = []
+def unique_hits(cases):
+    """Keep the first occurrence of each decoded mono evaluation window."""
+    seen = {}
     for case in cases:
         path = Path(case['file'])
         if hashlib.sha256(path.read_bytes()).hexdigest() != case['sha256']:
             raise ValueError(f'wrong reference hash for {path.name}')
-        start, spectra, levels, embedding = features(load(path, sr=SR).mean(0), ear)
+        audio = load(path, sr=SR).mean(0)
+        hit, _ = align(audio)
+        digest = hashlib.sha256(hit.tobytes()).hexdigest()
+        if digest in seen:
+            print(f'Skipping {path.name}, same normalized audio as {seen[digest]}', flush=True)
+            continue
+        seen[digest] = path.name
+        yield case, audio
+
+
+def audit(cases, output, ear):
+    rows = []
+    for case, audio in unique_hits(cases):
+        path = Path(case['file'])
+        start, spectra, levels, embedding = features(audio, ear)
         voice = Voice(146., 38., .1, case['velocity'], {})
         for seed in [17, 19, 271]:
             for name, kit in KITS.items():
