@@ -45,6 +45,7 @@ def probe(cases: list[dict], output: Path, sr: int = 44100, knot_policy: str = '
                                    partial_mode='tracked', analysis_window=.12)
             valid = tracked.pitch_tracking_valid & np.isfinite(tracked.fundamental_hz)
             time = tracked.time+tracked.onset
+            valid &= (time >= 0) & (time <= len(reference)/sr)
             support = time[valid]
             if len(support) < 3 or valid.mean() < .8 or np.max(np.diff(support)) > .15:
                 row['pitch_control_rejected'] = 'insufficient continuous frequency support'
@@ -83,6 +84,8 @@ def probe(cases: list[dict], output: Path, sr: int = 44100, knot_policy: str = '
                 errors.append(float(np.linalg.norm(y-r)/max(np.linalg.norm(r), 1e-30)))
             row['windows'][name] = {'supported': True, 'spectral_convergence': float(np.mean(errors)),
                                     'RMS_error_db': float(20*np.log10(rms(audio[sl])/rms(target[sl])))}
+            if measured_pitch:
+                row['windows'][name]['pitch_extrapolated'] = bool(a < support[0] or b > support[-1])
         row['peak_dbfs'] = float(20*np.log10(max(abs(audio).max(), 1e-30)))
         rows.append(row)
         (output/'scores.json').write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
