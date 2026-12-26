@@ -190,6 +190,7 @@ def steel_string(
     pluck_sampling: str = "grid",
     partial_t60_scales: tuple[float, ...] = (),
     partial_pitch_cents: tuple[float, ...] = (),
+    secondary_t60_scales: tuple[float, ...] = (),
 ) -> np.ndarray:
     """n samples of a string plucked at fraction `pick` of its length from the bridge.
 
@@ -224,8 +225,10 @@ def steel_string(
 
     ``partial_t60_scales`` optionally multiplies individual oscillatory modes'
     native T60s after the generated excitation period ends. Positive factors
-    retain frequencies and the mathematical modal state at that point; both
-    polarisations keep their original lifetime ratios. The excitation period
+    retain frequencies and the mathematical modal state at that point.
+    On the second polarisation, secondary_t60_scales replaces the corresponding
+    leading factors relative to its own native T60. Omitted entries inherit
+    the shared factors, preserving the original ratios. The excitation period
     itself is unchanged before subsequent pickup/filter/pitch readout.
     Empty/unity factors preserve the original signal/RNG exactly. The optional
     modal path requires a contractive loop. Times refer to the source clock,
@@ -244,7 +247,9 @@ def steel_string(
     if pluck_sampling not in ("grid", "spectral"):
         raise ValueError("pluck_sampling must be grid or spectral")
     gains = _partial_gains(excitation_gains, name='excitation_gains')
-    scales = decay_scales(partial_t60_scales)
+    shared = decay_scales(partial_t60_scales)
+    overrides = decay_scales(secondary_t60_scales)
+    secondary = overrides + shared[len(overrides):]
     offsets = pitch_offsets(partial_pitch_cents)
     impulse = np.zeros(n)
     out = np.zeros(n)
@@ -254,7 +259,7 @@ def steel_string(
     else:
         prompt = min(prompt_t60, t60)
         strings = ((1.0, freq, prompt, min(t60_high, prompt)), (second, detuned, t60, t60_high))
-    for weight, f0, decay, decay_high in strings:
+    for (weight, f0, decay, decay_high), scales in zip(strings, (shared, secondary), strict=True):
         if weight <= 0:
             continue
         length, b, a = (_loop(f0, sr, decay, decay_high, stiffness) if dispersion_fit == "legacy"
