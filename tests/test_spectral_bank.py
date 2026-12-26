@@ -1,0 +1,65 @@
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from notes import Note, Song, SpectralBank, SpectralProfile, SpectralTone, Track
+from notes.engine import RenderContext, Voice, render_score
+from notes.ir import Score
+
+
+def anchor(pitch, level):
+    return SpectralProfile(pitch=pitch, reference_hz=440*2**((pitch-69)/12),
+                           times=(0., .01, .5), ratios=(1., 2., 3., 4., 5.),
+                           amplitudes=tuple((0., level*a, level*a*.25) for a in (1., .3, .1, .6, .2)),
+                           noise_bands=((400., 1200.),), noise_rms=((0., .01*level, 0.),))
+
+
+def bank(mix=0.):
+    return SpectralBank(layers=((anchor(57, .1), anchor(69, .2)), (anchor(57, .3), anchor(69, .4))),
+                        velocities=(.3, .9), formant_mix=mix)
+
+
+def test_bilinear_power_and_exact_render_at_anchor():
+    source = bank()
+    mid = source.profile_at(63, .6)
+    assert mid.amplitudes[0][1] == pytest.approx(np.sqrt(.075))
+    assert mid.noise_rms[0][1] == pytest.approx(.01*np.sqrt(.075))
+    assert source.profile_at(40, .1) is source.layers[0][0]
+    v = Voice(440., 69., .5, .9, {})
+    ctx = RenderContext(22050, 60)
+    single = SpectralTone(profile=source.layers[1][1])
+    np.testing.assert_array_equal(single.voice(v, ctx, np.random.default_rng(4)),
+                                  source.voice(v, ctx, np.random.default_rng(4)))
+
+
+def test_formant_warp_moves_energy_without_gain_or_endpoint_jumps():
+    harmonic = bank().profile_at(63, .6)
+    source = bank(1.)
+    warped = source.profile_at(63, .6)
+    assert warped.amplitudes[0] == harmonic.amplitudes[0]
+    assert not np.allclose(warped.amplitudes[1:], harmonic.amplitudes[1:])
+    np.testing.assert_allclose(np.sum(np.square(warped.amplitudes), axis=0),
+                               np.sum(np.square(harmonic.amplitudes), axis=0))
+    for pitch, step in [(57, 1e-8), (69, -1e-8)]:
+        np.testing.assert_allclose(source.profile_at(pitch+step, .3).amplitudes,
+                                   source.profile_at(pitch, .3).amplitudes, atol=1e-8)
+
+
+def test_bank_roundtrip_preserves_intermediate_pitch_bend_and_noise():
+    score = Song(Track('lead', bank(.7))(Note(64, .4, .55).param(pitch_points=((0., 0.), (.2, 1.)))),
+                 bpm=60, sample_rate=22050).compile()
+    direct = render_score(score).audio
+    assert np.isfinite(direct).all() and np.max(abs(direct)) > .01
+    np.testing.assert_array_equal(direct, render_score(Score.from_json(score.to_json())).audio)
+
+
+def test_reject_incompatible_grid_and_malformed_layers():
+    low, high = bank().layers
+    with pytest.raises(ValueError, match='pitch axis'):
+        replace(bank(), layers=(low, high[::-1]))
+    with pytest.raises(ValueError, match='incompatible'):
+        replace(bank(), layers=(low, (high[0], replace(high[1], times=(0., .2, .5)))))
+    with pytest.raises(ValueError, match='velocities'):
+        replace(bank(), velocities=(.8, .8))
+    with pytest.raises(ValueError, match='formant_mix'):
+        bank(float('nan'))
