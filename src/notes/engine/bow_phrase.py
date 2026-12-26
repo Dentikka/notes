@@ -3,10 +3,50 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
+from itertools import groupby
 
 import numpy as np
 
 from notes.ir.score import NoteEvent, TempoMap
+
+
+def bow_response(rows):
+    """Canonicalize sparse (MIDI key, touch, H1 dB, ..., Hn dB) rows."""
+    if not isinstance(rows, (tuple, list)) or len(rows) > 512:
+        raise ValueError('bow_response needs up to 512 rows')
+    if not rows:
+        return ()
+    result = []
+    for row in rows:
+        if (not isinstance(row, (tuple, list)) or not 3 <= len(row) <= 82 or len(row) != len(rows[0])
+                or any(isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, float, np.integer, np.floating))
+                       for v in row)):
+            raise ValueError('bow_response requires a rectangular table of numbers')
+        if not (0 <= row[0] <= 127 and 0 <= row[1] <= 1 and all(-24 <= g <= 24 for g in row[2:])):
+            raise ValueError('bow_response needs key 0..127, velocity 0..1 and gains in [-24,24] dB')
+        result.append(tuple(map(float, row)))
+    if len({r[:2] for r in result}) != len(result):
+        raise ValueError('duplicate bow_response key and velocity')
+    return tuple(sorted(result))
+
+
+def response_gains(rows, pitches, velocities):
+    """Interpolate along each key's touch axis, then across pitch, fading at the edges."""
+    table = {p: np.asarray(list(group)) for p, group in groupby(rows, key=lambda row: row[0])}
+    keys = np.asarray(list(table))
+    right = np.clip(np.searchsorted(keys, pitches), 0, len(keys)-1)
+    left = np.maximum(0, right-1)
+    gap = keys[right]-keys[left]
+    frac = np.clip(np.divide(pitches-keys[left], gap, out=np.zeros_like(gap), where=gap > 0), 0., 1.)
+    db = np.zeros((len(pitches), len(rows[0])-2))
+    for indices, weights in ((left, 1.-frac), (right, frac)):
+        for i in np.unique(indices):
+            use = indices == i
+            data = table[keys[i]]
+            for h in range(db.shape[1]):
+                db[use, h] += weights[use]*np.interp(velocities[use], data[:, 1], data[:, h+2])
+    outside = np.maximum(0., np.maximum(keys[0]-pitches, pitches-keys[-1]))
+    return 10**(db*np.maximum(0., 1.-outside[:, None]/4.)/20.)
 
 
 def bow_phrases(events: Sequence[NoteEvent], tempo: TempoMap) -> list[NoteEvent]:

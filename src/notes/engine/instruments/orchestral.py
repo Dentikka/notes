@@ -8,7 +8,7 @@ from scipy.signal import lfilter
 
 from notes.engine.articulation import _partial_gain_points, _unison_strings, pitch_curve
 from notes.engine.base import Instrument, RenderContext, Voice
-from notes.engine.bow_phrase import bow_curves
+from notes.engine.bow_phrase import bow_curves, bow_response, response_gains
 from notes.engine.dsp import adsr, biquad, filt, vel_gain
 from notes.engine.hammer import _radiation_loss_scale
 from notes.engine.piano_impact import _impact_controls, impact_duration, piano_impact
@@ -405,6 +405,9 @@ class BowedString(Instrument):
     Music.slur() shares a continuous bow across adjacent notes. The internal
     bow_points path holds (time, semitones, velocity) triples. On a continuous
     bow the body follows instantaneous pitch and high partials fade near Nyquist.
+    bow_response holds (MIDI pitch, velocity, H1 dB, ..., Hn dB) corrections.
+    Interpolation follows the finger and bow during slurs. Corrections fade out
+    four semitones beyond the table. They multiply any partial_gain_points.
     Optional body_eq is a tuple of (frequency_Hz, Q, gain_dB) peaking filters,
     overridden per note with the same parameter. Frequencies are absolute, not
     scaled by body_size. Empty preserves the original renderer. This is effective
@@ -417,6 +420,7 @@ class BowedString(Instrument):
     pressure: float = 0.55
     bow_noise: float = 0.025
     bow_noise_seed: int | None = None
+    bow_response: tuple[tuple[float, ...], ...] = ()
     bow_noise_highpass: float | None = None
     bow_noise_lowpass: float | None = None
     attack: float = 0.12
@@ -431,6 +435,7 @@ class BowedString(Instrument):
         object.__setattr__(self, 'body_eq', _body_eq_bands(self.body_eq))
         object.__setattr__(self, 'partial_gain_points', _partial_gain_points(self.partial_gain_points))
         self._validate_noise_seed(self.bow_noise_seed)
+        object.__setattr__(self, 'bow_response', bow_response(self.bow_response))
         for name in ('bow_noise_highpass', 'bow_noise_lowpass'):
             object.__setattr__(self, name, self._noise_corner(name, getattr(self, name)))
         _positive(body_size=self.body_size, attack=self.attack, release=self.release,
@@ -487,6 +492,13 @@ class BowedString(Instrument):
             offsets, touch = bow_curves(v.params['bow_points'], t)
             curve = offsets if curve is None else curve+offsets
         freq = np.full(n, v.freq) if curve is None else v.freq * 2 ** (curve / 12)
+        rows = bow_response(v.params['bow_response']) if 'bow_response' in v.params else self.bow_response
+        if rows and n:
+            # Interpolate controls at 1 ms intervals, leaving audio phase at full rate.
+            grid = np.unique(np.r_[np.arange(0, n, max(1, ctx.samples(.001))), n-1])
+            pitches = v.pitch + (curve[grid] if curve is not None else np.zeros(len(grid)))
+            velocities = touch[grid] if moving else np.full(len(grid), touch)
+            gains = response_gains(rows, pitches, velocities)
         phase = np.concatenate(([0.0], np.cumsum(freq[:-1] / ctx.sr)))[:n]
         y = np.zeros(n)
         if moving:
@@ -503,6 +515,8 @@ class BowedString(Instrument):
             if moving:
                 amp *= np.clip((.47*ctx.sr-hz)/(.04*ctx.sr), 0., 1.)
             partial = amp * np.sin(2 * np.pi * k * phase)
+            if rows and n and k <= gains.shape[1]:
+                partial *= np.interp(t, t[grid], gains[:, k-1])
             if partial_points is not None and k < partial_points.shape[1]:
                 partial *= np.interp(t, partial_points[:, 0], partial_points[:, k])
             y += partial

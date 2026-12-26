@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from notes import Cello, Note, Rest, Song, Track, Violin, cat
 from notes.engine import RenderContext, Voice, render_score
-from notes.engine.bow_phrase import bow_curves, bow_phrases
+from notes.engine.bow_phrase import bow_curves, bow_phrases, bow_response, response_gains
 from notes.ir import Score
 from notes.performance import read_midi_performance
 
@@ -62,3 +62,25 @@ def test_ambiguous_slurs_fail_instead_of_dropping_controls():
                  (Note(60, 1) + Note(64, 1)).bend(1.)]:
         with pytest.raises(ValueError, match='bow'):
             render_score(Song(track(pair.slur())).compile())
+
+
+def test_response_tracks_velocity_and_pitch_and_returns_to_original_outside():
+    rows = bow_response([[60, .4, 8], [56, .3, -6], [56, .7, 6]])
+    gains = response_gains(rows, np.array([52., 56., 58., 60., 62., 64.]), np.full(6, .5))
+    np.testing.assert_allclose(20*np.log10(gains[:, 0]), [0., 0., 4., 8., 4., 0.], atol=1e-12)
+    with pytest.raises(ValueError, match='duplicate'):
+        Violin(bow_response=rows+rows)
+    with pytest.raises(ValueError, match='bow_response'):
+        Cello(bow_response=[[55, .4, np.nan]])
+
+
+def test_slur_moves_harmonic_balance_without_changing_the_noise_stream():
+    plain = Violin(vibrato=0., bow_noise=0.)
+    voiced = Violin(vibrato=0., bow_noise=0., bow_response=[[57, .5, 0., 0.], [69, .5, 0., -12.]])
+    path = Voice(220., 57., 1., .5, {'bow_points': ((.48, 0., .5), (.52, 12., .5))})
+    a, b = np.random.default_rng(42), np.random.default_rng(42)
+    x, y = plain.voice(path, RenderContext(16000, 60), a), voiced.voice(path, RenderContext(16000, 60), b)
+    assert a.bit_generator.state == b.bit_generator.state
+    np.testing.assert_allclose(x[:7000], y[:7000], atol=1e-12)
+    spectra = [abs(np.fft.rfft(sig[10000:14000]*np.hanning(4000))) for sig in (x, y)]
+    assert 20*np.log10(spectra[1][220]/spectra[0][220]) == pytest.approx(-12., abs=.01)
