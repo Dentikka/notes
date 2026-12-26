@@ -31,8 +31,12 @@ def probe(cases: list[dict], output: Path, sr: int = 44100, knot_policy: str = '
         path = Path(case['path'])
         if hashlib.sha256(path.read_bytes()).hexdigest() != case['sha256']:
             raise ValueError(f"reference hash mismatch: {case['id']}")
-        reference = load(path, sr=sr, end=4.).mean(0)
+        analysis_start = float(case.get('analysis_start', 0.))
+        if not np.isfinite(analysis_start) or analysis_start < 0:
+            raise ValueError('analysis_start must be finite and nonnegative')
+        reference = load(path, sr=sr, start=analysis_start, end=analysis_start+4.).mean(0)
         row = {'id': case['id'], 'family': case.get('family'), 'scope': 'same-record capacity'}
+        row['analysis_start'] = analysis_start
         try:
             profile = spectral_profile(reference, sr, case['f0_prior'], pitch=case['pitch'],
                                        knot_policy=knot_policy, noise_estimator=noise_estimator,
