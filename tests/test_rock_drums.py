@@ -19,6 +19,25 @@ def _centroid(y):
     return float(np.sum(spec * np.fft.rfftfreq(y.size, 1 / SR)) / np.sum(spec))
 
 
+def test_resonant_snare_tail_and_per_note_override():
+    ctx = RenderContext(SR, 120)
+    kit = RockKit(damped_snare=True)
+    rng = np.random.default_rng(42)
+    control = kit.voice(Voice(0., 38., .1, .9, {}), ctx, rng)
+    other = np.random.default_rng(42)
+    hit = kit.voice(Voice(0., 38., .1, .9, {'resonant_snare': True}), ctx, other)
+    assert other.bit_generator.state == rng.bit_generator.state
+    np.testing.assert_array_equal(hit, _hit('snare', vel=.9, seed=42, resonant_snare=True))
+    assert np.isfinite(hit).all() and len(hit) == len(control)
+    def ring(x):
+        tail = x[SR//4:SR//2]
+        return abs(np.fft.rfft(tail*np.hanning(len(tail)), SR)[447])
+
+    assert ring(hit) > 2 * ring(control)
+    with pytest.raises(ValueError, match='resonant_snare'):
+        RockKit(resonant_snare=1)
+
+
 def test_damped_snare_preserves_other_hits_and_reduces_late_wire_energy():
     np.testing.assert_array_equal(_hit('kick'), _hit('kick', damped_snare=True))
     control = _hit('snare')
