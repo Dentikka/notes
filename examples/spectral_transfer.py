@@ -1,0 +1,74 @@
+"""Transfer frozen numeric profiles; adapt only supported global target frequency."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+from notes import SpectralProfile, SpectralTone
+from notes.ears import load
+from notes.ears.note_profile import profile_note
+from notes.engine import RenderContext, Voice, write_wav
+from scipy.signal import stft
+
+
+def rms(x):
+    return float(np.sqrt(np.mean(x*x)))
+
+
+def transfer(cases, output: Path):
+    output.mkdir(parents=True, exist_ok=True)
+    sr = 44100
+    rows = []
+    for i, case in enumerate(cases):
+        path = Path(case['path'])
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == case['sha256']
+        profiles = {}
+        for label, item in case['profiles'].items():
+            raw = Path(item['path']).read_bytes()
+            assert hashlib.sha256(raw).hexdigest() == item['sha256']
+            profiles[label] = SpectralProfile.from_dict(json.loads(raw))
+        start = case['analysis_start']
+        prefix = load(path, sr=sr, start=start, end=start+.9).mean(0)
+        measured = profile_note(prefix, sr, case['f0_prior'], harmonics=2,
+                                partial_mode='tracked', analysis_window=.12)
+        if not measured.frequency_supported or abs(1200*np.log2(measured.f0/case['f0_prior'])) > 50:
+            rows.append({'id': case['id'], 'rejected': 'target frequency unsupported'})
+            continue
+        # All profiles were loaded and frozen before full-reference evaluation.
+        reference = load(path, sr=sr, start=start, end=start+4.).mean(0)
+        target = reference*.02/rms(reference[4410:13230])
+        for label, profile in profiles.items():
+            audio = SpectralTone(profile=profile).voice(
+                Voice(measured.f0, case['pitch'], len(reference)/sr, .7, {}),
+                RenderContext(sr, 60), np.random.default_rng(271))
+            audio *= .02/rms(audio[4410:13230])
+            write_wav(output/f'case-{i:02d}-{label}.wav', np.stack([audio, audio]), sr, bits=24)
+            row = {'id': case['id'], 'profile': label, 'target_hz': float(measured.f0),
+                   'source_pitch': profile.pitch, 'target_pitch': case['pitch'], 'windows': {}}
+            for name, a, b in [('attack', 0., .14), ('early', .14, .8), ('late', 2., 3.)]:
+                sl = slice(round(a*sr), round(b*sr))
+                if len(reference) < sl.stop or rms(target[sl]) < .02*10**(-45/20):
+                    row['windows'][name] = None
+                    continue
+                errors = []
+                for size in [512, 2048]:
+                    r = abs(stft(target[sl], sr, nperseg=size, noverlap=size//2)[2])
+                    y = abs(stft(audio[sl], sr, nperseg=size, noverlap=size//2)[2])
+                    errors.append(float(np.linalg.norm(y-r)/np.linalg.norm(r)))
+                row['windows'][name] = {'SC': float(np.mean(errors)),
+                                        'RMS_error_db': float(20*np.log10(rms(audio[sl])/rms(target[sl])))}
+            rows.append(row)
+            (output/'scores.json').write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
+            print(json.dumps(row), flush=True)
+    (output/'scores.json').write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('manifest', type=Path)
+    parser.add_argument('output', type=Path)
+    args = parser.parse_args()
+    transfer(json.loads(args.manifest.read_text()), args.output)
