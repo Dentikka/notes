@@ -39,3 +39,19 @@ at their corresponding pitches, without refitting. Early convergence improved
 4/4 and MERT 3/4; three available late windows improved 3/3 and 2/3. Transfer
 therefore remains mixed, especially for attack and timbre. No common bass preset
 is replaced, and this result does not establish full instrument realism.
+
+## Matched drive control
+
+`spectral_transfer.py` optionally accepts `drive_control: "small_signal"` in a
+case. The default `"original"` retains the ordinary source and insert chain.
+Only `Drive` is replaced by its derivative at zero: gain, actual oversampling
+resamplers, final lowpass and wet/dry mix remain. Other inserts are unchanged.
+This diagnostic differs from setting bass drive to zero, which removes the
+insert's filtering and gain as well. Measurements record the selected control.
+
+On two prior regressions and two improved controls, eight original WAVs matched
+the frozen earlier renders exactly. Four numerical tests compare the diagnostic
+with the actual Drive derivative and verify the original/other-insert paths.
+Late B1/F#1 MERT regressions persisted under this linearization, while the two
+improved controls retained their advantage. This intervention does not support
+nonlinear drive as the main explanation of those late regressions.
