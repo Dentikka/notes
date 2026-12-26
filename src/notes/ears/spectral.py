@@ -11,7 +11,8 @@ from notes.engine.spectral import SpectralProfile
 
 def spectral_profile(audio: np.ndarray, sr: int, expected_hz: float, *, pitch: float,
                      harmonics: int = 32, normalize_rms: float | None = .02,
-                     knot_policy: str = 'fixed', noise_estimator: str = 'band_rms') -> SpectralProfile:
+                     knot_policy: str = 'fixed', noise_estimator: str = 'band_rms',
+                     cap_noise_energy: bool = False) -> SpectralProfile:
     """Analyze one known steady mono note into <=16 magnitude knots per component.
 
     Complex demodulation estimates magnitudes and residual noise energy only;
@@ -24,6 +25,8 @@ def spectral_profile(audio: np.ndarray, sr: int, expected_hz: float, *, pitch: f
         raise ValueError('knot_policy must be fixed or adaptive')
     if noise_estimator not in ('band_rms', 'power_fit'):
         raise ValueError('noise_estimator must be band_rms or power_fit')
+    if not isinstance(cap_noise_energy, bool):
+        raise ValueError('cap_noise_energy must be boolean')
     if np.iscomplexobj(audio):
         raise ValueError('spectral analysis requires real mono audio')
     x = np.asarray(audio, dtype=float)
@@ -101,6 +104,15 @@ def spectral_profile(audio: np.ndarray, sr: int, expected_hz: float, *, pitch: f
         observed = np.asarray(noise)**2
         powers = np.array([nnls(matrix, column)[0] for column in observed.T]).T
         noise = [tuple(row) for row in np.sqrt(powers)]
+    if cap_noise_energy:
+        bounds = []
+        for time in knots:
+            lo = max(0, round((time-.012)*sr))
+            hi = min(len(x), max(lo+1, round((time+.012)*sr)))
+            bounds.append(float(np.sqrt(np.mean(x[lo:hi]**2))))
+        curves = np.asarray(noise)
+        scale = np.minimum(1., np.asarray(bounds)/np.maximum(np.linalg.norm(curves, axis=0), 1e-30))
+        noise = [tuple(row*scale) for row in curves]
     return SpectralProfile(pitch=pitch, reference_hz=measured.f0,
                            ratios=tuple(frequencies/measured.f0), times=tuple(knots),
                            amplitudes=tuple(amplitudes), noise_rms=tuple(noise), noise_bands=tuple(bands))

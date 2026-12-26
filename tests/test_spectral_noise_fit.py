@@ -53,6 +53,23 @@ def known_noise_control():
     return rows
 
 
+def test_noise_cap_preserves_tones_and_bounds_knot_power():
+    sr = 8000
+    time = np.arange(2*sr)/sr
+    audio = .1*np.sin(2*np.pi*110*time)*np.minimum(time/.1, 1.)
+    old = spectral_profile(audio, sr, 110., pitch=45, harmonics=8, normalize_rms=None,
+                           knot_policy='adaptive')
+    capped = spectral_profile(audio, sr, 110., pitch=45, harmonics=8, normalize_rms=None,
+                              knot_policy='adaptive', cap_noise_energy=True)
+    assert old.amplitudes == capped.amplitudes and old.times == capped.times and old.ratios == capped.ratios
+    for i, t in enumerate(capped.times):
+        lo = max(0, round((t-.012)*sr))
+        hi = min(len(audio), max(lo+1, round((t+.012)*sr)))
+        assert np.linalg.norm(np.asarray(capped.noise_rms)[:, i]) <= np.sqrt(np.mean(audio[lo:hi]**2))+1e-14
+    assert old == spectral_profile(audio, sr, 110., pitch=45, harmonics=8, normalize_rms=None,
+                                   knot_policy='adaptive', cap_noise_energy=False)
+
+
 def test_noise_power_fit_on_independently_generated_known_coloured_noise():
     rows = known_noise_control()
     assert rows['power_fit']['relative_band_power_MAE'] < rows['band_rms']['relative_band_power_MAE']
