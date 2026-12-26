@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import numpy as np
-from scipy.signal import butter, sosfiltfilt
+from scipy.optimize import nnls
+from scipy.signal import butter, sosfiltfilt, sosfreqz
 
 from notes.ears.note_profile import profile_note
 from notes.engine.spectral import SpectralProfile
@@ -10,7 +11,7 @@ from notes.engine.spectral import SpectralProfile
 
 def spectral_profile(audio: np.ndarray, sr: int, expected_hz: float, *, pitch: float,
                      harmonics: int = 32, normalize_rms: float | None = .02,
-                     knot_policy: str = 'fixed') -> SpectralProfile:
+                     knot_policy: str = 'fixed', noise_estimator: str = 'band_rms') -> SpectralProfile:
     """Analyze one known steady mono note into <=16 magnitude knots per component.
 
     Complex demodulation estimates magnitudes and residual noise energy only;
@@ -21,6 +22,8 @@ def spectral_profile(audio: np.ndarray, sr: int, expected_hz: float, *, pitch: f
     """
     if knot_policy not in ('fixed', 'adaptive'):
         raise ValueError('knot_policy must be fixed or adaptive')
+    if noise_estimator not in ('band_rms', 'power_fit'):
+        raise ValueError('noise_estimator must be band_rms or power_fit')
     if np.iscomplexobj(audio):
         raise ValueError('spectral analysis requires real mono audio')
     x = np.asarray(audio, dtype=float)
@@ -89,6 +92,15 @@ def spectral_profile(audio: np.ndarray, sr: int, expected_hz: float, *, pitch: f
         knots = knots[selected]
         amplitudes = [tuple(row[selected]) for row in curves[:len(amplitudes)]]
         noise = [tuple(row[selected]) for row in curves[len(amplitudes):]]
+    if noise_estimator == 'power_fit':
+        # Analysis is zero-phase (|H|^4 power), synthesis is causal (|H|^2).
+        # Keep the same envelope knots, isolating noise from tone interpolation.
+        responses = np.array([abs(sosfreqz(butter(2, band, fs=sr, btype='bandpass', output='sos'),
+                                           worN=32768, fs=sr)[1])**2 for band in bands])
+        matrix = (responses**2)@responses.T/np.sum(responses, axis=1)[None, :]
+        observed = np.asarray(noise)**2
+        powers = np.array([nnls(matrix, column)[0] for column in observed.T]).T
+        noise = [tuple(row) for row in np.sqrt(powers)]
     return SpectralProfile(pitch=pitch, reference_hz=measured.f0,
                            ratios=tuple(frequencies/measured.f0), times=tuple(knots),
                            amplitudes=tuple(amplitudes), noise_rms=tuple(noise), noise_bands=tuple(bands))

@@ -23,7 +23,7 @@ def rms(x: np.ndarray) -> float:
 
 
 def probe(cases: list[dict], output: Path, sr: int = 44100, knot_policy: str = 'fixed',
-          measured_pitch: bool = False) -> list[dict]:
+          measured_pitch: bool = False, noise_estimator: str = 'band_rms') -> list[dict]:
     output.mkdir(parents=True, exist_ok=True)
     rows = []
     for index, case in enumerate(cases):
@@ -33,7 +33,8 @@ def probe(cases: list[dict], output: Path, sr: int = 44100, knot_policy: str = '
         reference = load(path, sr=sr, end=4.).mean(0)
         row = {'id': case['id'], 'family': case.get('family'), 'scope': 'same-record capacity'}
         try:
-            profile = spectral_profile(reference, sr, case['f0_prior'], pitch=case['pitch'], knot_policy=knot_policy)
+            profile = spectral_profile(reference, sr, case['f0_prior'], pitch=case['pitch'],
+                                       knot_policy=knot_policy, noise_estimator=noise_estimator)
         except ValueError as error:
             row['analysis_rejected'] = str(error)
             rows.append(row)
@@ -100,6 +101,7 @@ if __name__ == '__main__':
     parser.add_argument('output', type=Path)
     parser.add_argument('--knot-policy', choices=['fixed', 'adaptive'], default='fixed')
     parser.add_argument('--measured-pitch', action='store_true')
+    parser.add_argument('--noise-estimator', choices=['band_rms', 'power_fit'], default='band_rms')
     args = parser.parse_args()
     probe(json.loads(args.manifest.read_text(encoding='utf-8')), args.output,
-          knot_policy=args.knot_policy, measured_pitch=args.measured_pitch)
+          knot_policy=args.knot_policy, measured_pitch=args.measured_pitch, noise_estimator=args.noise_estimator)
