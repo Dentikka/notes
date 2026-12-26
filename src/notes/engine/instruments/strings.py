@@ -430,6 +430,8 @@ class BassGuitar(Instrument):
     ``pickup_position`` sets the effective readout distance from the bridge as a
     fraction of this note's vibrating length, also per note. The default 0.2
     preserves the original readout. It is not automatically scaled by fret.
+    ``secondary_t60_scales`` overrides the first N modal lifetime factors for
+    the second vibration alone. Remaining factors inherit partial_t60_scales.
     """
 
     program: int | None = 33
@@ -443,6 +445,7 @@ class BassGuitar(Instrument):
     polarization: float = 0.2
     pitch_attack: float = 15.0
     pickup_position: float = 0.2
+    secondary_t60_scales: tuple[float, ...] = ()
     tone: float = 0.5
     drive: float = 0.1
     clank: float = 0.3
@@ -453,6 +456,7 @@ class BassGuitar(Instrument):
     def __post_init__(self) -> None:
         object.__setattr__(self, 'partial_t60_scales', decay_scales(self.partial_t60_scales))
         object.__setattr__(self, 'pickup_position', _bass_pickup_position(self.pickup_position))
+        object.__setattr__(self, 'secondary_t60_scales', decay_scales(self.secondary_t60_scales))
         if self.dispersion_fit not in ("legacy", "bracketed"):
             raise ValueError("dispersion_fit must be legacy or bracketed")
 
@@ -479,13 +483,15 @@ class BassGuitar(Instrument):
         legato = bool(v.params.get("legato", False))
         t60 = 0.4 if muted else _t60(self.sustain, v.freq)
         position = _bass_pickup_position(v.params.get('pickup_position', self.pickup_position))
+        secondary = decay_scales(v.params.get('secondary_t60_scales', self.secondary_t60_scales))
         lag = int(round(position * sr / v.freq))
 
         def string(m: int) -> np.ndarray:
             y = steel_string(v.freq, m, sr, rng, t60=t60, t60_high=min(self.treble_decay, t60),
                              pick=self.pick_position, hardness=self.brightness * (0.7 if muted else 1.0),
                              noise=0.05, stiffness=stiffness, second=self.polarization,
-                             dispersion_fit=self.dispersion_fit, partial_t60_scales=losses)
+                             dispersion_fit=self.dispersion_fit, partial_t60_scales=losses,
+                             secondary_t60_scales=secondary)
             return (y - delay(y, lag)) / (2.0 * np.sin(np.pi * position)) if lag >= 1 else y
 
         gate = ctx.samples(v.dur)
