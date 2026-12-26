@@ -6,8 +6,12 @@ score stores scalar magnitudes, frequency ratios, noise ranges and envelope
 times. Oscillators and noise are generated when each note plays. No recording,
 measured phase or recorded impulse response is needed by the renderer.
 
-Each velocity row has one profile per pitch, ordered low to high. Rows must
-share the pitch axis, harmonic indices, time knots and noise bands. Use
+Each velocity row has one profile per pitch, ordered low to high. The default
+requires identical pitch axes. With `independent_pitches=True` each velocity
+row brackets and clamps the pitch independently. For example, a sparse soft
+row can end at G3 while the firm row extends up to G4. When a soft G4 is
+played the oscillator is tuned to G4 but its soft layer uses G3 coloration.
+Rows must share harmonic indices, time knots and noise bands. Use
 equal-duration input and a fixed knot grid for compatible profiles.
 
 ```python
@@ -70,6 +74,28 @@ velocity calibration or intonation. The bridge example uses processed
 single-note targets. It cannot infer string-dependent fingering, palm muting,
 stereo ambience or nonlinear interactions between simultaneous notes.
 
+## Steel-string example
+
+Use `--acoustic` during both fitting and evaluation. This mode takes the
+first 3.25 seconds from each supplied onset and allows independent pitch
+axes. It compares two additive variants, a waveguide and a preloaded modal
+model, plus spectral guidance on both physical voices. Both physical models
+use the fixed-rate body. Assign the actual string if known, otherwise document
+the assignment rule. The velocity values are coordinates chosen for the bank.
+
+```sh
+python examples/bridge_bank.py steel-fit.json steel.json --acoustic
+python examples/bridge_bank.py steel-held.json steel.json --acoustic --evaluate steel-check
+NOTES_STEEL_BANK=steel.json NOTES_STEEL_VOICE=guided_waveguide python -m notes.cli render examples/steel_evening.py -o evening --spectrogram
+```
+
+The same original fingerstyle phrase is available with `waveguide` (default),
+`modal`, `bank`, `guided_waveguide`, `guided_modal`, `dynamic_waveguide` and
+`dynamic_modal`. Only the first two work without a fitted bank. The example
+uses 0.8 fixed-Hz coloration and 0.5 level following in the dynamic variants.
+Use `--acoustic --evaluate steel-check --dynamics` to compare each physical
+source against shape guidance alone and combined shape and level guidance.
+
 ## Guiding an existing guitar track
 
 `SpectralGuide` is an optional track effect. It keeps the carrier's normal
@@ -93,9 +119,17 @@ window stride and Gaussian smoothing (55 Hz and two strides). It compares
 power normalized per frame. The default amount is .75 with a 12 dB limit
 in either direction per bin. This limit does not bound peak levels. Both
 channels share the same gains. Missing guide energy leaves the carrier
-unchanged. A missing bank or zero amount bypasses the extra synthesis.
+unchanged. A missing bank or zero amounts for both controls bypasses the extra synthesis.
 Calling an active effect outside the mixer requires an aligned channels-first
 `guide=` array. The processor can smear a transient slightly in time.
+
+The optional `level_amount` (0–1, default 0) blends the relative levels
+of each frame in decibels. Both tracks are referenced to their own total
+energy, so constant gain on the guide has no effect. Shape and level share
+the same gain limit. At half strength, an isolated 12 dB change in guide
+level produces a 6 dB change on a stationary source away from transitions.
+The normalization uses the complete passage and can change when notes are
+added elsewhere. Near-silent frames use the unmodified carrier.
 
 For the example, use the filtered bank JSON described above. The first
 command compares the raw and EQ-corrected amp paths with and without the

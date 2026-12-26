@@ -51,9 +51,11 @@ def _warp_power(profile, target_hz, mix):
 @register_instrument('spectral_bank')
 @dataclass(frozen=True, kw_only=True)
 class SpectralBank(Instrument):
-    """One oscillator set per note, driven by a rectangular grid of timbres.
+    """One oscillator set per note, driven by a grid of timbres.
 
-    Each velocity row has the same increasing pitches. All anchors must have
+    By default each velocity row has the same increasing pitches. Set
+    independent_pitches to bracket and clamp pitch separately in each row.
+    All anchors must have
     corresponding partials, knot times and noise bands. Pitch and velocity
     select up to four neighbours at note onset. Outside the grid the timbre
     clamps, but the voice still follows the score pitch, articulation and gain.
@@ -64,6 +66,7 @@ class SpectralBank(Instrument):
 
     layers: tuple[tuple[SpectralProfile, ...], ...] = ((SpectralProfile(),),)
     velocities: tuple[float, ...] = (.7,)
+    independent_pitches: bool = False
     formant_mix: float = 0.
     output_lowpass: float | None = None
     unison_cents: float = 4.
@@ -85,11 +88,14 @@ class SpectralBank(Instrument):
                              for p in row) for row in self.layers)
         if not all(isinstance(p, SpectralProfile) for row in layers for p in row):
             raise ValueError('expected numeric spectral profiles')
+        if not isinstance(self.independent_pitches, bool):
+            raise ValueError('independent_pitches must be boolean')
         pitches = tuple(p.pitch for p in layers[0])
         first = layers[0][0]
         for row in layers:
-            if tuple(p.pitch for p in row) != pitches or np.any(np.diff(pitches) <= 0):
-                raise ValueError('layers must share an increasing pitch axis')
+            axis = tuple(p.pitch for p in row)
+            if np.any(np.diff(axis) <= 0) or (not self.independent_pitches and axis != pitches):
+                raise ValueError('each layer needs an increasing pitch axis, shared unless independent_pitches')
             for p in row:
                 if (p.times != first.times or p.noise_bands != first.noise_bands
                         or not np.array_equal(np.rint(p.ratios), np.rint(first.ratios))):
@@ -124,9 +130,12 @@ class SpectralBank(Instrument):
                             q=float(.5/np.cos(np.pi*(2*i+1)/16))) for i in range(4))
 
     def profile_at(self, pitch: float, velocity: float) -> SpectralProfile:
-        columns = _bracket(tuple(p.pitch for p in self.layers[0]), pitch)
         rows = _bracket(self.velocities, velocity)
-        points = [(self.layers[i][j], u*w) for i, u in rows for j, w in columns]
+        points = []
+        for i, u in rows:
+            row = self.layers[i]
+            columns = _bracket(tuple(p.pitch for p in row), pitch)
+            points.extend((row[j], u*w) for j, w in columns)
         if len(points) == 1:
             return points[0][0]
         first = points[0][0]

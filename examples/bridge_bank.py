@@ -14,7 +14,18 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
-from notes import ElectricGuitar, Note, Rest, Song, SpectralBank, SpectralGuide, SpectralTone, Track, cat
+from notes import (
+    AcousticGuitar,
+    ElectricGuitar,
+    Note,
+    Rest,
+    Song,
+    SpectralBank,
+    SpectralGuide,
+    SpectralTone,
+    Track,
+    cat,
+)
 from notes.ears import MertEar, load, spectral_profile
 from notes.ears.note_profile import profile_note
 from notes.engine import RenderContext, Voice, build_instrument, write_wav
@@ -32,25 +43,58 @@ def read(case):
     return load(path, sr=SR, start=start, end=start+4.).mean(0)
 
 
-def fit(cases, output):
+def fit(cases, output, *, acoustic=False):
     groups = {}
+    length = round((3.25 if acoustic else 4.)*SR)
     for case in cases:
-        audio = read(case)
-        if len(audio) != 4*SR:
-            raise ValueError(f"need a full four-second anchor for {case['id']}")
+        audio = read(case)[:length]
+        if len(audio) != length:
+            raise ValueError(f"need a full {length/SR:g}-second anchor for {case['id']}")
         profile = spectral_profile(audio, SR, case['f0_prior'], pitch=case['pitch'],
                                    demod_boundary='zero', noise_estimator='power_fit', cap_noise_energy=True)
         groups.setdefault(case['velocity'], []).append(profile)
         print(case['id'], round(profile.reference_hz, 3), len(profile.ratios), flush=True)
     velocities = tuple(sorted(groups))
     layers = tuple(tuple(sorted(groups[v], key=lambda p: p.pitch)) for v in velocities)
-    bank = SpectralBank(layers=layers, velocities=velocities, program=30, velocity_power=.8, level=3.)
+    bank = SpectralBank(layers=layers, velocities=velocities, program=25 if acoustic else 30,
+                        velocity_power=1.7 if acoustic else .8, level=3., independent_pitches=acoustic)
     output.write_text(json.dumps(bank.to_spec(), allow_nan=False)+'\n')
 
 
 def bridge():
     return ElectricGuitar(drive=.65, tone=.5, level=.5, fretting=True,
                           pickup_position=.06, pickup_width=.04, pickup_q=.7)
+
+
+def steel(*, modal=False):
+    settings = dict(model='modal', pick_position=.08, brightness=1., treble_decay=1.5,
+                    prompt_decay=.7, pick_noise=.3) if modal else {}
+    return AcousticGuitar(fretting=True, body_sampling='fixed', **settings)
+
+
+def steel_sources(bank, v, seed, *, dynamics=False):
+    ctx = RenderContext(SR, 60)
+
+    def render(instrument):
+        x = instrument.voice(v, ctx, np.random.default_rng(seed))
+        for fx in instrument.inserts():
+            x = fx.process(x[None], ctx).mean(0)
+        return x
+
+    fixed = replace(bank, formant_mix=.8)
+    target = render(fixed)
+    if not dynamics:
+        yield 'power', render(bank)
+        yield 'fixed_hz', target
+    effect = SpectralGuide(bank=fixed)
+    for label, instrument in [('waveguide', steel()), ('modal', steel(modal=True))]:
+        wave = render(instrument)
+        yield label, wave
+        guide = np.pad(target[:len(wave)], (0, max(0, len(wave)-len(target))))
+        yield 'guided_'+label, effect.process(wave[None], ctx, guide=guide[None])[0]
+        if dynamics:
+            follow = replace(effect, level_amount=.5)
+            yield 'dynamic_'+label, follow.process(wave[None], ctx, guide=guide[None])[0]
 
 
 def sources(bank, v, seed, *, detail=False, guided=False):
@@ -108,7 +152,7 @@ def features(x, ear):
     return spectra, edge, ear.embed_audio(x, SR) if ear else None
 
 
-def evaluate(cases, bank, output, ear=None, *, detail=False, guided=False):
+def evaluate(cases, bank, output, ear=None, *, detail=False, guided=False, acoustic=False, dynamics=False):
     output.mkdir(parents=True, exist_ok=True)
     rows = []
     for i, case in enumerate(cases):
@@ -127,7 +171,10 @@ def evaluate(cases, bank, output, ear=None, *, detail=False, guided=False):
         v = Voice(measured.f0, case['pitch'], len(x)/SR, case['velocity'], {'string': case['string']})
         ref = normalized(x)
         signals = {}
-        for label, wave in sources(bank, v, case.get('seed', 271), detail=detail, guided=guided):
+        seed = case.get('seed', 271)
+        variants = (steel_sources(bank, v, seed, dynamics=dynamics) if acoustic else
+                    sources(bank, v, seed, detail=detail, guided=guided))
+        for label, wave in variants:
             y = normalized(wave)
             signals[label] = y
             gain = min(1., .89/max(float(abs(y).max()), 1e-12))
@@ -188,7 +235,11 @@ if __name__ == '__main__':
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--detail', action='store_true', help='compare output filtering and unison')
     modes.add_argument('--guided', action='store_true', help='compare guided and ordinary amp chains')
+    modes.add_argument('--acoustic', action='store_true', help='steel-string bank with independent pitch axes')
+    parser.add_argument('--dynamics', action='store_true', help='test half-strength guide dynamics on steel strings')
     args = parser.parse_args()
+    if args.dynamics and not (args.acoustic and args.evaluate):
+        parser.error('--dynamics requires --acoustic and --evaluate')
     cases = json.loads(args.manifest.read_text())
     if args.evaluate:
         ear = None
@@ -200,6 +251,7 @@ if __name__ == '__main__':
         spec = json.loads(args.bank.read_text())
         if spec.get('type') != 'spectral_bank':
             raise ValueError('expected a spectral bank')
-        evaluate(cases, build_instrument(spec), args.evaluate, ear, detail=args.detail, guided=args.guided)
+        evaluate(cases, build_instrument(spec), args.evaluate, ear, detail=args.detail, guided=args.guided,
+                 acoustic=args.acoustic, dynamics=args.dynamics)
     else:
-        fit(cases, args.bank)
+        fit(cases, args.bank, acoustic=args.acoustic)
