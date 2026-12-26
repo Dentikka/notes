@@ -11,7 +11,7 @@ import numpy as np
 from notes import Cello, Note, Rest, Song, Track, Violin, cat
 from notes.ears import MertEar, load
 from notes.engine import RenderContext, Voice, build_instrument
-from scipy.signal import stft
+from scipy.signal import resample_poly, stft
 
 SR = 22050
 INSTRUMENTS = {'violin': Violin, 'cello': Cello}
@@ -65,9 +65,11 @@ def shape(x, hz):
     return 10*np.log10(tones/tones.sum()+1e-10), float(10*np.log10(residual+1e-12))
 
 
-def sustain(instrument, row, hz, n):
+def sustain(instrument, row, hz, n, rate=SR):
     v = Voice(hz, row['pitch'], 1.1, row['velocity'], {})
-    wave = instrument.voice(v, RenderContext(SR, 60), np.random.default_rng(271))
+    wave = instrument.voice(v, RenderContext(rate, 60), np.random.default_rng(271))
+    if rate != SR:
+        wave = resample_poly(wave, SR, rate)
     a = round(.18*SR)
     if a+n > round(v.dur*SR):
         raise ValueError('analysis interval would include note release')
@@ -93,11 +95,20 @@ def normalized(x):
     return x*.05/np.sqrt(np.mean(x*x))
 
 
-def evaluate(cases, specs, output, ear=None):
+def upper_noise(x, hz):
+    """Power between nominal partials in the 5-9 kHz band, including FM and leakage."""
+    f, p = spectrum(x)
+    keep = (f >= 5000) & (f < 9000) & (abs(f/hz-np.rint(f/hz)) > .3)
+    return float(10*np.log10(1e-14+p[keep].sum()/max(p.sum(), 1e-24)))
+
+
+def evaluate(cases, specs, output, ear=None, *, controls=None, rate=SR):
     rows = []
     for row, x in clips(cases):
         key = row['instrument']
-        if any(p[0] == row['pitch'] for p in specs[key]['bow_response']):
+        base = build_instrument(controls[key]) if controls else INSTRUMENTS[key]()
+        adjusted = build_instrument(specs[key])
+        if any(p[0] == row['pitch'] for p in base.bow_response+adjusted.bow_response):
             raise ValueError('evaluation pitch was used in calibration')
         hz = fundamental(x, row['pitch'])
         target, noise = shape(x, hz)
@@ -106,13 +117,16 @@ def evaluate(cases, specs, output, ear=None):
         embedding = ear.embed_audio(x, SR) if ear else None
         result = dict(instrument=key, pitch=row['pitch'], dynamic=row['dynamic'], hz=hz,
                       reference_interharmonic_db=noise)
-        for label, instrument in [('base', INSTRUMENTS[key]()), ('adjusted', build_instrument(specs[key]))]:
-            y = normalized(sustain(instrument, row, hz, len(x)))
+        result['render_rate'] = rate
+        upper = upper_noise(x, hz)
+        for label, instrument in [('base', base), ('adjusted', adjusted)]:
+            y = normalized(sustain(instrument, row, hz, len(x), rate))
             profile, residual = shape(y, hz)
             spec = abs(stft(y, SR, nperseg=2048)[2])
             result[label] = dict(shape_db=float(np.mean(abs(profile-target))),
                                  sc=float(np.linalg.norm(spec-ref)/np.linalg.norm(ref)),
                                  residual_error_db=residual-noise,
+                                 upper_error_db=upper_noise(y, hz)-upper,
                                  mert=float(ear.embed_audio(y, SR)@embedding) if ear else None)
         rows.append(result)
         output.write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
@@ -167,6 +181,8 @@ if __name__ == '__main__':
     parser.add_argument('table', type=Path)
     parser.add_argument('--evaluate', type=Path)
     parser.add_argument('--checkpoint', type=Path)
+    parser.add_argument('--controls', type=Path, help='optional baseline instrument specs')
+    parser.add_argument('--rate', type=int, choices=[22050, 44100], default=SR, help='evaluation render rate')
     args = parser.parse_args()
     cases = json.loads(args.manifest.read_text())
     if args.evaluate:
@@ -176,6 +192,9 @@ if __name__ == '__main__':
 
             torch.set_num_threads(2)
             ear = MertEar(args.checkpoint)
-        evaluate(cases, json.loads(args.table.read_text()), args.evaluate, ear)
+        controls = json.loads(args.controls.read_text()) if args.controls else None
+        evaluate(cases, json.loads(args.table.read_text()), args.evaluate, ear, controls=controls, rate=args.rate)
     else:
+        if args.controls or args.rate != SR:
+            parser.error('--controls and alternate render rates require --evaluate')
         calibrate(cases, args.table)
