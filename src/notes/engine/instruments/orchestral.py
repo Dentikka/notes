@@ -8,7 +8,14 @@ from scipy.signal import lfilter
 
 from notes.engine.articulation import _partial_gain_points, _unison_strings, pitch_curve
 from notes.engine.base import Instrument, RenderContext, Voice
-from notes.engine.bow_phrase import bow_curves, bow_response, response_gains, soften_changes
+from notes.engine.bow_phrase import (
+    bow_curves,
+    bow_response,
+    bowed_vibrato,
+    response_gains,
+    soften_changes,
+    vibrato_profile,
+)
 from notes.engine.dsp import adsr, biquad, filt, vel_gain
 from notes.engine.hammer import _radiation_loss_scale
 from notes.engine.piano_impact import _impact_controls, impact_duration, piano_impact
@@ -402,6 +409,9 @@ class BowedString(Instrument):
     the noise, frequencies and random stream are untouched. Empty keeps the old
     source. Notes may override or disable a configured curve with an empty list.
     Per-note legato=True shortens attack; vibrato/bends/pitch_points are supported.
+    vibrato_profile triples give position within the held stroke, depth factor
+    and speed factor. A profile replaces the default fade and delay. An explicit
+    vibrato_delay in seconds precedes the profile. Empty restores legacy vibrato.
     Music.slur() shares a continuous bow across adjacent notes. The internal
     bow_points path holds (time, semitones, velocity) triples. On a continuous
     bow the body follows instantaneous pitch and high partials fade near Nyquist.
@@ -427,6 +437,7 @@ class BowedString(Instrument):
     release: float = 0.18
     vibrato: float = 0.12
     vibrato_rate: float = 5.3
+    vibrato_profile: tuple[tuple[float, float, float], ...] = ()
     level: float = 0.32
     body_eq: tuple[tuple[float, float, float], ...] = ()
     partial_gain_points: tuple[tuple[float, ...], ...] = ()
@@ -436,6 +447,7 @@ class BowedString(Instrument):
         object.__setattr__(self, 'partial_gain_points', _partial_gain_points(self.partial_gain_points))
         self._validate_noise_seed(self.bow_noise_seed)
         object.__setattr__(self, 'bow_response', bow_response(self.bow_response))
+        object.__setattr__(self, 'vibrato_profile', vibrato_profile(self.vibrato_profile))
         for name in ('bow_noise_highpass', 'bow_noise_lowpass'):
             object.__setattr__(self, name, self._noise_corner(name, getattr(self, name)))
         _positive(body_size=self.body_size, attack=self.attack, release=self.release,
@@ -485,7 +497,15 @@ class BowedString(Instrument):
         n = ctx.samples(v.dur) + ctx.samples(self.release)
         t = np.arange(n) / ctx.sr
         params = {"vibrato": self.vibrato, "vibrato_rate": self.vibrato_rate, **v.params}
+        profile = (vibrato_profile(v.params['vibrato_profile']) if 'vibrato_profile' in v.params
+                   else self.vibrato_profile)
+        if profile:
+            depth = float(params.pop('vibrato'))
         curve = pitch_curve(params, n, ctx.sr, rng=rng)
+        if profile:
+            motion = bowed_vibrato(profile, t, v.dur, depth, float(params['vibrato_rate']),
+                                    float(params.get('vibrato_delay', 0.)))
+            curve = motion if curve is None else curve+motion
         moving = 'bow_points' in v.params
         touch = v.vel
         if moving:
