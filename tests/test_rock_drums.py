@@ -19,6 +19,29 @@ def _centroid(y):
     return float(np.sum(spec * np.fft.rfftfreq(y.size, 1 / SR)) / np.sum(spec))
 
 
+def test_direct_wires_decay_and_isolation():
+    kit = RockKit(resonant_snare=True, wire_brightness=.6)
+    ctx = RenderContext(SR, 60)
+    waves = []
+    for tau in (.03, .15):
+        v = Voice(146., 38., .1, .7, {'wire_tau': tau})
+        y = kit.voice(v, ctx, np.random.default_rng(42))
+        waves.append(y)
+        np.testing.assert_array_equal(y, _hit('snare', .7, 42, resonant_snare=True,
+                                              wire_brightness=.6, wire_tau=tau))
+    assert np.linalg.norm(np.diff(waves[1][SR//4:])) > 2*np.linalg.norm(np.diff(waves[0][SR//4:]))
+    np.testing.assert_array_equal(_hit('snare', wires=0), _hit('snare', wires=0, wire_brightness=1.))
+    with pytest.raises(ValueError, match='snare sound'):
+        kit.voice(Voice(0., 36., .1, .8, {'wire_tau': .1}), ctx, np.random.default_rng(0))
+
+
+@pytest.mark.parametrize('key,value', [('wire_tau', 0), ('wire_tau', np.inf),
+                                       ('wire_brightness', True), ('wire_brightness', np.nan)])
+def test_wire_controls_reject_invalid_values(key, value):
+    with pytest.raises(ValueError, match=key):
+        RockKit(**{key: value})
+
+
 def test_resonant_snare_tail_and_per_note_override():
     ctx = RenderContext(SR, 120)
     kit = RockKit(damped_snare=True)

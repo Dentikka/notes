@@ -55,16 +55,21 @@ def unique_hits(cases):
         yield case, audio
 
 
-def audit(cases, output, ear):
+def audit(cases, output, ear, kits=None):
+    kits = KITS if kits is None else kits
     rows = []
+    cache = {}
     for case, audio in unique_hits(cases):
         path = Path(case['file'])
         start, spectra, levels, embedding = features(audio, ear)
         voice = Voice(146., 38., .1, case['velocity'], {})
         for seed in [17, 19, 271]:
-            for name, kit in KITS.items():
-                x = kit.voice(voice, RenderContext(SR, 60), np.random.default_rng(seed))
-                offset, spec, db, vector = features(x, ear)
+            for name, kit in kits.items():
+                key = (name, seed, voice.vel)
+                if key not in cache:
+                    x = kit.voice(voice, RenderContext(SR, 60), np.random.default_rng(seed))
+                    cache[key] = features(x, ear)
+                offset, spec, db, vector = cache[key]
                 sc = [np.linalg.norm(a-b)/np.linalg.norm(a) for a, b in zip(spectra, spec, strict=True)]
                 rows.append(dict(file=path.name, seed=seed, kit=name, reference_start=start, start=offset,
                                  sc=float(np.mean(sc)), mae=float(np.mean(abs(db-levels))),
@@ -79,6 +84,12 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ['manifest', 'output', 'checkpoint']:
         parser.add_argument(arg, type=Path)
+    parser.add_argument('--kits', type=Path, help='JSON mapping of labels to RockKit constructor arguments')
     args = parser.parse_args()
     torch.set_num_threads(2)
-    audit(json.loads(args.manifest.read_text()), args.output, MertEar(args.checkpoint))
+    kits = None
+    if args.kits:
+        kits = {name: RockKit(**spec) for name, spec in json.loads(args.kits.read_text()).items()}
+        if not kits:
+            parser.error('expected at least one kit')
+    audit(json.loads(args.manifest.read_text()), args.output, MertEar(args.checkpoint), kits)
