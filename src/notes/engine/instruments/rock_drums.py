@@ -45,8 +45,25 @@ def _kick(sr: int, rng: np.random.Generator, vel: float, k: float, d: float, cli
     return filt(filt(y, "peak", 3500.0, sr, 1.0, 4.0 * click), "lowpass", 9000.0, sr, 0.7)
 
 
+def _snare_modes(value: object) -> tuple[tuple[float, float, float], ...]:
+    if not isinstance(value, (tuple, list)) or len(value) > 32:
+        raise ValueError('snare_modes needs at most 32 (Hz, amplitude, tau) triples')
+    result = []
+    for row in value:
+        if (not isinstance(row, (tuple, list)) or len(row) != 3
+                or any(isinstance(x, (bool, np.bool_)) or not isinstance(x, (int, float, np.integer, np.floating))
+                       for x in row)):
+            raise ValueError('snare_modes needs numeric triples')
+        hz, amplitude, tau = row
+        if not (20 <= hz <= 20000 and 0 <= amplitude <= 1 and .001 <= tau <= .25):
+            raise ValueError('snare_modes requires 20..20000 Hz, amplitude 0..1, tau .001.. .25 s')
+        result.append((float(hz), float(amplitude), float(tau)))
+    return tuple(result)
+
+
 def _snare(sr: int, rng: np.random.Generator, vel: float, k: float, d: float, wires: float, rimshot: float,
-           damped: bool = False, resonant: bool = False, wire_brightness: float = 0., wire_tau: float = .11):
+           damped: bool = False, resonant: bool = False, wire_brightness: float = 0., wire_tau: float = .11,
+           snare_modes: tuple[tuple[float, float, float], ...] = ()):
     t = _time(0.7 * d, sr)
     head = membrane(t, _SNARE_HZ * k, 0.09 * d, rng, strike=0.45, glide=0.12 * vel, n_modes=10, damping=1.2)
     # The wires buzz against the snare-side head: noise gated by the head's own motion.
@@ -73,8 +90,9 @@ def _snare(sr: int, rng: np.random.Generator, vel: float, k: float, d: float, wi
             modes_rng = np.random.default_rng(stable_seed('snare-resonances', rng.bit_generator.state))
             head = filt(head, "lowpass", 370. * k, sr, .75)
             hard = np.clip((vel - .65) / .3, 0., 1.) ** 2
-            for hz, level, tau in ((297., .04, .16), (447., .009 + .033 * hard, .19),
-                                   (695., .014, .18), (806., .012, .18), (1406., .009, .15)):
+            modes = snare_modes or ((297., .04, .16), (447., .009 + .033 * hard, .19),
+                                    (695., .014, .18), (806., .012, .18), (1406., .009, .15))
+            for hz, level, tau in modes:
                 if hz * k < .45 * sr:
                     phase = modes_rng.uniform(0., 2. * np.pi)
                     head += level * np.sin(2. * np.pi * hz * k * t + phase) * np.exp(-u / tau)
@@ -194,6 +212,10 @@ class RockKit(Instrument):
     wire decay. It can also be toggled on individual snare notes.
     ``resonant_snare=True`` selects a damped head with extra resonances and
     a velocity-sensitive midrange ring. It takes precedence over damped_snare.
+    A nonempty ``snare_modes`` selects this mode and replaces its extra ring
+    with up to 32 (Hz, amplitude, decay time constant in seconds) triples.
+    Tune and decay scale their frequencies and lifetimes. The head remains.
+    An empty per-note list restores the kit's regular snare mode selection.
     ``wire_brightness`` (0..2, default 0) adds direct high-passed wire noise.
     ``wire_tau`` (.005.. .2 seconds at decay=1) controls its amplitude decay.
     Both can be set per snare note. The final hit is still peak normalized.
@@ -236,8 +258,10 @@ class RockKit(Instrument):
     resonant_snare: bool = False
     wire_brightness: float = 0.
     wire_tau: float = .11
+    snare_modes: tuple[tuple[float, float, float], ...] = ()
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, 'snare_modes', _snare_modes(self.snare_modes))
         if not isinstance(self.damped_snare, bool):
             raise ValueError('damped_snare must be boolean')
         if not isinstance(self.resonant_snare, bool):
@@ -306,8 +330,8 @@ class RockKit(Instrument):
         sounds = {
             "kick": (lambda r: _kick(sr, r, vel, k, d, self.click, self.kick_damping, self.kick_body), 0.95),
             "snare": (lambda r: _snare(sr, r, vel, k, d, self.wires, self.rimshot,
-                                        self.damped_snare, self.resonant_snare,
-                                        self.wire_brightness, self.wire_tau), 0.8),
+                                        self.damped_snare, self.resonant_snare or bool(self.snare_modes),
+                                        self.wire_brightness, self.wire_tau, self.snare_modes), 0.8),
             "rim": (lambda r: _cross_stick(sr, r, vel), 0.45),
             "hat": (lambda r: _hat(sr, r, vel, k, 0.035 * d, 0.25), 0.28),
             "pedal_hat": (lambda r: _pedal_hat(sr, r), 0.22),
@@ -326,7 +350,7 @@ class RockKit(Instrument):
     def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
         name = v.params.get("sound") or GM_DRUM_NAMES.get(int(round(v.pitch)))
         controls = self._note_controls(v.params)
-        for key in ('damped_snare', 'resonant_snare', 'wire_brightness', 'wire_tau'):
+        for key in ('damped_snare', 'resonant_snare', 'wire_brightness', 'wire_tau', 'snare_modes'):
             if key in v.params:
                 if name != 'snare':
                     raise ValueError(f'{key} requires a snare sound')
