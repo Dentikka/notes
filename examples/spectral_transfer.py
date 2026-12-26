@@ -55,10 +55,11 @@ def transfer(cases, output: Path):
         for label, instrument in instruments.items():
             profile = profiles.get(label)
             velocity = .7 if profile is not None else case.get('velocity', .7)
+            seed = case.get('seed', 271)
             ctx = RenderContext(sr, 60)
             audio = instrument.voice(
                 Voice(measured.f0, case['pitch'], len(reference)/sr, velocity, {}),
-                ctx, np.random.default_rng(271))
+                ctx, np.random.default_rng(seed))
             for effect in instrument.inserts():
                 audio = effect.process(np.atleast_2d(audio), ctx).mean(0)
             audio *= .02/rms(audio[4410:13230])
@@ -66,7 +67,7 @@ def transfer(cases, output: Path):
             write_wav(output/f'case-{i:02d}-{label}.wav', np.stack([audio, audio])*preview_gain, sr, bits=24)
             row = {'id': case['id'], 'profile': label, 'target_hz': float(measured.f0),
                    'source_pitch': profile.pitch if profile is not None else None,
-                   'target_pitch': case['pitch'], 'velocity': velocity,
+                   'target_pitch': case['pitch'], 'velocity': velocity, 'seed': seed,
                    'preview_gain_db': float(20*np.log10(preview_gain)), 'windows': {}}
             row['analysis_highpass_hz'] = cutoff
             row['preview_is_analysis_filtered'] = False
