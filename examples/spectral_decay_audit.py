@@ -6,6 +6,7 @@ slopes remain visible and are never exported as physical string parameters.
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 from dataclasses import asdict
@@ -47,11 +48,45 @@ def audit(cases, source: Path, output: Path):
         rows.append(row)
         (output/'scores.json').write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
         print(case['id'], flush=True)
+    return rows
+
+
+def propose(cases, rows, baseline_label: str):
+    """Bounded per-note initializer, conditional on early reference/source slopes.
+
+    Only H1-H5 with reliable decays in both signals are changed. This does not
+    identify physical mode T60s; the output must be rendered and checked later.
+    """
+    result = []
+    for case, row in zip(cases, rows, strict=True):
+        if case['id'] != row['id']:
+            raise ValueError('decay rows and cases must have identical order')
+        spec = copy.deepcopy(case['baselines'][baseline_label])
+        if spec['type'] != 'bass_guitar' or any(x != 1 for x in spec.get('partial_t60_scales', [])):
+            raise ValueError('proposal needs bass_guitar with unchanged modal losses')
+        data = row['windows']['early']
+        scales = [1.]*5
+        if all(data[name] is not None and data[name]['frequency_support'] >= .95
+               for name in ['reference', 'source']):
+            for h, (a, b) in enumerate(zip(data['reference']['partials'][:5],
+                                           data['source']['partials'][:5], strict=True)):
+                if a['reliable'] and b['reliable']:
+                    scales[h] = float(np.clip(b['decay_db_per_second']/a['decay_db_per_second'], .25, 8.))
+        spec['partial_t60_scales'] = scales
+        item = copy.deepcopy(case)
+        item['baselines'] = {'modal_proposal': spec}
+        result.append(item)
+    return result
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ['manifest', 'source', 'output']:
         parser.add_argument(name, type=Path)
+    parser.add_argument('--propose-from', help='baseline label matching the supplied frozen source WAVs')
     args = parser.parse_args()
-    audit(json.loads(args.manifest.read_text()), args.source, args.output)
+    cases = json.loads(args.manifest.read_text())
+    rows = audit(cases, args.source, args.output)
+    if args.propose_from:
+        proposal = propose(cases, rows, args.propose_from)
+        (args.output/'proposal.json').write_text(json.dumps(proposal, indent=2, allow_nan=False)+'\n')
