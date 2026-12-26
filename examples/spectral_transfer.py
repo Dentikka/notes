@@ -30,6 +30,11 @@ def transfer(cases, output: Path):
             raw = Path(item['path']).read_bytes()
             assert hashlib.sha256(raw).hexdigest() == item['sha256']
             profiles[label] = SpectralProfile.from_dict(json.loads(raw))
+            if 'other_path' in item:
+                other = Path(item['other_path']).read_bytes()
+                assert hashlib.sha256(other).hexdigest() == item['other_sha256']
+                profiles[label] = profiles[label].interpolate(
+                    SpectralProfile.from_dict(json.loads(other)), item['fraction'])
         start = case['analysis_start']
         prefix = load(path, sr=sr, start=start, end=start+.9).mean(0)
         measured = profile_note(prefix, sr, case['f0_prior'], harmonics=2,

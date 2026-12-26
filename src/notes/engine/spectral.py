@@ -74,3 +74,40 @@ class SpectralProfile:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+    def interpolate(self, other: SpectralProfile, fraction: float) -> SpectralProfile:
+        """Interpolate corresponding magnitude components, never recorded waves.
+
+        Effective ratios interpolate geometrically, tone/noise powers linearly.
+        Interior profiles use a shared <=16-knot grid on the shorter observed
+        interval. Components must correspond by index; differing mode counts or
+        noise bands are rejected. This empirical interpolation does not infer a
+        physical register or velocity law. Endpoints preserve profiles exactly.
+        """
+        if not isinstance(other, SpectralProfile):
+            raise ValueError('interpolation requires another SpectralProfile')
+        if isinstance(fraction, bool) or not np.isfinite(fraction) or not 0 <= fraction <= 1:
+            raise ValueError('fraction must be finite and between zero and one')
+        if fraction == 0:
+            return self
+        if fraction == 1:
+            return other
+        if len(self.ratios) != len(other.ratios) or self.noise_bands != other.noise_bands:
+            raise ValueError('interpolation requires corresponding tones and identical noise bands')
+        if not np.array_equal(np.rint(self.ratios), np.rint(other.ratios)):
+            raise ValueError('component correspondence differs between profiles')
+        end = min(self.times[-1], other.times[-1])
+        grid = np.array([0., .008, .02, .05, .1, .2, .4, .8, 1.2, 1.6, 2., 2.4, 2.8, 3.2, 3.6])
+        grid = np.r_[grid[grid < end], end]
+        w = float(fraction)
+
+        def powers(a, b):
+            return tuple(tuple(np.sqrt((1-w)*np.interp(grid, self.times, x)**2
+                                       + w*np.interp(grid, other.times, y)**2))
+                         for x, y in zip(a, b, strict=True))
+
+        return SpectralProfile(pitch=(1-w)*self.pitch+w*other.pitch,
+                               reference_hz=float(self.reference_hz**(1-w)*other.reference_hz**w),
+                               ratios=tuple(np.exp((1-w)*np.log(self.ratios)+w*np.log(other.ratios))),
+                               times=tuple(grid), amplitudes=powers(self.amplitudes, other.amplitudes),
+                               noise_rms=powers(self.noise_rms, other.noise_rms), noise_bands=self.noise_bands)
