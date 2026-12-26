@@ -69,3 +69,40 @@ Consequently this checks relative timbre and decay, not absolute note levels,
 velocity calibration or intonation. The bridge example uses processed
 single-note targets. It cannot infer string-dependent fingering, palm muting,
 stereo ambience or nonlinear interactions between simultaneous notes.
+
+## Guiding an existing guitar track
+
+`SpectralGuide` is an optional track effect. It keeps the carrier's normal
+voice sum, pickup, distortion and cabinet. The same events drive a silent
+bank at the same time. Its magnitude spectrum determines dynamic EQ gains.
+Only the carrier's complex spectrum is resynthesized. A silent carrier stays
+silent. Place this effect before the track's spatial effects.
+
+```python
+import json
+from pathlib import Path
+from notes import ElectricGuitar, SpectralGuide, Track
+from notes.engine import build_instrument
+
+bank = build_instrument(json.loads(Path("filtered.json").read_text()))
+lead = Track("lead", ElectricGuitar(), fx=[SpectralGuide(bank=bank)])
+```
+
+The offline processor uses overlapping Hann windows near 46 ms, a quarter
+window stride and Gaussian smoothing (55 Hz and two strides). It compares
+power normalized per frame. The default amount is .75 with a 12 dB limit
+in either direction per bin. This limit does not bound peak levels. Both
+channels share the same gains. Missing guide energy leaves the carrier
+unchanged. A missing bank or zero amount bypasses the extra synthesis.
+Calling an active effect outside the mixer requires an aligned channels-first
+`guide=` array. The processor can smear a transient slightly in time.
+
+For the example, use the filtered bank JSON described above. The first
+command compares the raw and EQ-corrected amp paths with and without the
+guide and also renders the bank by itself. The second runs the DSL demo
+using an uncorrected amp followed by the guide.
+
+```sh
+python examples/bridge_bank.py held.json filtered.json --evaluate guided --guided
+NOTES_BRIDGE_GUIDE=1 NOTES_BRIDGE_BANK=filtered.json python -m notes.cli render examples/bridge_bank.py -o lead --spectrogram
+```
