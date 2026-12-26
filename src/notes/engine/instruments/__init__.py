@@ -14,6 +14,7 @@ from notes.engine.instruments.spectral_bank import SpectralBank
 from notes.engine.instruments.strings import BassGuitar, ElectricGuitar, Pluck
 from notes.engine.instruments.synth import Bass, Lead, Pad, Synth
 from notes.engine.instruments.synth_guitar import SynthGuitar
+from notes.engine.instruments.voiced_piano import PianoAnchor, VoicedPiano
 
 __all__ = [
     "FM",
@@ -26,6 +27,8 @@ __all__ = [
     "Cello",
     "CoupledPiano",
     "Piano",
+    "PianoAnchor",
+    "VoicedPiano",
     "Violin",
     "DrumKit",
     "EPiano",

@@ -35,6 +35,7 @@ from notes.engine.instruments import (
     NylonGuitar,
     Pad,
     Piano,
+    PianoAnchor,
     Pluck,
     RockKit,
     SpectralBank,
@@ -42,6 +43,7 @@ from notes.engine.instruments import (
     Synth,
     SynthGuitar,
     Violin,
+    VoicedPiano,
 )
 from notes.engine.mixer import RenderResult, render_score
 from notes.engine.registry import (
@@ -68,6 +70,8 @@ __all__ = [
     "Cello",
     "CoupledPiano",
     "Piano",
+    "PianoAnchor",
+    "VoicedPiano",
     "Violin",
     "Body",
     "Cabinet",

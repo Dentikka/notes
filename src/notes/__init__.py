@@ -36,6 +36,7 @@ from notes.engine import (
     NylonGuitar,
     Pad,
     Piano,
+    PianoAnchor,
     Pluck,
     RenderResult,
     Reverb,
@@ -48,6 +49,7 @@ from notes.engine import (
     Synth,
     SynthGuitar,
     Violin,
+    VoicedPiano,
     render_score,
 )
 from notes.ir import Score
@@ -96,6 +98,8 @@ __all__ = [
     "Cello",
     "CoupledPiano",
     "Piano",
+    "PianoAnchor",
+    "VoicedPiano",
     "Violin",
     "Body",
     "Cabinet",
