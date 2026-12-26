@@ -38,8 +38,11 @@ def compare(cases, first: Path, second: Path, output: Path, checkpoint: Path):
         anchor = np.sqrt(np.mean(reference[4410:13230]**2))
         for label, a, b in [('early', .14, .8), ('late', 2., 3.)]:
             sl = slice(round(a*sr), round(b*sr))
+            if min(len(reference), *(len(signal) for signal in signals.values())) < sl.stop:
+                row['windows'][label] = None
+                continue
             rms = float(np.sqrt(np.mean(reference[sl]**2)))
-            if len(reference) < sl.stop or rms < anchor*10**(-45/20):
+            if rms < anchor*10**(-45/20):
                 row['windows'][label] = None
                 continue
             target = ear.embed_audio(reference[sl], sr)
