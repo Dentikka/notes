@@ -413,10 +413,14 @@ class BassGuitar(Instrument):
     ``dispersion_fit="bracketed"`` opts into the corrected stiffness search;
     "legacy" preserves the original waveform.
     Per-note ``stiffness`` overrides B for this note's vibrating string length.
+    ``partial_t60_scales`` supplies optional positive waveguide modal lifetime
+    multipliers, also per note. Empty retains the original source. These change
+    losses, not the excitation controls or gate; realism requires separate checks.
     """
 
     program: int | None = 33
     sustain: float = 5.0
+    partial_t60_scales: tuple[float, ...] = ()
     treble_decay: float = 0.1
     brightness: float = 0.4
     pick_position: float = 0.22
@@ -432,6 +436,7 @@ class BassGuitar(Instrument):
     level: float = 0.19
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, 'partial_t60_scales', decay_scales(self.partial_t60_scales))
         if self.dispersion_fit not in ("legacy", "bracketed"):
             raise ValueError("dispersion_fit must be legacy or bracketed")
 
@@ -453,6 +458,7 @@ class BassGuitar(Instrument):
     def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
         sr = ctx.sr
         stiffness = _note_stiffness(v, self.stiffness)
+        losses = decay_scales(v.params.get('partial_t60_scales', self.partial_t60_scales))
         muted = bool(v.params.get("palm_mute", False))
         legato = bool(v.params.get("legato", False))
         t60 = 0.4 if muted else _t60(self.sustain, v.freq)
@@ -463,7 +469,7 @@ class BassGuitar(Instrument):
             y = steel_string(v.freq, m, sr, rng, t60=t60, t60_high=min(self.treble_decay, t60),
                              pick=self.pick_position, hardness=self.brightness * (0.7 if muted else 1.0),
                              noise=0.05, stiffness=stiffness, second=self.polarization,
-                             dispersion_fit=self.dispersion_fit)
+                             dispersion_fit=self.dispersion_fit, partial_t60_scales=losses)
             return (y - delay(y, lag)) / (2.0 * np.sin(np.pi * position)) if lag >= 1 else y
 
         gate = ctx.samples(v.dur)
