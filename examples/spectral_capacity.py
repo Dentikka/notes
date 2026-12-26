@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 from notes import SpectralTone
 from notes.ears import load, spectral_profile
+from notes.ears.note_profile import profile_note
 from notes.engine import RenderContext, Voice, write_wav
 from scipy.signal import stft
 
@@ -21,28 +22,54 @@ def rms(x: np.ndarray) -> float:
     return float(np.sqrt(np.mean(x*x)))
 
 
-def probe(cases: list[dict], output: Path, sr: int = 44100) -> list[dict]:
+def probe(cases: list[dict], output: Path, sr: int = 44100, knot_policy: str = 'fixed',
+          measured_pitch: bool = False, noise_estimator: str = 'band_rms',
+          cap_noise_energy: bool = False, demod_boundary: str = 'legacy') -> list[dict]:
     output.mkdir(parents=True, exist_ok=True)
     rows = []
     for index, case in enumerate(cases):
         path = Path(case['path'])
         if hashlib.sha256(path.read_bytes()).hexdigest() != case['sha256']:
             raise ValueError(f"reference hash mismatch: {case['id']}")
-        reference = load(path, sr=sr, end=4.).mean(0)
+        analysis_start = float(case.get('analysis_start', 0.))
+        if not np.isfinite(analysis_start) or analysis_start < 0:
+            raise ValueError('analysis_start must be finite and nonnegative')
+        reference = load(path, sr=sr, start=analysis_start, end=analysis_start+4.).mean(0)
         row = {'id': case['id'], 'family': case.get('family'), 'scope': 'same-record capacity'}
+        row['analysis_start'] = analysis_start
         try:
-            profile = spectral_profile(reference, sr, case['f0_prior'], pitch=case['pitch'])
+            profile = spectral_profile(reference, sr, case['f0_prior'], pitch=case['pitch'],
+                                       knot_policy=knot_policy, noise_estimator=noise_estimator,
+                                       cap_noise_energy=cap_noise_energy, demod_boundary=demod_boundary)
         except ValueError as error:
             row['analysis_rejected'] = str(error)
             rows.append(row)
             continue
         source = SpectralTone(profile=profile)
-        audio = source.voice(Voice(profile.reference_hz, case['pitch'], len(reference)/sr, .7, {}),
+        params = {}
+        if measured_pitch:
+            tracked = profile_note(reference, sr, case['f0_prior'], harmonics=2,
+                                   partial_mode='tracked', analysis_window=.12)
+            valid = tracked.pitch_tracking_valid & np.isfinite(tracked.fundamental_hz)
+            time = tracked.time+tracked.onset
+            valid &= (time >= 0) & (time <= len(reference)/sr)
+            support = time[valid]
+            if len(support) < 3 or valid.mean() < .8 or np.max(np.diff(support)) > .15:
+                row['pitch_control_rejected'] = 'insufficient continuous frequency support'
+                rows.append(row)
+                continue
+            knots = np.linspace(support[0], support[-1], 128)
+            cents = 12*np.log2(np.interp(knots, support, tracked.fundamental_hz[valid])/profile.reference_hz)
+            params['pitch_points'] = list(zip(knots.tolist(), cents.tolist(), strict=True))
+            row['pitch_control'] = {'points': 128, 'support_fraction': float(valid.mean()),
+                                    'supported_seconds': [float(support[0]), float(support[-1])]}
+        audio = source.voice(Voice(profile.reference_hz, case['pitch'], len(reference)/sr, .7, params),
                              RenderContext(sr, 60), np.random.default_rng(271))
         if not np.isfinite(audio).all():
             raise ValueError('nonfinite generated audio')
         stem = output/f'case-{index:02d}'
         stem.with_suffix('.profile.json').write_text(json.dumps(profile.to_dict(), indent=2)+'\n')
+        stem.with_suffix('.controls.json').write_text(json.dumps(params, indent=2)+'\n')
         write_wav(stem.with_suffix('.wav'), np.stack([audio, audio]), sr, bits=24)
         anchor = slice(round(.1*sr), round(.3*sr))
         target = reference*.02/rms(reference[anchor])
@@ -64,6 +91,8 @@ def probe(cases: list[dict], output: Path, sr: int = 44100) -> list[dict]:
                 errors.append(float(np.linalg.norm(y-r)/max(np.linalg.norm(r), 1e-30)))
             row['windows'][name] = {'supported': True, 'spectral_convergence': float(np.mean(errors)),
                                     'RMS_error_db': float(20*np.log10(rms(audio[sl])/rms(target[sl])))}
+            if measured_pitch:
+                row['windows'][name]['pitch_extrapolated'] = bool(a < support[0] or b > support[-1])
         row['peak_dbfs'] = float(20*np.log10(max(abs(audio).max(), 1e-30)))
         rows.append(row)
         (output/'scores.json').write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
@@ -76,5 +105,12 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('manifest', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--knot-policy', choices=['fixed', 'adaptive'], default='fixed')
+    parser.add_argument('--measured-pitch', action='store_true')
+    parser.add_argument('--noise-estimator', choices=['band_rms', 'power_fit'], default='band_rms')
+    parser.add_argument('--cap-noise-energy', action='store_true')
+    parser.add_argument('--demod-boundary', choices=['legacy', 'zero'], default='legacy')
     args = parser.parse_args()
-    probe(json.loads(args.manifest.read_text(encoding='utf-8')), args.output)
+    probe(json.loads(args.manifest.read_text(encoding='utf-8')), args.output,
+          knot_policy=args.knot_policy, measured_pitch=args.measured_pitch, noise_estimator=args.noise_estimator,
+          cap_noise_energy=args.cap_noise_energy, demod_boundary=args.demod_boundary)
