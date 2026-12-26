@@ -58,6 +58,10 @@ class SpectralTone(Instrument):
         return self.release
 
     def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
+        return self._render(v, ctx, rng, unison_cents=0., unison_gain=0.)
+
+    def _render(self, v: Voice, ctx: RenderContext, rng: np.random.Generator, *,
+                unison_cents: float, unison_gain: float) -> np.ndarray:
         if (not np.isfinite([v.freq, v.dur, v.vel]).all() or v.freq <= 0 or v.dur < 0 or not 0 <= v.vel <= 1
                 or ctx.sr < 1000):
             raise ValueError('spectral voice requires finite positive frequency, valid duration/velocity/rate')
@@ -82,9 +86,14 @@ class SpectralTone(Instrument):
             return result
 
         y = np.zeros(n)
+        detune = 2**(unison_cents/1200.)
         for ratio, initial, values in zip(ratios, phases, self.profile.amplitudes, strict=True):
             if ratio*maximum_hz < .45*ctx.sr:
-                y += envelope(values)*np.sin(ratio*phase+initial)
+                carrier = np.sin(ratio*phase+initial)
+                if unison_gain and ratio*maximum_hz*detune < .45*ctx.sr:
+                    partner = np.sin(ratio*detune*phase+rng.uniform(-np.pi, np.pi))
+                    carrier = (carrier+unison_gain*partner)/np.hypot(1., unison_gain)
+                y += envelope(values)*carrier
         for band, values, seed in zip(self.profile.noise_bands, self.profile.noise_rms, seeds, strict=True):
             low, high = band[0], min(band[1], .45*ctx.sr)
             if low >= high:
