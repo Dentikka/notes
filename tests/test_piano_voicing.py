@@ -46,6 +46,20 @@ def test_piano_anchor_score_roundtrip():
     np.testing.assert_array_equal(render_score(score).audio, render_score(Score.from_json(score.to_json())).audio)
 
 
+@pytest.mark.parametrize('rate', [8000, 22050, 44100, 48000])
+def test_attack_only_preserves_ring_and_release_with_manual_controls(rate):
+    source = piano().attack_only()
+    v = Voice(440., 69., .5, .75, {'contact_oversample': 2, 'impact_gain': .001})
+    ctx = RenderContext(rate, 60)
+    adjusted = source.voice(v, ctx, np.random.default_rng(42))
+    control = Piano(model='hammer_damped').voice(v, ctx, np.random.default_rng(42))
+    cut = int(np.ceil(rate*.095))
+    assert not np.array_equal(adjusted[:cut], control[:cut])
+    np.testing.assert_array_equal(adjusted[cut:], control[cut:])
+    with pytest.raises(ValueError, match='end'):
+        source.attack_only(.02)
+
+
 def test_bad_voicing_rejected():
     source = piano()
     for bad in [dict(times=(.25, .02)), dict(anchors=source.anchors*2), dict(voicing_amount=np.nan),

@@ -87,6 +87,21 @@ class VoicedPiano(Piano):
     def to_spec(self):
         return {**super().to_spec(), 'anchors': [asdict(a) for a in self.anchors]}
 
+    def attack_only(self, end: float = .095) -> VoicedPiano:
+        """Use only the initial readout correction, fading to unity by end.
+
+        Disable the table's overall balance gain. Leave contact parameters,
+        pedal, manual gain curves and any synthetic action component alone.
+        """
+        if (isinstance(end, bool) or not isinstance(end, (int, float)) or not np.isfinite(end)
+                or end < .04 or (self.times and end <= self.times[0])):
+            raise ValueError('end must be at least .04 seconds and later than the first knot')
+        if not self.anchors:
+            return self
+        zero = (0.,)*len(self.anchors[0].partial_db[0])
+        anchors = tuple(replace(a, partial_db=(a.partial_db[0], zero)) for a in self.anchors)
+        return replace(self, times=(self.times[0], float(end)), anchors=anchors, balance_amount=0.)
+
     def correction(self, pitch, velocity):
         if not np.isfinite((pitch, velocity)).all() or not 0 <= velocity <= 1:
             raise ValueError('invalid voicing coordinates')

@@ -80,7 +80,7 @@ def peaks(x, hz, time):
                      for k in range(1, 9)])
 
 
-def fit(cases, output):
+def fit(cases, output, *, attack_only=False):
     rows = []
     for case in cases:
         x, background, voice, lag = reference(case)
@@ -99,6 +99,8 @@ def fit(cases, output):
     anchors = tuple(PianoAnchor(v.pitch, v.vel, float(np.clip(delta-offset, -12, 12)), values)
                     for v, delta, values in rows)
     instrument = VoicedPiano(anchors=anchors, times=TIMES, voicing_amount=.75, balance_amount=.75)
+    if attack_only:
+        instrument = instrument.attack_only()
     output.write_text(json.dumps(dict(offset_db=offset, instrument=instrument.to_spec()), allow_nan=False)+'\n')
 
 
@@ -184,7 +186,10 @@ if __name__ == '__main__':
     parser.add_argument('calibration', type=Path)
     parser.add_argument('--evaluate', type=Path)
     parser.add_argument('--checkpoint', type=Path)
+    parser.add_argument('--attack-only', action='store_true', help='fit only the short attack without level correction')
     args = parser.parse_args()
+    if args.attack_only and args.evaluate:
+        parser.error('--attack-only is a fit option, evaluate the resulting calibration directly')
     cases = json.loads(args.manifest.read_text())
     if args.evaluate:
         ear = None
@@ -195,4 +200,4 @@ if __name__ == '__main__':
             ear = MertEar(args.checkpoint)
         evaluate(cases, json.loads(args.calibration.read_text()), args.evaluate, ear)
     else:
-        fit(cases, args.calibration)
+        fit(cases, args.calibration, attack_only=args.attack_only)
