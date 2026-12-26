@@ -164,7 +164,9 @@ def demo(instrument):
                                                       strict=True)):
         at = 3*bar
         for i, pitch in enumerate(chord):
-            events.append((at+.5*i, Note(pitch, 2.86-.5*i, strength*(.79, .56, .64)[i])))
+            # Keep the low hand behind the treble line in both A/B renders.
+            left = Note(pitch, 2.86-.5*i, strength*(.79, .56, .64)[i]).param(source_gain_db=-13.)
+            events.append((at+.5*i, left))
         cursor = 0.
         for pitch, length in line:
             vel = strength*(1.04 if cursor == 0 else .81 if length < 1 else .96)
