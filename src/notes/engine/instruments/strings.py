@@ -39,6 +39,17 @@ def _t60(sustain: float, freq: float) -> float:
     return sustain * (220.0 / freq) ** 0.3
 
 
+def _bass_pickup_position(value: object) -> float:
+    """Effective sensing point, as a fraction of vibrating length from the bridge."""
+    try:
+        position = float(value)
+    except (TypeError, ValueError) as error:
+        raise ValueError('pickup_position must be finite in [0.01, 0.5]') from error
+    if isinstance(value, (bool, np.bool_)) or not np.isfinite(position) or not .01 <= position <= .5:
+        raise ValueError('pickup_position must be finite in [0.01, 0.5]')
+    return position
+
+
 def _gate(gate: int, n: int, sr: int, release: float) -> np.ndarray:
     """Unity while the note is held, then a smooth damping to zero over `release` seconds."""
     return adsr(gate, n, sr, 0.001, 1.0, 1.0, release)
@@ -416,6 +427,9 @@ class BassGuitar(Instrument):
     ``partial_t60_scales`` supplies optional positive waveguide modal lifetime
     multipliers, also per note. Empty retains the original source. These change
     losses, not the excitation controls or gate; realism requires separate checks.
+    ``pickup_position`` sets the effective readout distance from the bridge as a
+    fraction of this note's vibrating length, also per note. The default 0.2
+    preserves the original readout. It is not automatically scaled by fret.
     """
 
     program: int | None = 33
@@ -428,6 +442,7 @@ class BassGuitar(Instrument):
     dispersion_fit: str = "legacy"
     polarization: float = 0.2
     pitch_attack: float = 15.0
+    pickup_position: float = 0.2
     tone: float = 0.5
     drive: float = 0.1
     clank: float = 0.3
@@ -437,6 +452,7 @@ class BassGuitar(Instrument):
 
     def __post_init__(self) -> None:
         object.__setattr__(self, 'partial_t60_scales', decay_scales(self.partial_t60_scales))
+        object.__setattr__(self, 'pickup_position', _bass_pickup_position(self.pickup_position))
         if self.dispersion_fit not in ("legacy", "bracketed"):
             raise ValueError("dispersion_fit must be legacy or bracketed")
 
@@ -462,7 +478,7 @@ class BassGuitar(Instrument):
         muted = bool(v.params.get("palm_mute", False))
         legato = bool(v.params.get("legato", False))
         t60 = 0.4 if muted else _t60(self.sustain, v.freq)
-        position = 0.2
+        position = _bass_pickup_position(v.params.get('pickup_position', self.pickup_position))
         lag = int(round(position * sr / v.freq))
 
         def string(m: int) -> np.ndarray:

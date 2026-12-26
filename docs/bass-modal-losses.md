@@ -10,7 +10,7 @@ bass = Track("bass", BassGuitar(partial_t60_scales=(2.8,)))
 song = Song(bass(Note("E1", dur=4)), bpm=60)
 
 # A note can override the constructor's factors.
-shorter = bass(Note("A1", dur=2, partial_t60_scales=(.7,)))
+shorter = bass(Note("A1", dur=2, params={"partial_t60_scales": (.7,)}))
 ```
 
 Factors multiply resolved oscillatory loop-mode amplitude T60s in mode order.
