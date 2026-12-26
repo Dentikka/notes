@@ -225,17 +225,27 @@ class Music:
         """Scale note lengths, keeping onsets: < 1 is staccato, > 1 overlaps."""
         return Modify(self, Legato(beats(factor)))
 
-    def slur(self, group: str = 'bow', *, transition: float = .045) -> Music:
+    def slur(self, group: str = 'bow', *, transition: float = .045,
+             dip_db: float = 0., dip_time: float = .14) -> Music:
         """Join contiguous Violin/Cello notes on one bow. Rests or a new group restart it.
 
         Transition seconds are centred at each note boundary. Use distinct
         group names for simultaneous lines and for adjacent separate strokes.
+        Optional dip_db briefly softens pitch changes over dip_time seconds
+        independently of the speed of the pitch movement.
         The original notes, timing and velocities remain in the score and MIDI.
         """
         if not isinstance(group, str) or not group:
             raise ValueError('slur group must be a nonempty string')
         if isinstance(transition, bool) or not isinstance(transition, (float, int)) or not 0 < transition <= .25:
             raise ValueError('slur transition must be in (0, .25] seconds')
+        if isinstance(dip_db, bool) or not isinstance(dip_db, (float, int)) or not 0 <= dip_db <= 24:
+            raise ValueError('slur dip_db must be in [0, 24]')
+        if isinstance(dip_time, bool) or not isinstance(dip_time, (float, int)) or not 0 < dip_time <= .5:
+            raise ValueError('slur dip_time must be in (0, .5] seconds')
+        if dip_db:
+            return self.param(bow_group=group, bow_transition=float(transition),
+                              bow_dip_db=float(dip_db), bow_dip_time=float(dip_time))
         return self.param(bow_group=group, bow_transition=float(transition))
 
     def param(self, **params: Any) -> Music:
