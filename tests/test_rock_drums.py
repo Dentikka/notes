@@ -1,8 +1,9 @@
 import numpy as np
 import pytest
-from notes import RockKit
-from notes.engine import RenderContext, Voice
+from notes import Note, RockKit, Song, Track
+from notes.engine import RenderContext, Voice, render_score
 from notes.engine.drum_physics import MEMBRANE_RATIOS, membrane, wash
+from notes.ir import Score
 
 SR = 44100
 SOUNDS = ("kick", "snare", "rim", "tom_lo", "tom_mid", "tom_hi", "hat", "pedal_hat", "open_hat", "crash", "ride",
@@ -17,6 +18,27 @@ def _hit(sound, vel=0.8, seed=0, **kw):
 def _centroid(y):
     spec = np.abs(np.fft.rfft(y))
     return float(np.sum(spec * np.fft.rfftfreq(y.size, 1 / SR)) / np.sum(spec))
+
+
+def test_snare_mode_pitch_and_json():
+    modes = [[366., .3, .19]]
+    kit = RockKit(snare_modes=modes)
+    modes[0][0] = 400.
+    assert kit.snare_modes == ((366., .3, .19),)
+    for tune, hz in [(0, 366), (12, 732)]:
+        hit = _hit('snare', snare_modes=kit.snare_modes, tune=tune)
+        tail = hit[SR//4:SR//2]
+        assert abs(np.argmax(abs(np.fft.rfft(tail*np.hanning(len(tail)), SR))) - hz) <= 1
+    score = Song(Track('drums', kit)(Note(38, .2, params={'snare_modes': modes})), sample_rate=8000).compile()
+    np.testing.assert_array_equal(render_score(score).audio, render_score(Score.from_json(score.to_json())).audio)
+    reset = kit.voice(Voice(0., 38., .1, .8, {'snare_modes': []}), RenderContext(SR, 120), np.random.default_rng(0))
+    np.testing.assert_array_equal(reset, _hit('snare'))
+
+
+@pytest.mark.parametrize('row', [(366.,), (np.nan, .1, .2), (400, True, .2), (400, .1, 0.)])
+def test_snare_mode_validation(row):
+    with pytest.raises(ValueError, match='snare_modes'):
+        RockKit(snare_modes=[row])
 
 
 def test_direct_wires_decay_and_isolation():
