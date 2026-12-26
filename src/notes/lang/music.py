@@ -225,6 +225,19 @@ class Music:
         """Scale note lengths, keeping onsets: < 1 is staccato, > 1 overlaps."""
         return Modify(self, Legato(beats(factor)))
 
+    def slur(self, group: str = 'bow', *, transition: float = .045) -> Music:
+        """Join contiguous Violin/Cello notes on one bow. Rests or a new group restart it.
+
+        Transition seconds are centred at each note boundary. Use distinct
+        group names for simultaneous lines and for adjacent separate strokes.
+        The original notes, timing and velocities remain in the score and MIDI.
+        """
+        if not isinstance(group, str) or not group:
+            raise ValueError('slur group must be a nonempty string')
+        if isinstance(transition, bool) or not isinstance(transition, (float, int)) or not 0 < transition <= .25:
+            raise ValueError('slur transition must be in (0, .25] seconds')
+        return self.param(bow_group=group, bow_transition=float(transition))
+
     def param(self, **params: Any) -> Music:
         """Attach per-note parameters for the instrument (e.g. palm_mute=True); inner values win."""
         return Modify(self, Params(_freeze_params(params)))

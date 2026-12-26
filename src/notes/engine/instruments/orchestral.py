@@ -8,6 +8,7 @@ from scipy.signal import lfilter
 
 from notes.engine.articulation import _partial_gain_points, _unison_strings, pitch_curve
 from notes.engine.base import Instrument, RenderContext, Voice
+from notes.engine.bow_phrase import bow_curves
 from notes.engine.dsp import adsr, biquad, filt, vel_gain
 from notes.engine.hammer import _radiation_loss_scale
 from notes.engine.piano_impact import _impact_controls, impact_duration, piano_impact
@@ -401,6 +402,9 @@ class BowedString(Instrument):
     the noise, frequencies and random stream are untouched. Empty keeps the old
     source. Notes may override or disable a configured curve with an empty list.
     Per-note legato=True shortens attack; vibrato/bends/pitch_points are supported.
+    Music.slur() shares a continuous bow across adjacent notes. The internal
+    bow_points path holds (time, semitones, velocity) triples. On a continuous
+    bow the body follows instantaneous pitch and high partials fade near Nyquist.
     Optional body_eq is a tuple of (frequency_Hz, Q, gain_dB) peaking filters,
     overridden per note with the same parameter. Frequencies are absolute, not
     scaled by body_size. Empty preserves the original renderer. This is effective
@@ -477,21 +481,36 @@ class BowedString(Instrument):
         t = np.arange(n) / ctx.sr
         params = {"vibrato": self.vibrato, "vibrato_rate": self.vibrato_rate, **v.params}
         curve = pitch_curve(params, n, ctx.sr, rng=rng)
+        moving = 'bow_points' in v.params
+        touch = v.vel
+        if moving:
+            offsets, touch = bow_curves(v.params['bow_points'], t)
+            curve = offsets if curve is None else curve+offsets
         freq = np.full(n, v.freq) if curve is None else v.freq * 2 ** (curve / 12)
         phase = np.concatenate(([0.0], np.cumsum(freq[:-1] / ctx.sr)))[:n]
         y = np.zeros(n)
-        highest = max(v.freq, float(np.max(freq, initial=v.freq)))
-        for k in range(1, min(81, int(ctx.sr * 0.47 / highest) + 1)):
-            hz = v.freq * k
+        if moving:
+            if not np.isfinite(freq).all() or np.any(freq <= 0):
+                raise ValueError('invalid frequency on continuous bow')
+            bound = float(np.min(freq, initial=v.freq))
+        else:
+            bound = max(v.freq, float(np.max(freq, initial=v.freq)))
+        for k in range(1, min(81, int(ctx.sr * 0.47 / bound) + 1)):
+            hz = (freq if moving else v.freq) * k
             body = 0.35 + sum(g / (1 + ((hz - f / self.body_size) / (w / self.body_size)) ** 2)
                               for f, w, g in ((460, 100, 0.9), (550, 90, 0.7), (2400, 700, 1.8)))
-            amp = body * np.exp(-(k - 1) / (8 + 30 * controls['pressure'] * v.vel)) / k
+            amp = body * np.exp(-(k - 1) / (8 + 30 * controls['pressure'] * touch)) / k
+            if moving:
+                amp *= np.clip((.47*ctx.sr-hz)/(.04*ctx.sr), 0., 1.)
             partial = amp * np.sin(2 * np.pi * k * phase)
             if partial_points is not None and k < partial_points.shape[1]:
                 partial *= np.interp(t, partial_points[:, 0], partial_points[:, k])
             y += partial
         # Consume the legacy draw even with a separate noise seed: the later
         # amplitude phase and the caller's next voice must keep their old stream.
+        if moving:
+            # A longer last note must not change earlier amplitude modulation.
+            modulation_phase = rng.uniform(0, 2 * np.pi)
         excitation = rng.normal(size=n)
         if noise_seed is not None:
             excitation = np.random.default_rng(noise_seed).normal(size=n)
@@ -502,13 +521,16 @@ class BowedString(Instrument):
         if corners['bow_noise_lowpass'] is not None:
             noise = filt(noise, 'lowpass', corners['bow_noise_lowpass'], ctx.sr, 0.7)
         y += controls['bow_noise'] * noise
-        y *= 1 + 0.025 * np.sin(2 * np.pi * 1.4 * t + rng.uniform(0, 2 * np.pi))
+        if not moving:
+            modulation_phase = rng.uniform(0, 2 * np.pi)
+        y *= 1 + 0.025 * np.sin(2 * np.pi * 1.4 * t + modulation_phase)
         attack = 0.025 if v.params.get("legato", False) else self.attack
         env = adsr(ctx.samples(v.dur), n, ctx.sr, attack, 0.3, 0.88, self.release)
         if n:
             count = min(n, max(2, ctx.samples(0.002)))
             env[-count:] *= np.linspace(1, 0, count)
-        return _body_equalize(self.level * vel_gain(v.vel) * y * env, ctx.sr, body_eq, self.release)
+        gain = touch**1.5 if moving else vel_gain(v.vel)
+        return _body_equalize(self.level * gain * y * env, ctx.sr, body_eq, self.release)
 
 
 @register_instrument("violin")
