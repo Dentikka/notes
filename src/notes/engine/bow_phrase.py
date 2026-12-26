@@ -10,6 +10,40 @@ import numpy as np
 from notes.ir.score import NoteEvent, TempoMap
 
 
+def vibrato_profile(rows):
+    """Relative time, peak-depth multiplier and rate multiplier per knot."""
+    if not isinstance(rows, (tuple, list)) or len(rows) > 32:
+        raise ValueError('vibrato_profile needs up to 32 rows')
+    result = []
+    for row in rows:
+        if (not isinstance(row, (tuple, list)) or len(row) != 3
+                or any(isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, float, np.integer, np.floating))
+                       for v in row)):
+            raise ValueError('vibrato_profile needs numeric triples')
+        time, depth, rate = row
+        if (not 0 <= time <= 1 or not 0 <= depth <= 4 or not .1 <= rate <= 4
+                or (result and time <= result[-1][0])):
+            raise ValueError('vibrato_profile needs increasing fractions, depth 0..4 and rate .1..4')
+        result.append(tuple(map(float, row)))
+    return tuple(result)
+
+
+def bowed_vibrato(points, t, duration, depth, rate, delay):
+    """Integrate instantaneous rate, holding endpoint controls into release."""
+    if (not np.isfinite((depth, rate, delay)).all() or depth < 0 or rate <= 0 or delay < 0):
+        raise ValueError('invalid profiled vibrato depth, rate or delay')
+    if duration <= delay or depth == 0 or not len(t):
+        return np.zeros_like(t)
+    position = (t-delay)/(duration-delay)
+    knots, depths, rates = np.asarray(points).T
+    amp = depth*np.interp(position, knots, depths)
+    speed = rate*np.interp(position, knots, rates)
+    # Integrate only the active part of the interval crossing a fractional delay.
+    dt = np.diff(np.maximum(t-delay, 0.))
+    phase = np.r_[0., np.cumsum(dt*(speed[1:]+speed[:-1])*np.pi)]
+    return amp*np.sin(phase)
+
+
 def bow_response(rows):
     """Canonicalize sparse (MIDI key, touch, H1 dB, ..., Hn dB) rows."""
     if not isinstance(rows, (tuple, list)) or len(rows) > 512:
