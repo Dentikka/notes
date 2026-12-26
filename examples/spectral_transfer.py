@@ -11,12 +11,32 @@ from notes import SpectralProfile, SpectralTone
 from notes.ears import load
 from notes.ears.note_profile import profile_note
 from notes.engine import RenderContext, Voice, build_instrument, write_wav
-from scipy.signal import stft
+from notes.engine.dsp import filt
+from notes.engine.effects.tone import _OVERSAMPLE, Drive
+from scipy.signal import resample_poly, stft
 from spectral_capacity import analysis_band
 
 
 def rms(x):
     return float(np.sqrt(np.mean(x*x)))
+
+
+def insert_audio(effect, audio, ctx, drive_control='original'):
+    """Optional tangent of Drive at zero, retaining its gain and linear filters.
+
+    This diagnostic preserves the actual up/downsampling and lowpass; simply
+    setting bass drive=0 would also remove the insert and confound that test.
+    """
+    if drive_control not in ('original', 'small_signal'):
+        raise ValueError('drive_control must be original or small_signal')
+    x = np.atleast_2d(audio)
+    if drive_control == 'small_signal' and isinstance(effect, Drive):
+        k = 1.+24.*effect.amount
+        up = resample_poly(x, _OVERSAMPLE, 1, axis=-1)
+        linear = resample_poly(k*up, 1, _OVERSAMPLE, axis=-1)[..., :x.shape[-1]]/np.tanh(k)
+        wet = filt(linear, 'lowpass', effect.tone, ctx.sr)
+        return ((1.-effect.mix)*x+effect.mix*wet).mean(0)
+    return effect.process(x, ctx).mean(0)
 
 
 def transfer(cases, output: Path):
@@ -52,6 +72,9 @@ def transfer(cases, output: Path):
         target = reference*.02/rms(reference[4410:13230])
         instruments = {label: SpectralTone(profile=profile) for label, profile in profiles.items()}
         instruments.update({label: build_instrument(spec) for label, spec in case.get('baselines', {}).items()})
+        drive_control = case.get('drive_control', 'original')
+        if drive_control not in ('original', 'small_signal'):
+            raise ValueError('drive_control must be original or small_signal')
         for label, instrument in instruments.items():
             profile = profiles.get(label)
             velocity = .7 if profile is not None else case.get('velocity', .7)
@@ -63,7 +86,7 @@ def transfer(cases, output: Path):
                 Voice(measured.f0, case['pitch'], len(reference)/sr, velocity, {}),
                 ctx, np.random.default_rng(seed))
             for effect in instrument.inserts():
-                audio = effect.process(np.atleast_2d(audio), ctx).mean(0)
+                audio = insert_audio(effect, audio, ctx, drive_control)
             audio *= .02/rms(audio[4410:13230])
             preview_gain = min(1., .89/max(float(abs(audio).max()), 1e-30))
             write_wav(output/f'case-{i:02d}-{label}.wav', np.stack([audio, audio])*preview_gain, sr, bits=24)
@@ -72,6 +95,7 @@ def transfer(cases, output: Path):
                    'target_pitch': case['pitch'], 'velocity': velocity, 'seed': seed,
                    'preview_gain_db': float(20*np.log10(preview_gain)), 'windows': {}}
             row['analysis_highpass_hz'] = cutoff
+            row['drive_control'] = drive_control
             row['preview_is_analysis_filtered'] = False
             if cutoff is not None:
                 audio = analysis_band(audio, sr, cutoff, case['f0_prior'])
