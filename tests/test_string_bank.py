@@ -124,3 +124,18 @@ def test_fretboard_pair_score_distinguishes_swapped_strings():
     assert result['conditioned']['mae'] == 0
     assert result['pooled']['mae'] == 12
     assert result['conditioned']['signed_match'] > 0 > result['pooled']['signed_match']
+
+
+def test_short_fretboard_check_removes_tuning_cue_and_excludes_late_metrics():
+    example = runpy.run_path(str(Path(__file__).parents[1]/'tools'/'fretboard_audit.py'))
+    sr = example['SR']
+    wave = np.sin(2*np.pi*248*np.arange(round(.6*sr))/sr)
+    rows = []
+    for string, hz in [(2, 247.), (3, 248.)]:
+        row = dict(string=string, pitch=59, hz=hz)
+        example['compare'](wave, row, replace(table(), release=.08), None, equal_temperament=True)
+        assert row['synth_hz'] == pytest.approx(440*2**(-10/12))
+        assert 'ring' not in row['conditioned']
+        rows.append(row)
+    assert rows[0]['pooled_osc']['shape'] == rows[1]['pooled_osc']['shape']
+    assert rows[0]['conditioned_osc']['shape'] != rows[1]['conditioned_osc']['shape']

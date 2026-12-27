@@ -1,8 +1,10 @@
 """Calibrate and audit a procedural guitar using isolated fretboard notes.
 
 Source: collegefishiesd/guitar-fretboard-notes (CC BY-SA 4.0), local Parquet
-files only. Requires pyarrow for this analysis, never for playback. Fit eqm2
-on even MIDI pitches only. Other positions and the other player stay held.
+files only. Requires pyarrow for this analysis, never for playback. Fit one
+player on even MIDI pitches only. Check odd pitches on the calibration session
+and all positions on the other player. --equal-temperament removes measured
+tuning from synthesis while retaining it for reference-band analysis.
 No reference waveform, spectral phase or recorded impulse enters a score.
 """
 from __future__ import annotations
@@ -64,7 +66,7 @@ def recordings(root, source):
         raise ValueError('incomplete fretboard')
 
 
-def attacks(x):
+def attacks(x, *, threshold=17.):
     """High-band and broadband onset contrasts, grouped over 240 ms."""
     def energy(cut):
         y = sosfilt(butter(3, cut, btype='highpass', fs=SR, output='sos'), x)
@@ -78,7 +80,7 @@ def attacks(x):
 
     high, wide = energy(1700), energy(65)
     score = .7*change(high)+.3*change(wide)
-    peaks = find_peaks(score, height=17., distance=72, prominence=5.)[0]
+    peaks = find_peaks(score, height=threshold, distance=72, prominence=5.)[0]
     out = []
     for i in peaks:
         if high[i:i+15].max() < -21 or wide[i:i+20].max() < -17:
@@ -98,14 +100,18 @@ def highpass(x):
 
 
 def select(x, row):
-    hits = attacks(x)
+    # The additional eqm session has faster repeated plucks and less silence.
+    # Use it only to check the attack and initial ring, never to fit anchors.
+    short = row.get('source') == 'eqm'
+    size = round(.6*SR) if short else SR
+    hits = attacks(x, threshold=11. if short else 17.)
     row['onsets'] = hits
-    a = next((a for a, b in pairwise([*hits, len(x)]) if a >= .12*SR and b-a >= SR), None)
+    a = next((a for a, b in pairwise([*hits, len(x)]) if a >= .12*SR and b-a >= size), None)
     if a is None:
-        row['rejected'] = 'no full second before repeat or file end'
+        row['rejected'] = 'insufficient time before repeat or file end'
         return None
     y = highpass(x)
-    w = y[a:a+SR]
+    w = y[a:a+size]
     f = 440*2**((row['pitch']-69)/12)
     note = profile_note(w[:SR//2], SR, f, harmonics=4, partial_mode='tracked', analysis_window=.12)
     delta = 20*np.log10((rms(w[4410:13230])+1e-14)/(rms(y[a-4410:a-882])+1e-14))
@@ -116,9 +122,9 @@ def select(x, row):
     return w
 
 
-def fit(root, output):
+def fit(root, output, source):
     points, rows = [], []
-    for row, x in recordings(root, 'eqm2'):
+    for row, x in recordings(root, source):
         if row['pitch'] % 2:
             continue
         rows.append(row)
@@ -152,7 +158,9 @@ def synthesis(bank, row):
     yield 'plain', highpass(carrier[0])[:SR]
     for mode, mix in [('pooled', 0.), ('conditioned', 1.)]:
         b = replace(bank, string_mix=mix)
-        guide = render(b)
+        guide = render(b)[:, :carrier.shape[1]]
+        if guide.shape[1] < carrier.shape[1]:
+            guide = np.pad(guide, ((0, 0), (0, carrier.shape[1]-guide.shape[1])))
         fx = SpectralGuide(bank=b)
         result = fx.process(carrier, CTX, guide=guide)
         yield mode, highpass(result[0])[:SR]
@@ -163,6 +171,8 @@ def features(x, freq, ear):
     y = x*(.02/rms(x[4410:13230]))
     result = {}
     for key, (start, end) in WINDOWS.items():
+        if round(end*SR) > len(y):
+            continue
         w = y[round(start*SR):round(end*SR)]
         spec = [abs(stft(w, SR, nperseg=n, noverlap=n//2)[2]) for n in (512, 2048)]
         result[key] = spec, rms(w)
@@ -176,11 +186,13 @@ def features(x, freq, ear):
     return result, shape, vec
 
 
-def compare(x, row, bank, ear):
+def compare(x, row, bank, ear, *, equal_temperament=False):
     target, shape, vector = features(x, row['hz'], ear)
     row['reference'] = dict(shape=shape.tolist())
-    for name, wave in synthesis(bank, row):
-        analysis, h, v = features(wave, row['hz'], ear if not name.endswith('_osc') else None)
+    freq = 440*2**((row['pitch']-69)/12) if equal_temperament else row['hz']
+    row['synth_hz'] = freq
+    for name, wave in synthesis(bank, dict(row, hz=freq)):
+        analysis, h, v = features(wave[:len(x)], freq, ear if not name.endswith('_osc') else None)
         scores = dict(shape=h.tolist(), shape_error=float(abs(h-shape).mean()),
                       mert=float(vector@v) if v is not None else None)
         for key, (spec, level) in analysis.items():
@@ -209,20 +221,20 @@ def pairs(rows):
             yield match
 
 
-def evaluate(root, output, source, bank, ear):
+def evaluate(root, output, source, bank, ear, *, fitted, equal_temperament=False):
     if any(p.pitch % 2 for layer in bank.layers for p in layer):
         raise ValueError('only even calibration pitches are allowed')
     rows = []
     for row, x in recordings(root, source):
-        if source == 'eqm2' and row['pitch'] % 2 == 0:
+        if source == fitted and row['pitch'] % 2 == 0:
             continue
         w = select(x, row)
         if w is not None:
-            compare(w, row, bank, ear)
+            compare(w, row, bank, ear, equal_temperament=equal_temperament)
         rows.append(row)
         if len(rows) % 6 == 0:
             print(len(rows), sum('rejected' in r for r in rows), 'rejected', flush=True)
-    result = dict(recordings=rows, pairs=list(pairs(rows)))
+    result = dict(recordings=rows, pairs=list(pairs(rows)), fitted=fitted, equal_temperament=equal_temperament)
     output.write_text(json.dumps(result, indent=2, allow_nan=False)+'\n')
 
 
@@ -230,7 +242,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
     parser.add_argument('bank', type=Path)
-    parser.add_argument('--check', choices=('eqm2', 'deb'))
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--check', choices=('eqm2', 'deb', 'eqm'))
+    modes.add_argument('--fit-source', choices=('eqm2', 'deb'), default='eqm2')
+    parser.add_argument('--equal-temperament', action='store_true')
     parser.add_argument('--output', type=Path)
     parser.add_argument('--checkpoint', type=Path)
     args = parser.parse_args()
@@ -244,6 +259,9 @@ if __name__ == '__main__':
             torch.set_num_threads(2)
             ear = MertEar(args.checkpoint)
         instrument = build_instrument(json.loads(args.bank.read_text()))
-        evaluate(args.folder, args.output, args.check, instrument, ear)
+        anchors = json.loads(args.bank.with_suffix('.anchors.json').read_text())
+        fitted, = {r['source'] for r in anchors}
+        evaluate(args.folder, args.output, args.check, instrument, ear, fitted=fitted,
+                 equal_temperament=args.equal_temperament)
     else:
-        fit(args.folder, args.bank)
+        fit(args.folder, args.bank, args.fit_source)
