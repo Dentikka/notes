@@ -308,6 +308,9 @@ instrument libraries or a claim of reference matching.
 slurs, with velocity-dependent attacks, variable bow texture and two
 body profiles. [Copper Maple](examples/copper_maple.py) includes a piano
 duet, four dry violin takes and a study of unisons on different strings.
+The [bow texture and reversal controls](docs/bow-texture.md) add irregular
+motion to both instruments. [Tide Lines](examples/tide_lines.py) pairs
+`Cello.chamber()` and `Violin.concert(bow_texture=1.)`.
 
 `Piano(model="hammer_damped")` and `Piano(model="hammer")` also accept optional
 `partial_gain_points` on the instrument or note. Rows contain seconds and linear
