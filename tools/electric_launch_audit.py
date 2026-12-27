@@ -24,7 +24,7 @@ SIZE = ta.au.SIZE
 SR = ta.SR
 
 
-def sources(index, wide, seed):
+def sources(index, wide, seed, layout=None):
     """Match the prior extended sympathetic path and apply one pickup after summation."""
     i = int(index)
     wire = 6 - i // 21
@@ -48,6 +48,10 @@ def sources(index, wide, seed):
             x[PRE - len(lead) : PRE] = lead
         return body, direct.process(x, ta.ra.CTX)
 
+    if layout is not None:
+        _, bare = take(flex)
+        _, calibrated = take(SingleCoilGuitar.flex_pick(wide=wide, layout=layout, **playable))
+        return dict(flex=bare, calibrated=calibrated)
     old, _ = take(baseline)
     launched, complete = take(flex)
     return dict(fixed=old, modes=launched, flex=complete)
@@ -70,10 +74,10 @@ def error(ref, trial):
     return diff
 
 
-def compare(ids, data, wide, seed, *, proxy=False):
+def compare(ids, data, wide, seed, *, proxy=False, layout=None):
     keys = [int(ta.OPEN[5 - i // 21] + i % 21) for i in ids]
     rows = [dict(string=6 - int(i) // 21, fret=int(i) % 21, pitch=p) for i, p in zip(ids, keys, strict=True)]
-    bank = [sources(i, wide, seed) for i in ids]
+    bank = [sources(i, wide, seed, layout) for i in ids]
     x = data["clean"]
     options = {k: np.stack([b[k] for b in bank]) for k in bank[0]}
     if proxy:
@@ -135,7 +139,7 @@ def transfer_note(case):
 
 
 def job(task):
-    return compare(*task[:4], proxy=task[4])
+    return compare(*task[:4], proxy=task[4], layout=task[5] if len(task) > 5 else None)
 
 
 def run(blocks, workers):
@@ -156,10 +160,12 @@ def audit(rodent, drop, split, wide, seed, workers):
     return dict(kind="hardware", seed=seed, wide=wide, split=split, rows=run(tasks, workers))
 
 
-def transfer(manifest, seed, workers):
+def transfer(manifest, seed, workers, profiles=None):
     rows = []
     rejected = []
     seen = set()
+    if profiles is not None and set(profiles["sources"]).intersection(c["sha256"] for c in manifest):
+        raise ValueError("calibration recording reused in the audit")
     for profile in sorted({c["profile"] for c in manifest}):
         good = []
         for c in manifest:
@@ -176,8 +182,13 @@ def transfer(manifest, seed, workers):
         if not good:
             continue
         ids, x = zip(*good, strict=True)
-        wide = profile.endswith(" HU")
-        tasks = [(ids[j : j + 6], dict(clean=np.stack(x[j : j + 6])), wide, seed, True) for j in range(0, len(ids), 6)]
+        cfg = profiles["profiles"][profile] if profiles is not None else None
+        wide = cfg["wide"] if cfg else profile.endswith(" HU")
+        layout = cfg["layout"] if cfg else None
+        tasks = [
+            (ids[j : j + 6], dict(clean=np.stack(x[j : j + 6])), wide, seed, True, layout)
+            for j in range(0, len(ids), 6)
+        ]
         rows.extend(dict(r, profile=profile, wide=wide) for r in run(tasks, workers))
     return dict(kind="software transfer", seed=seed, rejected=rejected, rows=rows)
 
@@ -190,14 +201,18 @@ if __name__ == "__main__":
     parser.add_argument("--split", choices=("fit", "dev", "test"), default="test")
     parser.add_argument("--wide", action="store_true")
     parser.add_argument("--transfer", type=Path)
+    parser.add_argument("--profiles", type=Path)
     parser.add_argument("--seed", type=int, default=919)
     parser.add_argument("--workers", type=int, default=1)
     args = parser.parse_args()
     if args.transfer:
         if args.rodent or args.drop or args.wide:
             parser.error("run the software transfer separately")
-        report = transfer(json.loads(args.transfer.read_text()), args.seed, args.workers)
+        profiles = json.loads(args.profiles.read_text()) if args.profiles else None
+        report = transfer(json.loads(args.transfer.read_text()), args.seed, args.workers, profiles)
     else:
+        if args.profiles:
+            parser.error("--profiles requires --transfer")
         if not args.rodent:
             parser.error("provide a ToneTwist folder or transfer manifest")
         report = audit(args.rodent, args.drop, args.split, args.wide, args.seed, args.workers)

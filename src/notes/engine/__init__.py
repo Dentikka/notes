@@ -54,6 +54,7 @@ from notes.engine.instruments import (
     VoicedPiano,
 )
 from notes.engine.mixer import RenderResult, render_score
+from notes.engine.pickup_layout import PickupLayout
 from notes.engine.registry import (
     EFFECTS,
     INSTRUMENTS,
@@ -78,6 +79,7 @@ __all__ = [
     "BowedString",
     "Cello",
     "CoilResponse",
+    "PickupLayout",
     "CoupledPiano",
     "Piano",
     "PianoAnchor",

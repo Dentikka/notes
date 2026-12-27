@@ -20,6 +20,7 @@ from notes.engine.flatwound import flatwound_load
 from notes.engine.instruments.strings import ElectricGuitar, _gate, _pick_click, fret_scale
 from notes.engine.nickel import neck_voice
 from notes.engine.open_strings import validate_sympathetic
+from notes.engine.pickup_layout import PickupLayout
 from notes.engine.registry import register_instrument
 
 # Robust fit to 54 isolated, dry EGFxSet strokes. No sampled data or
@@ -150,6 +151,7 @@ class SingleCoilGuitar(Instrument):
     harmonic_motion: float = 0.
     pick_model: str = 'fixed'
     pick_lead: float = 0.
+    layout: PickupLayout | Mapping[str, float] | None = None
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -205,6 +207,13 @@ class SingleCoilGuitar(Instrument):
         object.__setattr__(self, 'pick_lead', _control('pick_lead', self.pick_lead, 0., electric_launch.MAX_LEAD))
         if (self.pick_model == 'flex' or self.pick_lead) and self.voicing not in ('round', 'wide'):
             raise ValueError('flex and pick_lead require round or wide voicing')
+        if isinstance(self.layout, Mapping):
+            try:
+                object.__setattr__(self, 'layout', PickupLayout(**self.layout))
+            except TypeError as exc:
+                raise ValueError('invalid pickup layout') from exc
+        if self.layout is not None and (not isinstance(self.layout, PickupLayout) or self.pick_model != 'flex'):
+            raise ValueError('pickup layout requires a flex model and a PickupLayout or mapping')
         if self.sympathetic_model not in ('standard', 'extended'):
             raise ValueError('sympathetic_model must be standard or extended')
         if self.sympathetic_model == 'extended' and self.voicing not in ('round','wide'):
@@ -264,6 +273,10 @@ class SingleCoilGuitar(Instrument):
             spec.pop('pick_model')
         if not self.pick_lead:
             spec.pop('pick_lead')
+        if self.layout is not None:
+            spec['layout'] = asdict(self.layout)
+        else:
+            spec.pop('layout')
         if not self.sympathetic:
             spec.pop('sympathetic')
         if self.sympathetic_model == 'standard':
@@ -407,7 +420,10 @@ class SingleCoilGuitar(Instrument):
             profile = None
         if rounded:
             model = round_pick.wide_modes if wide else round_pick.modes
-            gain, slope, lift, tau = model(i, h, 1./scale, v.freq, self.pickup_position, pick, touch)
+            if self.layout is None:
+                gain, slope, lift, tau = model(i, h, 1./scale, v.freq, self.pickup_position, pick, touch)
+            else:
+                gain, slope, lift, tau = model(i, h, 1./scale, v.freq, None, None, touch)
             edge = np.zeros_like(gain)
         else:
             db, slope, lift, tau = mode_parameters(_PARAMS, i, pickup, 1./scale, h, v.freq,
@@ -431,6 +447,13 @@ class SingleCoilGuitar(Instrument):
         flex = self.pick_model == 'flex'
         if flex:
             level, decay, prompt = electric_launch.pressure(h, i, 1./scale, v.freq, wide)
+            if self.layout is not None:
+                delta, sign, loss, burst = self.layout.at(h, 1./scale, v.freq, wide, self.pickup_position, pick)
+                # Keep the original overall string level when changing pickups.
+                factor = sign*10.**(delta/20.)
+                gain *= factor*(np.linalg.norm(gain)/max(np.linalg.norm(gain*factor), 1.e-10))
+                decay += loss
+                prompt += burst
             twist, rotation, shift = electric_launch.differential(h, i, 1./scale, v.freq, wide)
             if 'stiffness' in params:
                 rotation.fill(0.)
@@ -460,7 +483,7 @@ class SingleCoilGuitar(Instrument):
                 if self.polarization:
                     wave += other
                 envelope = np.exp((np.log(10.)/20.)*(lift[k]*onset-slow[k]*t))
-                if flex and k < 15:
+                if flex and (k < 15 or self.layout is not None):
                     delta = level[k]-decay[k]*loss_clock+prompt[k]*release
                     envelope *= np.exp((np.log(10.)/20.)*delta)
                 y += (gain[k]*envelope+edge[k]*edge_time)*wave*ceiling
