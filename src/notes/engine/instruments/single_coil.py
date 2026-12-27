@@ -98,6 +98,9 @@ class SingleCoilGuitar(Instrument):
     techniques have different nominal levels, as in the two P2 takes.
     treble_sustain blends the slower late loss of the upper partials
     on the three plain strings. It applies to free nickel notes only.
+    palm_timing='gate' follows each muted nickel note's duration in
+    seconds, including tempo changes. 'fret' keeps the original response.
+    An explicit palm_close in seconds takes priority over both modes.
     """
     pickup: str = 'bridge'
     pickup_position: float | None = None
@@ -123,6 +126,7 @@ class SingleCoilGuitar(Instrument):
     palm_model: str = 'waveguide'
     palm_pressure: float = 1.
     treble_sustain: float = 0.
+    palm_timing: str = 'fret'
 
     @classmethod
     def nickel_neck(cls, **overrides):
@@ -143,6 +147,8 @@ class SingleCoilGuitar(Instrument):
                               damp_replucks=self.damp_replucks)
 
     def __post_init__(self):
+        if self.palm_timing not in ('fret', 'gate') or (self.palm_timing == 'gate' and self.voicing != 'nickel'):
+            raise ValueError('palm_timing must be fret or, for nickel voicing, gate')
         object.__setattr__(self, 'treble_sustain', _control('treble_sustain', self.treble_sustain, 0., 1.))
         if self.treble_sustain and self.voicing != 'nickel':
             raise ValueError('treble_sustain requires nickel voicing')
@@ -181,6 +187,8 @@ class SingleCoilGuitar(Instrument):
 
     def to_spec(self):
         spec = super().to_spec()
+        if self.palm_timing == 'fret':
+            spec.pop('palm_timing')
         if self.treble_sustain == 0.:
             spec.pop('treble_sustain')
         if self.palm_model == 'waveguide':
@@ -223,6 +231,8 @@ class SingleCoilGuitar(Instrument):
             raise ValueError('palm_pressure requires a contact palm mute')
         if 'palm_close' in params and (self.voicing != 'nickel' or not params.get('palm_mute', False)):
             raise ValueError('palm_close requires a muted nickel note')
+        if 'palm_timing' in params and (self.voicing != 'nickel' or not params.get('palm_mute', False)):
+            raise ValueError('palm_timing requires a muted nickel note')
         if self.voicing == 'nickel':
             controls = ('mute_loss_tilt', 'mute_rise', 'mute_decay', 'mute_brightness')
             if not params.get('palm_mute', False) and any(key in params for key in controls):
