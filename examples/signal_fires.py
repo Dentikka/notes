@@ -1,15 +1,16 @@
 """Signal Fires: a rock trio and a matched solo guitar drive test.
 
 Set NOTES_DRIVE to stock, overdrive, crunch or distortion. NOTES_TRIO=1
-adds bass and drums. All versions use the same string, touch, amp input
-level, speaker and score. There are no external audio dependencies.
+adds bass and drums. NOTES_COIL=1 selects SingleCoilGuitar in place of
+the default waveguide. The amp input level, speaker and score are fixed.
+There are no external audio dependencies.
 """
 from __future__ import annotations
 
 import os
 from fractions import Fraction
 
-from notes import BassGuitar, ElectricGuitar, Note, PedalDrive, RockKit, Song, Track, place
+from notes import BassGuitar, ElectricGuitar, Note, PedalDrive, RockKit, SingleCoilGuitar, Song, Track, place
 from notes.ir.gm import GM_DRUMS
 
 OPEN = (64, 59, 55, 50, 45, 40)
@@ -125,10 +126,13 @@ def rhythm():
     return place(bass, length=48), place(kit, length=48)
 
 
-def build(stage='overdrive', trio=False):
+def build(stage='overdrive', trio=False, *, coil=False):
     pedal = None if stage == 'stock' else PedalDrive.preset(stage)
-    guitar = ElectricGuitar(drive_stage=pedal, drive=.65, tone=.5, fretting=True, damp_replucks=True,
-                            pickup_position=.06, pickup_q=.7, pickup_width=.04, level=.30)
+    if coil:
+        guitar = SingleCoilGuitar(drive_stage=pedal)
+    else:
+        guitar = ElectricGuitar(drive_stage=pedal, drive=.65, tone=.5, fretting=True, damp_replucks=True,
+                                pickup_position=.06, pickup_q=.7, pickup_width=.04, level=.30)
     music = Track('guitar', guitar)(six_strings())
     if trio:
         low, drums = rhythm()
@@ -137,4 +141,5 @@ def build(stage='overdrive', trio=False):
     return Song(music, bpm=108, seed=271, sample_rate=44100, title='Signal Fires', key='G minor', loudness=-21.)
 
 
-song = build(os.environ.get('NOTES_DRIVE', 'overdrive'), os.environ.get('NOTES_TRIO') == '1')
+song = build(os.environ.get('NOTES_DRIVE', 'overdrive'), os.environ.get('NOTES_TRIO') == '1',
+             coil=os.environ.get('NOTES_COIL') == '1')
