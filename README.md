@@ -1112,6 +1112,8 @@ the winding contact and the change in partial lifetimes along each string.
 The [round and wide pickup profiles](docs/electric-harmonics.md) model
 relative harmonic motion. [Blue Hour](examples/blue_hour.py) compares
 these profiles, pedal switch settings and the level before clipping.
+[Willow Lane](examples/willow_lane.py) uses the [responsive steel guitar](docs/steel-motion.md)
+with a finite pluck, pitch relaxation and linked same-string fingering.
 [Crimson Bay](examples/crimson_bay.py) compares the optional
 [two-stage drive and extended string response](docs/two-stage-drive.md)
 on one lead performance, both solo and in a quartet.
