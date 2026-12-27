@@ -14,6 +14,8 @@ from notes.engine.open_strings import validate_sympathetic
 from notes.engine.pick_contact import MAX_LEAD, loading, preparation, release_contact
 from notes.engine.registry import register_instrument
 from notes.engine.steel import modes
+from notes.engine.steel_link import LinkedPluck
+from notes.engine.steel_motion import adjust_losses, finite_pluck, pitch_offset
 
 
 def _check(name, x, low, high):
@@ -78,6 +80,12 @@ class SteelGuitar(Instrument):
     voice() returns just the main waveform.
     In the mixer, sympathetic (0..3) couples the bridge to idle strings.
     A note can silence additional strings via damp_strings=(6, 5).
+    The responsive preset enables a finite picking region, revised string
+    losses and pitch relaxation. tension and loss_amount also work per note.
+    Per-note attack_cents (0..12) overrides the fast component only,
+    before the tension multiplier. It needs a positive tension setting.
+    With linked_stops=True consecutive events on the same numbered string
+    pass their modal phases to a legato destination across gaps up to 25 ms.
     """
     program: int | None = 25
     pick_position: float = .185
@@ -91,9 +99,28 @@ class SteelGuitar(Instrument):
     attack: str = 'legacy'
     pick_lead: float | None = None
     sympathetic: float = 0.
+    pluck_model: str = 'legacy'
+    tension: float = 0.
+    loss_amount: float = 0.
+    linked_stops: bool = False
+
+    @classmethod
+    def responsive(cls, **overrides):
+        """Steel guitar with prepared contact and velocity-dependent pitch relaxation."""
+        controls = dict(attack='prepared', pluck_model='finite', pick_position=.1917,
+                        tension=1., loss_amount=1., linked_stops=True)
+        return cls(**{**controls, **overrides})
 
     def __post_init__(self):
         validate_sympathetic(self)
+        if not isinstance(self.linked_stops, bool):
+            raise ValueError('linked_stops must be boolean')
+        if self.linked_stops and not self.damp_replucks:
+            raise ValueError('linked_stops requires damp_replucks')
+        if self.pluck_model not in ('legacy', 'finite'):
+            raise ValueError('pluck_model must be legacy or finite')
+        object.__setattr__(self, 'tension', _check('tension', self.tension, 0., 2.))
+        object.__setattr__(self, 'loss_amount', _check('loss_amount', self.loss_amount, 0., 1.))
         if self.attack not in ('legacy', 'prepared'):
             raise ValueError('attack must be legacy or prepared')
         if self.pick_lead is not None:
@@ -109,6 +136,14 @@ class SteelGuitar(Instrument):
 
     def to_spec(self):
         spec = super().to_spec()
+        if not self.linked_stops:
+            spec.pop('linked_stops')
+        if self.pluck_model == 'legacy':
+            spec.pop('pluck_model')
+        if not self.tension:
+            spec.pop('tension')
+        if not self.loss_amount:
+            spec.pop('loss_amount')
         if not self.sympathetic:
             spec.pop('sympathetic')
         if self.attack == 'legacy':
@@ -149,14 +184,28 @@ class SteelGuitar(Instrument):
         fret = np.clip(v.pitch-_STANDARD_TUNING[6-string], 0., 20.)
         pick = _check('pick_position', p.get('pick_position', self.pick_position), .01, .5)
         hardness = _check('pick_hardness', p.get('pick_hardness', self.pick_hardness), 0., 1.)
+        tension = _check('tension', p.get('tension', self.tension), 0., 2.)
+        fast = None
+        if 'attack_cents' in p:
+            fast = _check('attack_cents', p['attack_cents'], 0., 12.)
+            if not tension:
+                raise ValueError('attack_cents requires positive tension')
+        damping = _check('loss_amount', p.get('loss_amount', self.loss_amount), 0., 1.)
         legato = bool(p.get('legato', False))
         sr = ctx.sr
         gate = ctx.samples(v.dur)
+        incoming = v.incoming if isinstance(v, LinkedPluck) else None
+        outgoing = v.outgoing if isinstance(v, LinkedPluck) else None
+        if outgoing is not None:
+            gate = max(gate, outgoing.offset+outgoing.length)
         n = gate+ctx.samples(self.release)
         if not v.vel or not n:
             return None, np.zeros(n)
         t = np.arange(n)/sr
         curve = pitch_curve(p, n, sr, vibrato_shape='push', rng=rng)
+        if tension and not legato:
+            motion = tension*pitch_offset(t, string-1, v.vel, attack_cents=fast)
+            curve = motion if curve is None else curve+motion
         if curve is not None:
             ratio = np.exp2(curve/12.)
             if not np.isfinite(ratio).all() or np.any(ratio <= 0):
@@ -165,9 +214,13 @@ class SteelGuitar(Instrument):
         h, freq, db, rate, lift = modes(string-1, fret, v.freq, v.vel, sr)
         # A finite-width stroke rounds the comb zeros. Small differences
         # of angle and mode coupling keep repeated plucks distinct.
-        point = np.clip(pick*2.**(fret/16.)+rng.normal(0., .006), .01, .88)
-        comb = np.sin(np.pi*h*point)
-        db += 10.*np.log10(.28+1.44*comb**2)
+        if self.pluck_model == 'finite':
+            comb, pressure = finite_pluck(h, string-1, fret, pick, v.vel, rng.normal(0., .006))
+            db += pressure
+        else:
+            point = np.clip(pick*2.**(fret/16.)+rng.normal(0., .006), .01, .88)
+            comb = np.sin(np.pi*h*point)
+            db += 10.*np.log10(.28+1.44*comb**2)
         db += (hardness-.5-.32*legato)*4.3*np.minimum(4., np.log2(h))
         db += rng.normal(0., 1.65, len(h))
         # The short release is brightest on hard strokes near the treble end.
@@ -175,8 +228,14 @@ class SteelGuitar(Instrument):
         hard = np.clip((v.vel-.63)/.27, 0., 1.)
         db += hard*np.minimum(1., freq/2600.)*(3.+treble)
         db -= np.minimum(1., freq/2800.)*np.clip((.63-v.vel)/.28, 0., 1.)*3.
-        rate = rate*rng.uniform(.85, 1.15, len(h))/self.sustain
-        rate *= np.interp(v.vel, [.35, .63, .90], [1.09, 1., .87])
+        variation = rng.uniform(.85, 1.15, len(h))
+        touch = np.interp(v.vel, [.35, .63, .90], [1.09, 1., .87])
+        if damping:
+            rate, lift = adjust_losses(h, string-1, fret, rate*touch, lift, damping)
+            rate = rate*variation/self.sustain
+        else:
+            rate = rate*variation/self.sustain
+            rate *= touch
         gain = np.copysign(10.**(db/20.), comb)
         fast = np.exp(-t/.16)-np.exp(-.055/.16)
         y = np.zeros(n)
@@ -184,6 +243,17 @@ class SteelGuitar(Instrument):
             angle = rng.normal(0., .75)
             delta = 2.**(rng.uniform(-1.9, 1.9)/1200.)
             cross = angle+rng.uniform(-np.pi, np.pi)
+            sign = np.pi if gain[k] < 0 else 0.
+            if incoming is not None and k < len(incoming.phases):
+                primary, secondary, delta = incoming.phases[k]
+                angle, cross = primary-sign, secondary-sign
+            if outgoing is not None:
+                # Retain phases of both vibration planes by partial order,
+                # including pitch bends and the sign of the bridge readout.
+                instant = t[outgoing.offset] if curve is None else clock[outgoing.offset]
+                advanced = 2*np.pi*f*instant
+                outgoing.phases.append(((angle+sign+advanced) % (2*np.pi),
+                                        (cross+sign+advanced*delta) % (2*np.pi), delta))
             state = np.exp(1j*angle)
             other = self.polarization*np.exp(1j*cross)
             w = 2*np.pi*f
@@ -199,7 +269,10 @@ class SteelGuitar(Instrument):
                 wave *= np.clip((.47-f*ratio/sr)/.07, 0., 1.)
             y += gain[k]*wave*np.exp(np.log(10.)/20.*(.055*rate[k]+lift[k]*fast))
         if legato:
-            y *= .65*(1.-np.exp(-t/.008))
+            if incoming is not None:
+                incoming.arrive(y, sr, v.vel)
+            else:
+                y *= .65*(1.-np.exp(-t/.008))
         elif self.attack == 'prepared':
             y *= 1.-np.exp(-t/(.0024-.0011*v.vel))
             if self.contact:
@@ -215,6 +288,8 @@ class SteelGuitar(Instrument):
             y *= 1.-np.exp(-np.maximum(t-delay, 0.)/.003)
             if self.contact:
                 y += self.contact*_contact(n, sr, v.vel, v.pitch, rng)
+        if outgoing is not None:
+            outgoing.depart(y, sr)
         main = self.level*y*_gate(gate, n, sr, self.release)
         if lead is not None and lead_db is not None:
             rms = np.sqrt(np.mean(main[:ctx.samples(.1)]**2))
