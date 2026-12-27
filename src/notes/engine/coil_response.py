@@ -15,6 +15,8 @@ class CoilResponse:
     Touch is the change per velocity unit about velocity .75.
     Treble acts on modal frequencies relative to a 1.2 kHz corner.
     Secondary is the second plane's lifetime relative to the first.
+    With secondary_corner > 0, apply that ratio progressively above
+    the fundamental. The corner is in Hz and the fundamental is unchanged.
     Colour and touch_colour change the release spectrum in dB per octave
     of harmonic order, measured relative to the fundamental.
     """
@@ -24,6 +26,7 @@ class CoilResponse:
     touch: float = 0.
     treble: float = 0.
     secondary: float = 1.
+    secondary_corner: float = 0.
     colour: float = 0.
     touch_colour: float = 0.
 
@@ -46,6 +49,7 @@ class CoilResponse:
     def __post_init__(self):
         for name, lo, hi in (('lifetime', .4, 3.), ('register', -1., 1.), ('fret', -1., 1.),
                              ('touch', -2., 2.), ('treble', -1., 1.), ('secondary', .5, 4.),
+                             ('secondary_corner', 0., 16000.),
                              ('colour', -6., 6.), ('touch_colour', -12., 12.)):
             value = getattr(self, name)
             if (isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating))
@@ -60,4 +64,8 @@ class CoilResponse:
                  +.5*self.treble*np.log2(1.+(frequency/1200.)**2))
         life = np.clip(self.lifetime*np.exp2(shift), .25, 4.)
         gain = (self.colour+self.touch_colour*touch)*np.log2(h)
-        return gain, life, np.minimum(6., life*self.secondary)
+        ratio = self.secondary
+        if self.secondary_corner:
+            excess = np.maximum(0., frequency**2-hz**2)
+            ratio = 1.+(ratio-1.)*excess/(excess+self.secondary_corner**2)
+        return gain, life, np.minimum(6., life*ratio)

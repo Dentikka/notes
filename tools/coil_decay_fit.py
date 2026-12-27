@@ -21,7 +21,7 @@ from scipy.signal import welch
 
 STARTS = (.14, .74, 1.44, 2.24)
 BANDS = (50., 450., 1250., 2500., 6000.)
-KEYS = [field.name for field in fields(CoilResponse)]
+KEYS = [field.name for field in fields(CoilResponse) if field.name != 'secondary_corner']
 
 
 def band_levels(x):

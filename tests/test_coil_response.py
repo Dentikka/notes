@@ -79,6 +79,19 @@ def test_velocity_colour_is_a_spectral_change_at_fixed_pitch():
     assert np.all(hard[1:] > soft[1:])
 
 
+def test_secondary_corner_does_not_extend_the_fundamental():
+    h = np.arange(1., 9.)
+    hz = np.array([82., 440., 1200.])[:, None]
+    r = CoilResponse(secondary=2., secondary_corner=1400.)
+    _, a, b = r.factors(hz, 1., .75, h, h*hz)
+    np.testing.assert_array_equal(a[:, 0], b[:, 0])
+    assert np.all(np.diff(b/a, axis=1) > 0) and np.all(b/a < 2.)
+    g = SingleCoilGuitar(response=replace(r, secondary=1.), fret_damping=1.)
+    np.testing.assert_allclose(voice(g), voice(replace(g, response=None)), atol=1e-14)
+    with pytest.raises(ValueError):
+        replace(r, secondary_corner=-100.)
+
+
 @pytest.mark.parametrize('bad', [dict(secondary=0.), dict(lifetime=-1.), dict(register=True),
                                  dict(touch=np.nan), dict(secondary=4.01), dict(treble=np.inf),
                                  dict(colour=20.), dict(unknown=0.), 'file'])
