@@ -9,6 +9,8 @@ import numpy as np
 from scipy.signal import resample_poly
 
 from notes.engine.articulation import _partial_gain_points, _unison_strings
+from notes.engine.grand import modes as grand_modes
+from notes.engine.grand import prompt
 
 
 def _radiation_loss_scale(value: object) -> float:
@@ -47,7 +49,7 @@ def _block_mode(n, sr, start, frequency, state, decay):
     return (origins[:, None]*offsets[None, :]).real.reshape(-1)[:n]
 
 
-def _block_ring(output, sr, start, release, modes, detune, strings, controls):
+def _block_ring(output, sr, start, release, modes, detune, strings, controls, prompt_loss=None, sustain=8.):
     """Accumulate free, damped unisons after the unchanged contact head."""
     n = len(output)
     if not n:
@@ -74,6 +76,8 @@ def _block_ring(output, sr, start, release, modes, detune, strings, controls):
                     total += _block_mode(n, sr, start, unison_w, complex(vi, unison_w*qi), decay)
             main = main*(1.-blend)+total*blend/strings
         readout = b*(1.+lift*accent)
+        if prompt_loss is not None:
+            readout *= prompt(times, prompt_loss[number-1], sustain)
         if controls is not None and number < controls.shape[1]:
             readout *= np.interp(absolute, controls[:, 0], controls[:, number])
         output += readout*main
@@ -90,6 +94,9 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
                   radiation_loss_scale: float = 1.0,
                   upper_db: float = 0., upper_loss: float = 1.,
                   ring_method: str = 'direct',
+                  grand_key: float | None = None,
+                  balanced: bool = False,
+                  _modal_state: dict | None = None,
                   _audit: dict[str, float] | None = None) -> np.ndarray:
     """Return bridge-velocity-like output following one felt hammer impact.
 
@@ -115,6 +122,8 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
     upper_db and upper_loss affect modes above 2.8 kHz, fully from 4.2 kHz,
     excluding the fundamental. Gain affects the modal readout only. Loss
     multiplies the extra damping, never the intrinsic decay of the string.
+    grand_key enables the register-dependent readout and two-stage decay.
+    Contact is still integrated with the original mechanical damping.
     """
     if ring_method not in ('direct', 'blocks'):
         raise ValueError('ring_method must be direct or blocks')
@@ -198,6 +207,12 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
         extra *= 1.+(upper_loss-1.)*upper_weight
     t60 /= 1 + extra
     damping = np.exp(-np.log(1000) * dt / t60)
+    prompt_loss = None
+    if grand_key is not None:
+        if not radiation or not np.isfinite(grand_key):
+            raise ValueError('grand_key requires radiation and a finite key')
+        scale, t60, prompt_loss = grand_modes(grand_key, velocity, k, frequencies, t60, sustain, balanced=balanced)
+        bridge = bridge*scale
     contact_samples = min(n * factor, int(0.025 * rate))
     contact = np.zeros(contact_samples)
     contact_gains = None
@@ -247,6 +262,11 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
             string_energy=.5*mass*float(np.sum(speed*speed+(omega*q)**2)),
             hammer_energy=.5*hammer_mass*hammer_v**2, readout_power_gain=float(unit_compensation),
             separated=float(touched and compression <= 0))
+    if _modal_state is not None:
+        # Numerical diagnostics for calibrating decay and radiation.
+        # No phases or audio need to be persisted.
+        _modal_state.update(frequencies=frequencies.copy(), t60=t60.copy(),
+                            amplitude=.11*abs(bridge)*np.hypot(speed, omega*q))
     contact = contact[:stop]
     total = n * factor
     end = min(total, stop + 64 * factor)
@@ -254,6 +274,8 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
     extension = np.zeros(len(times))
     for number, w, qi, vi, b, decay, lift in zip(k.astype(int), omega, q, speed, bridge, t60, onset_lift, strict=True):
         readout = b * (1 + lift * np.exp(-(stop / rate + times) / 0.06))
+        if prompt_loss is not None:
+            readout *= prompt(times, prompt_loss[number-1], sustain)
         if controls is not None and number < controls.shape[1]:
             readout *= np.interp(stop/rate+times, controls[:, 0], controls[:, number])
         extension += readout * (vi * np.cos(w * times) - w * qi * np.sin(w * times)) * np.exp(-np.log(1000)*times/decay)
@@ -264,7 +286,8 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
     y[:count] = head[:count]
     if ring_method == 'blocks':
         modes = zip(k.astype(int), omega, q, speed, bridge, t60, onset_lift, strict=True)
-        _block_ring(y[count:], sr, count/sr-stop/rate, stop/rate, modes, detune, strings, controls)
+        _block_ring(y[count:], sr, count/sr-stop/rate, stop/rate, modes, detune, strings, controls,
+                    prompt_loss, sustain)
         output = y*.11
         return output*compensation if compensation != 1. else output
     times = np.arange(count, n) / sr - stop / rate
@@ -290,6 +313,8 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
             blend = 1-np.exp(-times/.06)
             ringing = (1-blend)*primary+blend*combined/strings
         readout = b * (1 + lift * np.exp(-(stop / rate + times) / 0.06))
+        if prompt_loss is not None:
+            readout *= prompt(times, prompt_loss[number-1], sustain)
         if controls is not None and number < controls.shape[1]:
             readout *= np.interp(stop/rate+times, controls[:, 0], controls[:, number])
         y[count:] += readout * ringing * np.exp(-np.log(1000)*times/decay)

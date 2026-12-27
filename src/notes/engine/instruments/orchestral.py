@@ -203,13 +203,50 @@ class Piano(Instrument):
     damper_model: str = 'legacy'
     undamped_from: int | None = None
     ring_method: str = 'direct'
+    register_model: str = 'uniform'
+    grand_body: float = 0.
     sympathetic: float = 0.
     resonance_time: float = 1.
     resonance_diffusion: float = 0.
     resonance_only: bool = False
 
+    @classmethod
+    def grand(cls, **overrides):
+        """Close grand with graduated hammer contact and two-stage radiation.
+
+        register_model='balanced' eases the early decay and lifts H2-H4
+        in the middle register. 'scaled' keeps just the graduated action
+        and 'uniform' bypasses both changes. grand_body independently
+        controls the short unpitched board response. string_scale sets the
+        inharmonicity law. Per-note hammer_mass_scale and felt_stiffness_scale
+        replace the graduated values, as do non-unit constructor values.
+        No tuning offset or sustain pedal is applied automatically.
+        """
+        from notes.engine.grand import string_scale
+
+        options = dict(model='hammer_damped', ring_method='blocks', damper_model='felt', grand_body=1.,
+                       undamped_from=89, register_model='grand', string_scale=string_scale())
+        return cls(**{**options, **overrides})
+
+    def to_spec(self):
+        spec = super().to_spec()
+        if self.register_model == 'uniform':
+            spec.pop('register_model')
+        if not self.grand_body:
+            spec.pop('grand_body')
+        return spec
+
     def __post_init__(self) -> None:
         validate_resonance(self)
+        if self.register_model not in ('uniform', 'scaled', 'grand', 'balanced'):
+            raise ValueError('register_model must be uniform, scaled, grand or balanced')
+        if self.register_model != 'uniform' and self.model != 'hammer_damped':
+            raise ValueError('graduated registers require hammer_damped piano')
+        if (isinstance(self.grand_body, (bool, np.bool_)) or not isinstance(self.grand_body, (int, float))
+                or not 0 <= self.grand_body <= 3.):
+            raise ValueError('grand_body must be finite in [0,3]')
+        if self.grand_body and self.model != 'hammer_damped':
+            raise ValueError('grand_body requires hammer_damped piano')
         if (self.ring_method not in ('direct', 'blocks')
                 or (self.ring_method == 'blocks' and self.model not in ('hammer', 'hammer_damped'))):
             raise ValueError('ring_method must be direct, or blocks for a hammer piano')
@@ -322,7 +359,17 @@ class Piano(Instrument):
         points = _partial_gain_points(v.params.get('partial_gain_points', self.partial_gain_points))
         strings = _unison_strings(v.params.get('unison_strings', self.unison_strings))
         speeds = _hammer_speed_points(v.params.get('hammer_speed_points', self.hammer_speed_points))
-        felt = v.params.get('felt_stiffness_scale', self.felt_stiffness_scale)
+        mass = self.hammer_mass_scale
+        felt = self.felt_stiffness_scale
+        if self.register_model != 'uniform':
+            from notes.engine.grand import action
+
+            key_mass, key_felt = action(v.pitch)
+            if mass == 1.:
+                mass = key_mass
+            if felt == 1.:
+                felt = key_felt
+        felt = v.params.get('felt_stiffness_scale', felt)
         oversample = v.params.get('contact_oversample', self.contact_oversample)
         compensation = v.params.get('radiation_compensation', self.radiation_compensation)
         loss_scale = _radiation_loss_scale(v.params.get('radiation_loss_scale', self.radiation_loss_scale))
@@ -381,11 +428,22 @@ class Piano(Instrument):
                 readout_options['upper_loss'] = upper_loss
             if self.ring_method == 'blocks':
                 readout_options['ring_method'] = self.ring_method
+            if self.register_model in ('grand', 'balanced'):
+                readout_options['grand_key'] = v.pitch
+                readout_options['balanced'] = self.register_model == 'balanced'
             y = struck_string(v.freq, n, ctx.sr, v.vel, brightness=self.brightness,
                               stiffness=stiffness, sustain=self.sustain, detune=self.detune,
                               radiation=self.model == "hammer_damped", attack_presence=self.attack_presence,
-                              hammer_mass_scale=v.params.get("hammer_mass_scale", self.hammer_mass_scale),
+                              hammer_mass_scale=v.params.get("hammer_mass_scale", mass),
                               **readout_options)
+            if self.grand_body and readout_options.get('hammer_speed') != 0.:
+                from notes.engine.grand_body import soundboard
+
+                y += self.grand_body*soundboard(n, ctx.sr, v.pitch, v.vel, rng)
+            if self.register_model == 'balanced':
+                from notes.engine.grand import build_up
+
+                build_up(y, ctx.sr, v.pitch)
             if not pedal:
                 y *= adsr(ctx.samples(v.dur), n, ctx.sr, 0.001, 0.01, 1, self.release)
             count = min(n, ctx.samples(0.01))
