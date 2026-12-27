@@ -22,6 +22,7 @@ from notes.engine.dsp import fade, filt, stable_seed, vel_gain
 from notes.engine.hi_hat import opening, plate_hat, unit
 from notes.engine.instruments.drums import _clap, _cowbell
 from notes.engine.registry import register_instrument
+from notes.engine.shell_mics import LENGTH as MIC_TAIL
 from notes.engine.shells import SHELLS
 from notes.engine.shells import hit as shell_hit
 from notes.ir.gm import GM_DRUM_NAMES
@@ -266,6 +267,9 @@ class RockKit(Instrument):
     In studio mode, hit_position ranges from 0 (centre) to 1 (edge).
     tom_glide and tom_glide_time scale the two glides relative to the
     default settings. Each tom_modes step above 7 adds one high mode.
+    In a track, shell_overheads and shell_ambience add two stereo
+    microphone pairs to the kick and toms. Both gains range from 0 to 1.
+    A direct voice() call always returns the close microphone.
     """
 
     program: int | None = 0
@@ -293,10 +297,14 @@ class RockKit(Instrument):
     cymbal_model: str = "legacy"
     cymbal_focus: float = 0.
     shell_model: str = 'legacy'
+    shell_overheads: float = 0.
+    shell_ambience: float = 0.
 
     def __post_init__(self) -> None:
         if self.shell_model not in ('legacy', 'studio'):
             raise ValueError('shell_model must be legacy or studio')
+        for key in ('shell_overheads', 'shell_ambience'):
+            object.__setattr__(self, key, unit(getattr(self, key), key))
         if self.cymbal_model not in ('legacy', 'bronze'):
             raise ValueError('cymbal_model must be legacy or bronze')
         object.__setattr__(self, 'cymbal_focus', unit(self.cymbal_focus, 'cymbal_focus'))
@@ -338,6 +346,9 @@ class RockKit(Instrument):
         spec = super().to_spec()
         if self.shell_model == 'legacy':
             spec.pop('shell_model')
+        for key in ('shell_overheads', 'shell_ambience'):
+            if not getattr(self, key):
+                spec.pop(key)
         return spec
 
     def release_time(self) -> float:
@@ -347,6 +358,8 @@ class RockKit(Instrument):
         tail = (8.06 if self.hat_model == 'long_ring' else 4.5)*decay + .1
         if self.cymbal_model == 'bronze':
             tail = max(tail, RING_SECONDS*decay+.1)
+        if self.shell_overheads or self.shell_ambience:
+            tail = max(tail, 3.65*decay + MIC_TAIL, 1.16*decay+.2+MIC_TAIL)
         return max(.38, tail) if self.hat_model != 'legacy' else tail
 
     @staticmethod
