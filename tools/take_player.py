@@ -19,19 +19,50 @@ from notes.engine.loudness import lufs
 from notes.ir import Score
 
 
-def fingerprint(score, track):
-    events = tuple((e.time, e.dur, e.pitch, e.vel) for e in score.events_of(track))
+def _sweep_key(events):
+    """Keep chord start, string order, note-offs and all unmarked times exact.
+
+    Only explicitly named sweeps may vary their internal contact times.
+    A group cannot be reused for a second stroke or a separate melody.
+    """
+    groups = {}
+    for e in events:
+        group = e.param("strum_group")
+        if group is not None:
+            if not isinstance(group, str) or not group:
+                raise ValueError("Invalid strum_group")
+            groups.setdefault(group, []).append(e)
+    starts = {}
+    for group, notes in groups.items():
+        wires = [n.param("string") for n in notes]
+        if not 2 <= len(notes) <= 6 or not all(type(w) is int and 1 <= w <= 6 for w in wires):
+            raise ValueError("Expected a sweep across numbered strings")
+        if wires not in (sorted(set(wires)), sorted(set(wires), reverse=True)):
+            raise ValueError("Inconsistent sweep order")
+        if len({n.end for n in notes}) != 1 or notes[-1].time - notes[0].time > .25:
+            raise ValueError("Expected one compact sweep with a common end")
+        starts[group] = notes[0].time
+    keyed = []
+    for e in events:
+        group = e.param("strum_group")
+        keyed.append((starts.get(group, e.time), e.end, e.pitch, e.vel, group, e.param("string")))
+    return tuple(keyed)
+
+
+def fingerprint(score, track, *, sweeps=False):
+    part = tuple(score.events_of(track))
+    events = _sweep_key(part) if sweeps else tuple((e.time, e.dur, e.pitch, e.vel) for e in part)
     if not events:
         raise ValueError(f"No notes for {track}")
     return score.tempo, score.meter, score.sample_rate, score.a4, events
 
 
-def matched_tracks(score, tracks, reference=None):
+def matched_tracks(score, tracks, reference=None, *, sweeps=False):
     """The first take must contain the full ensemble. Later takes may isolate a part."""
     present = {t.name for t in score.tracks}
     if len(set(tracks)) != len(tracks):
         raise ValueError("Duplicate comparison track")
-    keys = {name: fingerprint(score, name) for name in tracks if name in present}
+    keys = {name: fingerprint(score, name, sweeps=sweeps) for name in tracks if name in present}
     if not keys or (reference is None and len(keys) != len(tracks)):
         raise ValueError("Missing comparison tracks")
     if reference is not None and any(reference.get(name) != value for name, value in keys.items()):
@@ -39,7 +70,7 @@ def matched_tracks(score, tracks, reference=None):
     return keys
 
 
-def assemble(takes, track, cues, *, workdir=".", also=()):
+def assemble(takes, track, cues, *, workdir=".", also=(), sweeps=False):
     from field_notes import compress
 
     if not 2 <= len(takes) <= 9:
@@ -53,7 +84,7 @@ def assemble(takes, track, cues, *, workdir=".", also=()):
             path = Path(file)
             s = Score.from_json(path.with_suffix(".ir.json").read_text(encoding="utf-8"))
             try:
-                keys = matched_tracks(s, (track, *also), reference)
+                keys = matched_tracks(s, (track, *also), reference, sweeps=sweeps)
             except ValueError as exc:
                 raise ValueError(f"{exc} in {path.name}") from exc
             if index == 0:
@@ -99,8 +130,10 @@ def main():
     parser.add_argument("--also-track", action="append", default=[], metavar="NAME")
     parser.add_argument("--cue", action="append", nargs=2, default=[], metavar=("LABEL", "BEAT"))
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--sweeps", action="store_true", help="allow internal timing changes in marked guitar sweeps")
     args = parser.parse_args()
-    record = assemble(args.take, args.track, args.cue, workdir=args.out.parent, also=args.also_track)
+    record = assemble(args.take, args.track, args.cue, workdir=args.out.parent,
+                      also=args.also_track, sweeps=args.sweeps)
     html = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
     data = json.dumps(record, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c")
     args.out.write_text(html.replace("/*TAKES*/null", data), encoding="utf-8")
