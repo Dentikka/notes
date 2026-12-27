@@ -9,7 +9,7 @@ from scipy.signal import oaconvolve, resample_poly
 
 from notes.engine.base import Effect, RenderContext
 from notes.engine.dsp import db_to_gain, dc_block, filt
-from notes.engine.effects.combo import combo_ir
+from notes.engine.effects.combo import combo_ir, combo_tail
 from notes.engine.effects.speaker import speaker_ir
 from notes.engine.registry import register_effect
 
@@ -131,7 +131,8 @@ class Cabinet(Effect):
     close mic. tone=.5, room=0 gives the fitted response. For a DI track
     use amplified=False and put this effect on the track. As a guitar's
     cabinet it follows the chosen preamp or drive pedal. It has no
-    nonlinear gain stage of its own.
+    nonlinear gain stage of its own. 'practice' is a second combo curve
+    with a lower bass corner and a different set of speaker resonances.
     """
 
     tone: float = 0.5
@@ -139,9 +140,9 @@ class Cabinet(Effect):
     room: float = 0.2
 
     def __post_init__(self) -> None:
-        if self.model not in ("greenback", "filters", "combo"):
-            raise ValueError(f"cabinet model must be 'greenback', 'filters' or 'combo', got {self.model!r}")
-        if self.model == 'combo':
+        if self.model not in ("greenback", "filters", "combo", "practice"):
+            raise ValueError(f"cabinet model must be greenback, filters, combo or practice, got {self.model!r}")
+        if self.model in ('combo', 'practice'):
             for name in ('tone', 'room'):
                 value = getattr(self, name)
                 if (isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating))
@@ -149,15 +150,16 @@ class Cabinet(Effect):
                     raise ValueError(f'{name} must be finite in [0, 1]')
 
     def tail(self, ctx: RenderContext) -> float:
-        if self.model == 'combo':
-            return .065
+        if self.model in ('combo', 'practice'):
+            return combo_tail(self.model == 'practice')
         return 0.05 if self.model == "greenback" else 0.0
 
     def process(self, x: np.ndarray, ctx: RenderContext) -> np.ndarray:
-        if self.model == 'combo':
+        if self.model in ('combo', 'practice'):
             if not x.size:
                 return x.copy()
-            ir = combo_ir(ctx.sr, round(float(self.tone), 4), round(float(self.room), 4))
+            ir = combo_ir(ctx.sr, round(float(self.tone), 4), round(float(self.room), 4),
+                          practice=self.model == 'practice')
             return oaconvolve(x, ir.reshape((1,) * (x.ndim-1)+(-1,)), axes=-1)[..., :x.shape[-1]]
         if self.model == "greenback":
             ir = speaker_ir(ctx.sr, round(float(self.tone), 4), round(float(self.room), 4))

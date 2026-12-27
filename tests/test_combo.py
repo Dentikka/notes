@@ -10,11 +10,12 @@ from notes.engine.flatwound import flatwound_load
 
 
 @pytest.mark.parametrize('rate', [8000, 16000, 22050, 24000, 44100, 48000, 96000])
-def test_magnitude_phase_and_tail(rate):
-    c = Cabinet(model='combo', room=0.)
+@pytest.mark.parametrize('model', ['combo', 'practice'])
+def test_magnitude_phase_and_tail(rate, model):
+    c = Cabinet(model=model, room=0.)
     assert build_effect(c.to_spec()) == c
     ctx = RenderContext(rate, 90)
-    ir = combo_ir(rate, .5, 0.)
+    ir = combo_ir(rate, .5, 0., practice=model=='practice')
     assert len(ir) == ctx.samples(c.tail(ctx))
     assert not ir.flags.writeable and abs(ir.sum()) < .002
     signal = np.zeros((2, rate))
@@ -25,17 +26,19 @@ def test_magnitude_phase_and_tail(rate):
     assert not y[1].any() and np.count_nonzero(signal) == 1
     hz = np.arange(80, min(9000, int(.45*rate)))
     actual = abs(np.fft.rfft(y[0]))[hz]
-    assert np.max(abs(20*np.log10(actual/response(hz, .5)))) < .04
+    expected = response(hz, .5, practice=model=='practice')
+    assert np.max(abs(20*np.log10(actual/expected))) < .04
 
 
-def test_combo_controls():
+@pytest.mark.parametrize('model', ['combo', 'practice'])
+def test_combo_controls(model):
     air = np.array([180., 3300., 5000., 14000.])
-    dull, flat, bright = (response(air, tone) for tone in [0., .5, 1.])
+    dull, flat, bright = (response(air, tone, practice=model=='practice') for tone in [0., .5, 1.])
     assert abs(bright[0]-dull[0]) < .02
     assert np.all(bright[1:3] > flat[1:3]) and np.all(flat[1:3] > dull[1:3])
     assert flat[3] < .05
     x = np.random.default_rng(42).normal(size=(2, 2017))
-    c = Cabinet(model='combo')
+    c = Cabinet(model=model)
     ctx = RenderContext(44100, 96)
     y = c.process(x, ctx)
     assert not np.array_equal(y, replace(c, room=0.).process(x, ctx))
@@ -45,9 +48,10 @@ def test_combo_controls():
 
 @pytest.mark.parametrize('key,val', [('tone', True), ('tone', float('nan')), ('tone', 1.1),
                                      ('room', -1.), ('room', float('inf'))])
-def test_invalid_combo(key, val):
+@pytest.mark.parametrize('model', ['combo', 'practice'])
+def test_invalid_combo(key, val, model):
     with pytest.raises(ValueError):
-        Cabinet(model='combo', **{key: val})
+        Cabinet(model=model, **{key: val})
 
 
 def test_flatwound_damps_upper_partials_by_string():
