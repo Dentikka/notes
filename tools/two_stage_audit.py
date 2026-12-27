@@ -198,6 +198,55 @@ def audit(ids, recorded, wide, seed, controls):
     return rows
 
 
+def diagnose(rows):
+    """Pool repeated hardware settings *within* a note before comparing models."""
+    if not rows or len({(r["string"], r["fret"]) for r in rows}) != len(rows):
+        raise ValueError("Expected distinct string/fret pairs from one source")
+    groups = {"clean": ["clean"], "rodent": ["D030", "D050", "D100"], "drop": ["normal", "soft", "tense"]}
+    report = {}
+    for group, settings in groups.items():
+        if not any(k in rows[0] for k in settings):
+            continue
+        candidates = rows[0][settings[0]]
+        for before, after in [
+            ("standard", "extended"),
+            ("strong", "extended"),
+            ("dry", "extended"),
+            ("previous", "extended"),
+            ("previous_input", "input"),
+            ("single", "input"),
+        ]:
+            if before not in candidates:
+                continue
+            scores = {}
+            for name in candidates[before]:
+                if name.endswith("_bias"):
+                    continue
+                pairs = np.array([[[r[m][k][name] for k in (before, after)] for m in settings] for r in rows]).mean(1)
+                if not np.all(np.isfinite(pairs)):
+                    raise ValueError(f"Nonfinite {name} series")
+                delta = pairs[:, 0] - pairs[:, 1]
+                ix = np.random.default_rng(4031).integers(len(rows), size=(12000, len(rows)))
+                worst = np.argsort(-pairs[:, 1])[:3]
+                scores[name] = dict(
+                    means=pairs.mean(0).tolist(),
+                    wins=int((delta > 0).sum()),
+                    improvement=float(delta.mean()),
+                    interval=np.percentile(delta[ix].mean(1), [2.5, 97.5]).tolist(),
+                    largest_errors=[
+                        dict(
+                            string=rows[j]["string"],
+                            fret=rows[j]["fret"],
+                            pitch=rows[j]["pitch"],
+                            errors=pairs[j].tolist(),
+                        )
+                        for j in worst
+                    ],
+                )
+            report[f"{group}/{before}/{after}"] = dict(notes=len(rows), settings=settings, scores=scores)
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rodent", type=Path)
@@ -208,6 +257,7 @@ def main():
     parser.add_argument("--split", choices=("fit", "dev", "test"), default="test")
     parser.add_argument("--seed", type=int, default=919)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--summary", type=Path, help="Paired intervals and largest discrepancies by string and fret")
     args = parser.parse_args()
     wide = args.source != "round"
     if args.source == "external":
@@ -222,6 +272,8 @@ def main():
         rows.extend(audit(ids[sl], {k: v[sl] for k, v in data.items()}, wide, args.seed, args.controls))
         print(len(rows), len(ids), flush=True)
     args.out.write_text(json.dumps(rows, allow_nan=False), encoding="utf-8")
+    if args.summary:
+        args.summary.write_text(json.dumps(diagnose(rows), indent=2, allow_nan=False), encoding="utf-8")
 
 
 if __name__ == "__main__":
