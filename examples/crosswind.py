@@ -68,7 +68,8 @@ def line(name, rows, mode, profiles):
         strokes.append(passage)
         if passage.dur < 4:
             strokes.append(Rest(4-passage.dur))
-    track = Track(name, source, pan=-.17 if name == 'violin' else .17, gain=0. if name == 'violin' else -2.)
+    # Keep the low voice audible after the violin enters.
+    track = Track(name, source, pan=-.17 if name == 'violin' else .17, gain=0. if name == 'violin' else 1.5)
     return track(cat(*strokes))
 
 
