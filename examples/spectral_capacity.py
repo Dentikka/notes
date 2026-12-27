@@ -113,11 +113,13 @@ if __name__ == '__notes__':
     from notes import AcousticGuitar, Note, Rest, Song, Track
 
     original = AcousticGuitar()
-    tone = original.voice(Voice(220., 57., 2., .7, {}), RenderContext(44100, 60), np.random.default_rng(42))
-    profile = spectral_profile(tone, 44100, 220., pitch=57., normalize_rms=None)
     phrase = Note(57, 2., .7) + Rest(.45)
-    song = Song(Track('acoustic', original)(phrase), Track('partials', SpectralTone(profile=profile))(phrase),
-                title='Acoustic A and its magnitude profile', bpm=60, loudness=-22.)
+    direct = Track('acoustic', original)(phrase)
+    tone = Song(direct, bpm=60, loudness=None).render().audio.mean(0)*np.sqrt(2.)
+    profile = spectral_profile(tone[:88200], 44100, 220., pitch=57., normalize_rms=None,
+                               noise_estimator='power_fit', cap_noise_energy=True)
+    song = Song(direct, Track('partials', SpectralTone(profile=profile))(phrase),
+                title='Acoustic A and its magnitude profile', bpm=60, loudness=-24.)
 
 
 if __name__ == '__main__':

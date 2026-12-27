@@ -124,11 +124,13 @@ if __name__ == '__notes__':
     from notes.engine.instruments import AcousticGuitar
 
     steel = AcousticGuitar()
-    tone = steel.voice(Voice(220., 57., 2., .7, {}), RenderContext(44100, 60), np.random.default_rng(42))
-    profile = spectral_profile(tone, 44100, 220., pitch=57., normalize_rms=None)
+    direct = Track('steel', steel)
+    tone = Song(direct(Note(57, 2., .7)), bpm=60, loudness=None).render().audio.mean(0)*np.sqrt(2.)
+    profile = spectral_profile(tone[:88200], 44100, 220., pitch=57., normalize_rms=None,
+                               noise_estimator='power_fit', cap_noise_energy=True)
     phrase = cat(*(Note(p, 1.1, .7) for p in (57, 62, 69))) + Rest(.5)
-    song = Song(Track('steel', steel)(phrase), Track('transposed profile', SpectralTone(profile=profile))(phrase),
-                title='Moving one profile across an octave', bpm=78, loudness=-22.)
+    song = Song(direct(phrase), Track('transposed profile', SpectralTone(profile=profile))(phrase),
+                title='Moving one profile across an octave', bpm=78, loudness=-24.)
 
 
 if __name__ == '__main__':
