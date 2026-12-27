@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 
+from notes.engine.articulation import _string_group
 from notes.engine.base import Effect, Instrument, RenderContext, Voice
 from notes.engine.effects.tone import Filter
 from notes.engine.instruments.spectral import SpectralTone
@@ -57,16 +58,26 @@ class SpectralBank(Instrument):
     independent_pitches to bracket and clamp pitch separately in each row.
     All anchors must have
     corresponding partials, knot times and noise bands. Pitch and velocity
-    select up to four neighbours at note onset. Outside the grid the timbre
+    select neighbours at note onset. Outside the grid the timbre
     clamps, but the voice still follows the score pitch, articulation and gain.
     formant_mix in [0, 1] holds some upper spectral coloration at absolute Hz.
     Optional unison adds a detuned partner to each partial before mixing noise.
     output_lowpass sets an eighth-order Butterworth cutoff after the voice sum.
+
+    Optional string_numbers parallels layers with string IDs 1..6. Multiple
+    strings can then have the same pitch. With an explicit string the bank
+    brackets only its own velocity layers and pitches. string_mix interpolates
+    between the pooled (0) and string-specific (1) powers. Missing or unknown
+    strings use pooled profiles with equal votes per string at each pitch.
+    damp_replucks stops earlier voices on a repeated explicit string.
     """
 
     layers: tuple[tuple[SpectralProfile, ...], ...] = ((SpectralProfile(),),)
     velocities: tuple[float, ...] = (.7,)
     independent_pitches: bool = False
+    string_numbers: tuple[tuple[int, ...], ...] = ()
+    string_mix: float = 1.
+    damp_replucks: bool = False
     formant_mix: float = 0.
     output_lowpass: float | None = None
     unison_cents: float = 4.
@@ -90,18 +101,34 @@ class SpectralBank(Instrument):
             raise ValueError('expected numeric spectral profiles')
         if not isinstance(self.independent_pitches, bool):
             raise ValueError('independent_pitches must be boolean')
+        if not isinstance(self.damp_replucks, bool):
+            raise ValueError('damp_replucks must be boolean')
+        labels = self.string_numbers
+        if not isinstance(labels, (list, tuple)) or (labels and len(labels) != len(layers)):
+            raise ValueError('string_numbers must parallel layers')
+        for i, ids in enumerate(labels):
+            if (not isinstance(ids, (list, tuple)) or len(ids) != len(layers[i])
+                    or any(type(s) is not int or not 1 <= s <= 6 for s in ids)):
+                raise ValueError('string_numbers needs one integer 1..6 per anchor')
+        labels = tuple(tuple(row) for row in labels)
+        object.__setattr__(self, 'string_numbers', labels)
         pitches = tuple(p.pitch for p in layers[0])
         first = layers[0][0]
-        for row in layers:
+        for i, row in enumerate(layers):
             axis = tuple(p.pitch for p in row)
-            if np.any(np.diff(axis) <= 0) or (not self.independent_pitches and axis != pitches):
+            ids = labels[i] if labels else (0,)*len(row)
+            if len(set(zip(axis, ids, strict=True))) != len(row):
+                raise ValueError('duplicate pitch and string on pitch axis')
+            if np.any(np.diff(axis) < 0) or (not self.independent_pitches and axis != pitches):
                 raise ValueError('each layer needs an increasing pitch axis, shared unless independent_pitches')
+            if labels and not self.independent_pitches and ids != labels[0]:
+                raise ValueError('string layout must match unless independent_pitches is enabled')
             for p in row:
                 if (p.times != first.times or p.noise_bands != first.noise_bands
                         or not np.array_equal(np.rint(p.ratios), np.rint(first.ratios))):
                     raise ValueError('incompatible partial, noise or time grid')
         for name, lo, hi in [('formant_mix', 0., 1.), ('unison_gain', 0., 1.), ('unison_cents', 0., 50.),
-                             ('output_lowpass', 10., 96000.)]:
+                             ('output_lowpass', 10., 96000.), ('string_mix', 0., 1.)]:
             value = getattr(self, name)
             if name == 'output_lowpass' and value is None:
                 continue
@@ -129,14 +156,32 @@ class SpectralBank(Instrument):
         return tuple(Filter(kind='lowpass', cutoff=self.output_lowpass,
                             q=float(.5/np.cos(np.pi*(2*i+1)/16))) for i in range(4))
 
-    def profile_at(self, pitch: float, velocity: float) -> SpectralProfile:
-        rows = _bracket(self.velocities, velocity)
-        points = []
-        for i, u in rows:
-            row = self.layers[i]
-            columns = _bracket(tuple(p.pitch for p in row), pitch)
-            points.extend((row[j], u*w) for j, w in columns)
-        if len(points) == 1:
+    def choke_group_for(self, pitch, params):
+        return _string_group(params.get("string")) if self.damp_replucks else None
+
+    def _neighbours(self, pitch, velocity, string):
+        rows = [i for i in range(len(self.layers)) if string is None or string in self.string_numbers[i]]
+        for index, u in _bracket(tuple(self.velocities[i] for i in rows), velocity):
+            i = rows[index]
+            grouped = {}
+            for j, p in enumerate(self.layers[i]):
+                if string is None or self.string_numbers[i][j] == string:
+                    grouped.setdefault(p.pitch, []).append(p)
+            keys = tuple(grouped)
+            for j, w in _bracket(keys, pitch):
+                group = grouped[keys[j]]
+                for p in group:
+                    yield p, u*w/len(group)
+
+    def profile_at(self, pitch: float, velocity: float, *, string: int | None = None) -> SpectralProfile:
+        mix = 0.
+        if self.string_numbers and string is not None:
+            _string_group(string)
+            if any(string in row for row in self.string_numbers):
+                mix = self.string_mix
+        points = [(p, w*weight) for s, weight in ((None, 1.-mix), (string, mix)) if weight > 0
+                  for p, w in self._neighbours(pitch, velocity, s)]
+        if all(p is points[0][0] for p, _ in points):
             return points[0][0]
         first = points[0][0]
         ratios = np.exp(sum(w*np.log(p.ratios) for p, w in points))
@@ -148,5 +193,5 @@ class SpectralBank(Instrument):
                                noise_bands=first.noise_bands, noise_rms=np.sqrt(noise))
 
     def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
-        tone = self._tone(self.profile_at(v.pitch, v.vel))
+        tone = self._tone(self.profile_at(v.pitch, v.vel, string=v.params.get('string')))
         return tone._render(v, ctx, rng, unison_cents=self.unison_cents, unison_gain=self.unison_gain)

@@ -9,7 +9,7 @@ from typing import Any
 
 import numpy as np
 
-from notes.engine.articulation import _partial_gains, pitch_curve, variable_rate_read
+from notes.engine.articulation import _partial_gains, _string_group, pitch_curve, variable_rate_read
 from notes.engine.base import Effect, Instrument, RenderContext, Voice
 from notes.engine.dsp import adsr, delay, filt, karplus_strong, vel_gain
 from notes.engine.effects.spectral_guide import SpectralGuide
@@ -367,12 +367,7 @@ class ElectricGuitar(Instrument):
         return spec
 
     def choke_group_for(self, pitch, params):
-        string = params.get("string")
-        if not self.damp_replucks or string is None:
-            return None
-        if type(string) is not int or not 1 <= string <= 6:
-            raise ValueError("string must be an integer from 1 to 6")
-        return f"string-{string}"
+        return _string_group(params.get("string")) if self.damp_replucks else None
 
     def inserts(self) -> tuple[Effect, ...]:
         freq, q = _PICKUP_RESONANCE[self.pickup]

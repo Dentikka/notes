@@ -6,7 +6,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from notes.engine.articulation import _partial_gain_points, _partial_gains, pitch_curve, variable_rate_read
+from notes.engine.articulation import (
+    _partial_gain_points,
+    _partial_gains,
+    _string_group,
+    pitch_curve,
+    variable_rate_read,
+)
 from notes.engine.base import Effect, Instrument, RenderContext, Voice
 from notes.engine.dsp import delay, vel_gain
 from notes.engine.effects.body import _FIXED_LENGTH as _FIXED_BODY_TAIL
@@ -41,6 +47,8 @@ class AcousticGuitar(Instrument):
     `velocity_brightness` couples picking strength to hardness (0 preserves old behaviour).
     `fretting=True` maps a fixed pick position onto the shortened fretted string;
     per-note string=1..6 selects the open string, otherwise the lowest fret is used.
+    With damp_replucks=True a new note on the same explicit string fades
+    the previous voice out over 5 ms, leaving other strings free to ring.
     `sustain` is the T60 (s) of the fundamental at A3, `treble_decay` that of partials near
     4 kHz, `brightness` the pick's hardness, `pick_position` where it strikes (fraction of the
     string from the bridge; over the sound hole ~0.25); `body` the share of the sound that is
@@ -94,6 +102,7 @@ class AcousticGuitar(Instrument):
     brightness: float = 0.9
     pick_position: float = 0.18
     fretting: bool = False
+    damp_replucks: bool = False
     excitation: str = "velocity"
     stiffness: float = 4e-5
     dispersion_fit: str = "legacy"
@@ -116,6 +125,8 @@ class AcousticGuitar(Instrument):
     force_gain_points: tuple[tuple[float, ...], ...] = ()
 
     def __post_init__(self) -> None:
+        if not isinstance(self.damp_replucks, bool):
+            raise ValueError("damp_replucks must be boolean")
         object.__setattr__(self, 'force_gains', _partial_gains(self.force_gains, name='force_gains'))
         object.__setattr__(self, 'force_gain_points',
                            _partial_gain_points(self.force_gain_points, name='force_gain_points'))
@@ -151,6 +162,9 @@ class AcousticGuitar(Instrument):
                 raise ValueError("velocity_brightness must be between 0 and 1")
             if not np.isfinite(self.course_detune):
                 raise ValueError("course_detune must be finite")
+
+    def choke_group_for(self, pitch, params):
+        return _string_group(params.get("string")) if self.damp_replucks else None
 
     def release_time(self) -> float:
         tail = _FIXED_BODY_TAIL if self.body_sampling == "fixed" else _BODY_TAIL

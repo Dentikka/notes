@@ -169,7 +169,7 @@ def _render_track(score: Score, name: str) -> tuple[int, np.ndarray, dict[str, A
 
     def process(fx, wave, *, open_only=False):
         if isinstance(fx, SpectralGuide) and fx.active:
-            choke = instrument if isinstance(instrument, ElectricGuitar) and instrument.damp_replucks else None
+            choke = instrument if getattr(instrument, 'damp_replucks', False) else None
             guide = _render_voices(fx.bank, events, tempo, ctx, n, name, offset,
                                    choke_source=choke, palm_mute=False if open_only else None)[None, :]
             for insert in fx.bank.inserts():
