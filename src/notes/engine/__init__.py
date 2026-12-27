@@ -2,6 +2,7 @@
 
 from notes.engine.audio import read_wav, write_wav
 from notes.engine.base import Effect, Instrument, RenderContext, Voice
+from notes.engine.coil_response import CoilResponse
 from notes.engine.effects import (
     EQ,
     Body,
@@ -70,6 +71,7 @@ __all__ = [
     "Bell",
     "BowedString",
     "Cello",
+    "CoilResponse",
     "CoupledPiano",
     "Piano",
     "PianoAnchor",

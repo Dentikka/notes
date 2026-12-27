@@ -27,6 +27,22 @@ class CoilResponse:
     colour: float = 0.
     touch_colour: float = 0.
 
+    @classmethod
+    def preset(cls, name: str, **overrides) -> CoilResponse:
+        """Scalar fits to isolated bridge DI notes (FSBS) or three pickups
+        (EGFxSet). Use with fret_damping=1 and sustain=1. These effective
+        parameters describe the recordings, not measured material properties.
+        """
+        if name == 'fsbs':
+            options = dict(lifetime=1.4962, register=-.2007, fret=-.0746, touch=.1156, treble=-.0715,
+                           secondary=2.2026, colour=-1.1427, touch_colour=8.)
+        elif name == 'egfx':
+            options = dict(lifetime=.9839, register=-.0024, fret=-.4246, treble=.1331,
+                           secondary=2.1302, colour=-.2314)
+        else:
+            raise ValueError('unknown response, use fsbs or egfx')
+        return cls(**{**options, **overrides})
+
     def __post_init__(self):
         for name, lo, hi in (('lifetime', .4, 3.), ('register', -1., 1.), ('fret', -1., 1.),
                              ('touch', -2., 2.), ('treble', -1., 1.), ('secondary', .5, 4.),
