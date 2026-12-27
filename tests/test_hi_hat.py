@@ -107,3 +107,16 @@ def test_closure_audit_uses_late_peak_and_finite_plate_metrics():
     result = audit['measure'](case, control)
     assert result['plates'][0]['spectrum_db'] == result['plates'][0]['q95_ms'] == 0.
     assert result['legacy'][0]['spectrum_db'] > 0
+
+
+def test_independent_kit_uses_unfitted_color_and_handles_foot():
+    audit = runpy.run_path(str(Path(__file__).parents[1]/'tools'/'hi_hat_audit.py'))
+    synth = audit['synth']
+    foot = synth('foot', .5, 'salamander', 'neutral', 17, None, opening=0.)
+    case = dict(kit='salamander', art='foot', velocity=.5, role='check', n=1, opening=0.)
+    result = audit['measure'](case, foot)
+    assert 'plates' not in result
+    assert result['neutral'][0]['spectrum_db'] == 0.
+    for mode in ('legacy', 'timed', 'neutral'):
+        low, high = [synth('half', .5, 'salamander', mode, 17, None, opening=g) for g in (.125, .875)]
+        assert np.linalg.norm(low[10000:]) < np.linalg.norm(high[10000:])

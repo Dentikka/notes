@@ -20,7 +20,7 @@ from notes.engine.mixer import _render_voices
 from scipy.signal import welch
 
 SR = 44100
-WINDOW = {'closed': .38, 'half': .65, 'open': 1., 'long': 1.8}
+WINDOW = {'closed': .38, 'half': .65, 'open': 1., 'long': 1.8, 'foot': .38}
 MODES = ('legacy', 'timed', 'neutral', 'plates')
 SEEDS = (17, 271, 478)
 
@@ -44,20 +44,28 @@ def closure(x):
     return .01*peak+.005
 
 
-def synth(art, velocity, kit, mode, seed, cue):
+def synth(art, velocity, kit, mode, seed, cue, *, opening=None):
     plates = mode in ('neutral', 'plates')
     color = .5 if mode == 'neutral' else float(kit == 'colomboADK')
     source = RockKit(hat_model='plates', hat_color=color) if plates else RockKit()
-    gap = {'closed': 0., 'half': .5}.get(art, 1.)
+    gap = {'closed': 0., 'foot': 0., 'half': .5}.get(art, 1.) if opening is None else opening
     # Use the old open voice with a shorter ring for half-open, and also
     # compare an old-voice control with approximate matched durations.
-    if mode == 'timed':
-        decay = {'closed': 1.2, 'half': .30, 'open': .69, 'long': 1.8, 'close': .69}[art]
+    if art == 'foot':
+        hit = Note(44, .05, velocity)
     else:
-        decay = {'half': 1. if plates else .28, 'long': 2.2 if plates else 1.8}.get(art, 1.)
-    hit = Note(42 if art == 'closed' else 46, .05, velocity).param(decay=decay)
-    if plates:
-        hit = hit.param(hat_openness=gap)
+        if mode == 'timed':
+            decay = {'closed': 1.2, 'half': .30, 'open': .69, 'long': 1.8, 'close': .69}[art]
+        else:
+            decay = {'half': 1. if plates else .28, 'long': 2.2 if plates else 1.8}.get(art, 1.)
+        if art == 'half' and not plates and opening is not None:
+            # A continuous legacy control interpolates the amplitude time
+            # constants between closed and open on a log scale.
+            low, high = (.035*1.2, .45*.69) if mode == 'timed' else (.035, .45)
+            decay = low*(high/low)**gap/.45
+        hit = Note(42 if art == 'closed' else 46, .05, velocity).param(decay=decay)
+        if plates:
+            hit = hit.param(hat_openness=gap)
     events = [(0., hit)]
     if cue is not None:
         events.append((cue, Note(44, .05, velocity)))
@@ -93,10 +101,15 @@ def measure(case, raw, ear=None):
     spectrum, levels, centroid, q95, target = features(ref[:n], ear)
     row = {k: case[k] for k in ('kit', 'art', 'n', 'velocity', 'role')}
     row.update(offset=start, seconds=n/SR, cue=cue, centroid=centroid, q95_ms=q95)
+    transfer = case['kit'] == 'salamander'
+    gap = case['opening'] if transfer else None
+    row.update(opening=case.get('opening'), file=Path(case.get('path', '')).name)
     for mode in MODES:
+        if transfer and mode == 'plates':
+            continue  # The independent kit has no fitted color.
         row[mode] = []
         for seed in SEEDS:
-            y, _ = align(synth(art, row['velocity'], row['kit'], mode, seed, cue))
+            y, _ = align(synth(art, row['velocity'], row['kit'], mode, seed, cue, opening=gap))
             if len(y) < n:
                 raise ValueError('short render buffer')
             db, env, center, duration, vector = features(y[:n], ear if seed == SEEDS[0] else None)
