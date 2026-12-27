@@ -687,7 +687,8 @@ class BowedString(Instrument):
             if not np.isfinite(freq).all() or np.any(freq <= 0):
                 raise ValueError('invalid frequency on violin')
             grain = bow_sensitivity('bow_grain', v.params.get('bow_grain', self.bow_grain))
-            bridge = violin_bridge.bridge(v, self.violin_string, t, ctx.sr, freq, touch, grain, attack, rng)
+            bridge = violin_bridge.bridge(v, self.violin_string, t, ctx.sr, freq, touch, grain, attack, rng,
+                                           self.violin_color)
             freq *= np.exp2(np.interp(t, bridge.t, bridge.drift) / 1200.)
         rows = bow_response(v.params['bow_response']) if 'bow_response' in v.params else self.bow_response
         if rows and n:
@@ -791,6 +792,7 @@ class Violin(BowedString):
 
     violin_model: str = "classic"
     violin_string: str = "auto"
+    violin_color: float = 0.
     bow_grain: float = 1.
 
     def __post_init__(self):
@@ -798,6 +800,9 @@ class Violin(BowedString):
         if self.violin_model not in ('classic', 'concert'):
             raise ValueError('violin_model needs classic or concert')
         violin_bridge.check_string(self.violin_string)
+        bow_sensitivity('violin_color', self.violin_color)
+        if self.violin_model != 'concert' and self.violin_color:
+            raise ValueError('violin_color requires the concert model')
         bow_sensitivity('bow_grain', self.bow_grain)
         if self.violin_model != 'concert' and self.violin_string != 'auto':
             raise ValueError('violin_string requires the concert model')
@@ -810,6 +815,8 @@ class Violin(BowedString):
         the highest available string. Explicit G, D, A accept 0..17 semitones
         above open, E accepts 0..29. bow_grain (0..1) scales the slow drift
         and harmonic flutter independently of bow_noise and vibrato.
+        violin_color blends two radiation profiles in dB. 0 is the DPA
+        response and 1 is the brighter, more even Neumann variant.
         """
         return cls(violin_model="concert", **{"release": .50, "level": .21, **overrides})
 

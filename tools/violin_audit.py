@@ -181,9 +181,11 @@ def synth(item, mode, seed, sr, tuned, calibrated):
     from notes import Violin
     from notes.engine.base import RenderContext, Voice
 
-    params = {} if mode != "fingered" else dict(violin_string=item["string"])
+    params = dict(violin_string=item["string"]) if mode in ("fingered", "bright") else {}
     model = Violin if mode == "old" else Violin.concert
     v = calibrated[item["string"], item["dyn"]] if mode == "calibrated" else model(vibrato=0.0)
+    if mode == "bright":
+        v = Violin.concert(vibrato=0.0, violin_color=1.0)
     midi = item["key"]
     hz = item["ref"]["hz"] if tuned else 440.0 * np.exp2((midi - 69) / 12.0)
     voice = Voice(hz, midi, 2.4, TOUCH[DYN.index(item["dyn"])], params)

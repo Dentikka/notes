@@ -120,3 +120,17 @@ def test_loud_bow_rises_and_releases_faster():
     loud = envelope(t, 2.0, 0.12, 0.5, 0.9, 0.9)
     assert quiet[100] < 0.5 * loud[100] and quiet[1000] == loud[1000]
     assert quiet[2100] > loud[2100] and quiet[-1] < 0.001
+
+
+def test_color_endpoints_are_distinct_and_continuous():
+    v = Violin.concert()
+    np.testing.assert_array_equal(wave(v), wave(replace(v, violin_color=0.0)))
+    bright = replace(v, violin_color=1.0)
+    assert bright == build_instrument(bright.to_spec())
+    assert not np.allclose(wave(bright), wave(v))
+    np.testing.assert_allclose(wave(bright), wave(replace(v, violin_color=0.9999999)), atol=1.0e-6)
+    for bad in (None, False, -1.0, 1.01, np.inf, np.nan):
+        with pytest.raises(ValueError):
+            Violin.concert(violin_color=bad)
+    with pytest.raises(ValueError):
+        Violin(violin_color=1.0)

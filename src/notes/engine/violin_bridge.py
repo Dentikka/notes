@@ -112,7 +112,7 @@ def envelope(t, gate, attack, release, initial, final):
     return 0.88 * fade * 10.0 ** ((up + down) / 20.0)
 
 
-def bridge(v, default, t, sr, hz, vel, amount, attack, rng):
+def bridge(v, default, t, sr, hz, vel, amount, attack, rng, color):
     """Evaluate absolute frequency, harmonic order and stop distance every millisecond."""
     i = np.unique(np.r_[np.arange(0, len(t), max(1, round(sr * 0.001))), len(t) - 1])
     axis = t[i]
@@ -133,6 +133,15 @@ def bridge(v, default, t, sr, hz, vel, amount, attack, rng):
     # law outside the measured interval, with no division by a silent key.
     reference = np.clip(velocity, DYNAMICS[0], DYNAMICS[-1])
     trim = np.clip(level[:, 0] + 26.0 - 30.0 * np.log10(reference), -10.0, 7.0)
+    if color:
+        # A second, more even register. Retain the stroke-dependent component
+        # and a fraction of the original string and position contrasts.
+        neutral = np.asarray(vr.DYNAMIC)[2]
+        adjustment = _interp(velocity, DYNAMICS, vr.DYNAMIC) - neutral
+        flat = adjustment[:, 0] - 30.0 * np.log10(reference / 0.65)
+        trim += 0.8 * color * (flat - trim)
+        friction_db = _interp(key, (65.0, 73.0), (vr.BRIGHT_LOW, vr.BRIGHT_HIGH))
+        level[:, 1:] += 0.9 * color * (friction_db + adjustment[:, 1:] - level[:, 1:])
     level[:, 1:] = np.clip(level[:, 1:], -62.0, -23.0)
     h = np.arange(1.0, min(80, int(0.47 * sr / np.min(hz))) + 1)
     f = hz[i, None] * h
@@ -145,6 +154,10 @@ def bridge(v, default, t, sr, hz, vel, amount, attack, rng):
     shape += wire @ _interp(h, HARMONICS, np.asarray(vr.STRING).T).T
     shape += ((pos - 7.0) / 9.0)[:, None] * (wire @ _interp(h, ORDER, np.asarray(vr.POSITION).T).T)
     shape += force[:, None] * (wire @ _interp(h, ORDER, np.asarray(vr.TOUCH).T).T)
+    if color:
+        bright = np.interp(pitch, np.arange(55.0, 125.0, 2.5), vr.BRIGHT_BODY)
+        bright += np.interp(h, (1, 2, 3, 4, 6, 9, 13, 20, 36), vr.BRIGHT_ORDER)
+        shape += 0.85 * color * (bright - shape)
     shape = np.clip(shape, -24.0, 20.0) - np.clip((f - 9000.0) * 0.0017, 0.0, 17.0)
     # High partials build up after the low ones, especially on quiet bows.
     lag = np.interp(velocity[0], DYNAMICS, (8.0, 7.0, 5.0, 1.0))
