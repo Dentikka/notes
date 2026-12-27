@@ -14,6 +14,7 @@ from notes.ears.inharmonicity import (
     fit_partial_pitch_cents,
     string_inharmonicity,
 )
+from notes.ears.keyboard_energy import KeyboardEnergy, keyboard_energy
 from notes.ears.mert import MertEar
 from notes.ears.modal_pluck_fit import ModalPluckGeometryFit, ModalPluckObservation, ModalPluckTrial, fit_modal_pluck
 from notes.ears.note_onset import OnsetCheck, check_note_onset
@@ -50,6 +51,7 @@ __all__ = [
     "FitResult",
     "InharmonicPartial",
     "InterharmonicEnergy",
+    "KeyboardEnergy",
     "KnownNoteTuning",
     "LineShare",
     "MertEar",
@@ -88,6 +90,7 @@ __all__ = [
     "infer_expression_points",
     "harmonic_shape_distance",
     "idmt_music",
+    "keyboard_energy",
     "known_note_tuning",
     "interharmonic_energy",
     "load",
