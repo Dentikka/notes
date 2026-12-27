@@ -5,6 +5,7 @@ import pytest
 from notes import ElectricGuitar, Note, Song, SpectralBank, SpectralGuide, Track
 from notes.engine import RenderContext, render_score
 from notes.engine.mixer import _render_track, _render_voices
+from notes.engine.string_model import _loss_filter, steel_string
 from notes.ir import Score
 
 GUITAR = ElectricGuitar(damp_replucks=True)
@@ -65,7 +66,7 @@ def test_inactive_path_matches_legacy_and_invalid_settings_fail():
     muted = replace(GUIDE, amount=0)
     baseline = score(ElectricGuitar(), note)
     old = baseline.to_dict()
-    for key in ('damp_replucks', 'pickup_guide'):
+    for key in ('damp_replucks', 'pickup_guide', 'mute_loss_tilt', 'mute_rise'):
         del old['tracks'][0]['instrument'][key]
     with_bypass = score(ElectricGuitar(pickup_guide=muted), note)
     np.testing.assert_array_equal(render_score(Score.from_dict(old)).audio, render_score(with_bypass).audio)
@@ -76,3 +77,42 @@ def test_inactive_path_matches_legacy_and_invalid_settings_fail():
         ElectricGuitar(damp_replucks=1)
     with pytest.raises(ValueError, match='string'):
         render_score(score(GUITAR, note.param(string=7)))
+
+
+@pytest.mark.parametrize('rate', [22050, 44100, 48000])
+@pytest.mark.parametrize('pitch,decay', [(82., .5), (147., 3.72), (440., .1238), (988., .7)])
+def test_contact_loss_conserves_fundamental_and_accelerates_upper_partials(rate, pitch, decay):
+    def magnitude(tilt, harmonic):
+        g, a = _loss_filter(pitch, rate, decay, .3*decay, tilt)
+        assert 0 < g < 1 and -1 < a <= 0
+        w = 2*np.pi*pitch*harmonic/rate
+        return g*(1+a)/abs(1+a*np.exp(-1j*w))
+
+    for tilt in (0., .18, .95):
+        assert magnitude(tilt, 1) == pytest.approx(10**(-3/(pitch*decay)), abs=1e-12)
+        wave = steel_string(pitch, rate, rate, np.random.default_rng(42), t60=decay,
+                            t60_high=.3*decay, loss_tilt=tilt)
+        assert np.isfinite(wave).all() and abs(wave).max() < 5
+    assert magnitude(.95, 4) < magnitude(.18, 4) < magnitude(0., 4)
+
+
+@pytest.mark.parametrize('name,valid,invalid', [('mute_loss_tilt', .18, .96), ('mute_rise', .025, .11)])
+def test_muted_controls_are_local_and_round_trip(name, valid, invalid):
+    note = Note(45, .45)
+    muted = note.param(palm_mute=True)
+
+    def render(part, inst=GUITAR):
+        return render_score(Score.from_json(score(inst, part).to_json())).audio
+
+    inst = replace(GUITAR, **{name: valid})
+    np.testing.assert_array_equal(render(note), render(note, inst))
+    np.testing.assert_array_equal(render(muted.param(**{name: valid})), render(muted, inst))
+    np.testing.assert_array_equal(render(muted), render(muted.param(**{name: 0}), inst))
+    assert not np.array_equal(render(muted), render(muted, inst))
+    with pytest.raises(ValueError, match='palm_mute'):
+        render(note.param(**{name: valid}))
+    for value in (True, np.nan, -1, invalid):
+        with pytest.raises(ValueError, match=name):
+            replace(GUITAR, **{name: value})
+    with pytest.raises(ValueError, match=name):
+        render(muted.param(**{name: invalid}))

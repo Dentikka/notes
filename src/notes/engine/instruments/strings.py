@@ -42,6 +42,12 @@ def _t60(sustain: float, freq: float) -> float:
     return sustain * (220.0 / freq) ** 0.3
 
 
+def _mute_control(name, value, maximum):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= maximum:
+        raise ValueError(f"{name} must be in [0, {maximum}]")
+    return value
+
+
 def _bass_pickup_position(value: object) -> float:
     """Effective sensing point, as a fraction of vibrating length from the bridge."""
     try:
@@ -240,6 +246,10 @@ class ElectricGuitar(Instrument):
     with the pluck softened to `mute_brightness`. Per-note ``mute_decay`` (positive
     seconds) and ``mute_brightness`` (0..1) override those controls and require
     ``palm_mute=True``; they prescribe losses/excitation, not a physical palm contact.
+    ``mute_loss_tilt`` (0..0.95) moves part of the broadband loop loss to
+    frequency-dependent damping, preserving loss per cycle at the fundamental.
+    ``mute_rise`` (0..0.1 seconds) softens the front of the muted stroke,
+    including its click, without moving the note. Both accept per-note overrides.
     ``legato=True`` for a note sounded by the
     fretting hand (hammer-on, pull-off, the end of a slide): no pick click, a softer and
     quieter start, no pitch kick; ``string=1..6`` (high e to low E) for which string a note
@@ -282,12 +292,16 @@ class ElectricGuitar(Instrument):
     wound_brightness: float = 1.0
     mute_decay: float = 0.5
     mute_brightness: float = 0.75
+    mute_loss_tilt: float = 0.
+    mute_rise: float = 0.
     release: float = 0.06
     level: float = 0.5
 
     def __post_init__(self) -> None:
         if not isinstance(self.damp_replucks, bool):
             raise ValueError("damp_replucks must be boolean")
+        _mute_control("mute_loss_tilt", self.mute_loss_tilt, .95)
+        _mute_control("mute_rise", self.mute_rise, .1)
         if isinstance(self.pickup_guide, Mapping):
             if self.pickup_guide.get("type") != "spectral_guide":
                 raise ValueError("pickup_guide needs a spectral_guide spec")
@@ -373,6 +387,10 @@ class ElectricGuitar(Instrument):
         stiffness = _note_stiffness(v, self.stiffness)
         muted = bool(v.params.get("palm_mute", False))
         legato = bool(v.params.get("legato", False))
+        if not muted and ("mute_loss_tilt" in v.params or "mute_rise" in v.params):
+            raise ValueError("per-note mute_loss_tilt and mute_rise require palm_mute=True")
+        tilt = _mute_control("mute_loss_tilt", v.params.get("mute_loss_tilt", self.mute_loss_tilt), .95)
+        rise = _mute_control("mute_rise", v.params.get("mute_rise", self.mute_rise), .1)
         mute_decay, mute_brightness = self.mute_decay, self.mute_brightness
         for name in ("mute_decay", "mute_brightness"):
             if name not in v.params:
@@ -417,7 +435,7 @@ class ElectricGuitar(Instrument):
                              hardness=hardness, stiffness=stiffness, second=self.polarization,
                              dispersion_fit=self.dispersion_fit,
                              prompt_t60=prompt, excitation_gains=gains, noise=noise, pluck_sampling=sampling,
-                             partial_t60_scales=losses, partial_pitch_cents=offsets)
+                             partial_t60_scales=losses, partial_pitch_cents=offsets, loss_tilt=tilt if muted else 0.)
             if spatial:
                 from notes.engine.pickup import spatial_pickup
 
@@ -438,6 +456,9 @@ class ElectricGuitar(Instrument):
             string, curve, interpolation=v.params.get("pitch_interpolation", "linear"))
         # A hammered or pulled note: quieter, and no pick to click.
         y = y * _LEGATO_LEVEL if legato else y + self.pick_noise * _pick_click(n, sr, rng)
+        if muted and rise:
+            length = min(n, ctx.samples(rise))
+            y[:length] *= np.sin(np.arange(length)*np.pi/(2*rise*sr))**2
         return self.level * vel_gain(v.vel) * y * _gate(gate, n, sr, self.release)
 
 

@@ -117,6 +117,11 @@ def audit(case, direct, distorted, controls, ear):
     signals = {'reference': x[None], 'bridge': di, 'pre': shape(direct, di)}
     if group == 'muted':
         signals['fixed'] = pickup.process(voices(guitar, score.events), CTX)
+        tilted = replace(guitar, mute_loss_tilt=.18)
+        signals['loss'] = pickup.process(voices(tilted), CTX)
+        signals['rise'] = pickup.process(voices(replace(guitar, mute_rise=.024)), CTX)
+        signals['palm'] = pickup.process(voices(replace(tilted, mute_rise=.024)), CTX)
+        signals['both'] = shape(direct, signals['palm'])
     gains = {key: rms(wave[0, region]) for key, wave in signals.items()}
     row = dict(id=case['id'], group=group, pitch=[e.pitch for e in events], input_rms=gains)
     row['dry'] = compare({k: w[0, region] for k, w in signals.items()}, ear)
