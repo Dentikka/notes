@@ -6,7 +6,7 @@ import pytest
 from notes import ElectricGuitar, Note, PedalDrive, SingleCoilGuitar, Song, Track
 from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.coil import OPEN, STIFFNESS, mode_parameters
-from notes.engine.instruments.single_coil import _PARAMS
+from notes.engine.instruments.single_coil import _PARAMS, _late_loss
 from notes.ir import Score
 
 
@@ -83,6 +83,31 @@ def test_pick_contact_and_seed():
     assert not np.array_equal(a, pluck(g))
     assert not np.array_equal(a, pluck(g, seed=311, pick_position=.095, pick_hardness=.5))
     assert not np.array_equal(pluck(g), pluck(g, bend=2., vibrato=.22))
+
+
+def test_fret_damping_preserves_first_800_ms_and_gate():
+    g = SingleCoilGuitar()
+    for pitch, string, faster in [(45, 5, False), (57, 5, True), (65, 1, False), (77, 1, True)]:
+        before = pluck(g, pitch, dur=2., string=string)
+        after = pluck(replace(g, fret_damping=1.), pitch, dur=2., string=string)
+        np.testing.assert_array_equal(before[:19201], after[:19201])
+        assert len(after) == len(before)
+        ratio = np.linalg.norm(after[28800:])/np.linalg.norm(before[28800:])
+        assert ratio < .95 if faster else ratio > 1.05
+    with pytest.raises(ValueError):
+        SingleCoilGuitar(fret_damping=1.01)
+
+
+def test_late_damping_is_passive_and_bounded():
+    for i, pitch in enumerate(OPEN):
+        for fret in range(25):
+            ratio = 2.**(fret/12.)
+            hz = 440.*2**((pitch+fret-69)/12.)
+            _, loss, _, _ = mode_parameters(_PARAMS, i, 0, ratio, np.array([1.]), hz)
+            rate = np.diff(_late_loss(np.array([1., 2.]), i, 1./ratio))
+            assert (loss+rate).item() > 0.
+    t = np.linspace(0., 10., 200)
+    np.testing.assert_allclose(_late_loss(t, 3, 2**(-14/12)), _late_loss(t, 3, .25))
 
 
 def test_wire_contact_tracks_wound_strings_and_dies_before_sustain():

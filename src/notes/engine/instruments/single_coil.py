@@ -47,6 +47,20 @@ def _wire_contact(index, frequency, signs, hardness):
     return np.copysign(strength*(.22+1.12*hardness)*profile/norm, signs)
 
 
+def _late_loss(t, index, scale):
+    """Additional dB lost by a held string after the first 800 ms.
+
+    Fit to a residual of the whole note after estimating partial *ratios*.
+    Bound the extrapolation and ramp the loss rate in over 200 ms. The
+    strongest negative correction still leaves every modal decay positive.
+    """
+    fret = min(14., -12.*np.log2(scale))
+    rate = .5*(-1.+2.54*(index >= 3)+.773*(fret-5.))
+    u = np.maximum(0., t-.8)
+    ramp = np.minimum(.2, u)
+    return rate*(u-ramp+2.5*ramp*ramp)
+
+
 @register_instrument('single_coil_guitar')
 @dataclass(frozen=True, kw_only=True)
 class SingleCoilGuitar(Instrument):
@@ -59,6 +73,8 @@ class SingleCoilGuitar(Instrument):
     acoustic parameters. pick_hardness controls relative upper-mode strength.
     sustain scales the slow lifetimes, attack_colour scales the transient.
     contact scales the brief high-mode scrape on the three wound strings.
+    fret_damping=1 applies the estimated correction to the late decay rate
+    based on fret number and plain versus wound construction.
     The existing steel waveguide handles palm mutes. The summed pickup path
     uses the same amplifier or PedalDrive and cabinet as ElectricGuitar.
     """
@@ -68,6 +84,7 @@ class SingleCoilGuitar(Instrument):
     pick_hardness: float = .7
     attack_colour: float = 1.
     contact: float = 1.
+    fret_damping: float = 0.
     sustain: float = 1.
     polarization: float = .19
     pitch_attack: float = 5.
@@ -94,7 +111,7 @@ class SingleCoilGuitar(Instrument):
             if getattr(self, key) is not None:
                 object.__setattr__(self, key, _control(key, getattr(self, key), .01, .5))
         for key, lo, hi in (('pick_hardness', 0., 1.), ('attack_colour', 0., 2.), ('sustain', .1, 5.),
-                            ('contact', 0., 2.),
+                            ('contact', 0., 2.), ('fret_damping', 0., 1.),
                             ('polarization', 0., .8), ('pitch_attack', 0., 60.), ('pick_noise', 0., 2.),
                             ('release', .001, 3.), ('level', 0., 4.), ('drive', 0., 1.), ('tone', 0., 1.)):
             object.__setattr__(self, key, _control(key, getattr(self, key), lo, hi))
@@ -187,6 +204,8 @@ class SingleCoilGuitar(Instrument):
                 wave += self.polarization*np.sin(theta*detune+rng.uniform(-np.pi, np.pi))
             envelope = np.exp((np.log(10.)/20.)*(lift[k]*onset-slow[k]*t))
             y += (gain[k]*envelope+edge[k]*edge_time)*wave*ceiling
+        if self.fret_damping:
+            y *= 10.**(-self.fret_damping*_late_loss(t, i, scale)/(20.*self.sustain))
         y *= 1.72*(.69 if legato else 1.)
         if not legato and self.pick_noise:
             y += self.pick_noise*_pick_click(n, ctx.sr, rng)

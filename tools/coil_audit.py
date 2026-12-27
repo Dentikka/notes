@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -20,13 +21,13 @@ from pedal_audit import CTX, SR, audio, features
 from pedal_transfer import NAMES
 
 
-def validate(cases, known):
+def validate(cases, known, role='holdout'):
     frets = {c['fret'] for c in known}
     seen = {c[k]['sha256'] for c in known for k in ('Clean', *NAMES) if k in c}
     ids = set()
     for c in cases:
         key = c['string'], c['fret'], c['pickup']
-        if c['role'] != 'holdout' or c['fret'] in frets or key in ids:
+        if c['role'] != role or c['fret'] in frets or key in ids:
             raise ValueError('repeated or previously used position')
         ids.add(key)
         if c['pitch'] != OPEN[c['string']-1]+c['fret']:
@@ -38,15 +39,18 @@ def validate(cases, known):
             seen.add(digest)
 
 
-def sources(c, hz, seed):
+def sources(c, hz, seed, confirm=False):
     v = Voice(hz, c['pitch'], 3.2, .75, {'string': c['string']})
     pos = {'Bridge': .06, 'Middle': .17, 'Neck': .27}[c['pickup']]
     args = dict(pickup=c['pickup'].lower(), level=.30, amplified=False)
     old = ElectricGuitar(fretting=True, pickup_position=pos, pickup_width=.04, pickup_q=.7, **args)
     new = SingleCoilGuitar(**args)
     assert old.inserts() == new.inserts()
+    models = [('base', old), ('coil', new)]
+    if confirm:
+        models.append(('damped', replace(new, fret_damping=1.)))
     return {key: g.inserts()[0].process(g.voice(v, CTX, np.random.default_rng(seed))[None], CTX)[0]
-            for key, g in [('base', old), ('coil', new)]}
+            for key, g in models}
 
 
 def scores(y, target, embedding, ear):
@@ -61,7 +65,7 @@ def scores(y, target, embedding, ear):
     return out
 
 
-def audit(cases, output, seed, nominal, ear):
+def audit(cases, output, seed, nominal, ear, confirm=False):
     rows = []
     for c in cases:
         clean = audio(c['Clean'])
@@ -71,7 +75,9 @@ def audit(cases, output, seed, nominal, ear):
             p = profile_note(clean[:SR], SR, hz, harmonics=8, partial_mode='tracked', analysis_window=.12)
             if p.frequency_supported:
                 hz, supported = p.f0, True
-        signals = sources(c, hz, seed)
+        signals = sources(c, hz, seed, confirm)
+        if confirm:
+            np.testing.assert_array_equal(signals['coil'][:38400], signals['damped'][:38400])
         for folder, name in [('Clean', 'dry'), *NAMES.items()]:
             pedal = None if name == 'dry' else PedalDrive.preset(name)
             x = clean if pedal is None else audio(c[folder])
@@ -93,15 +99,22 @@ if __name__ == '__main__':
     parser.add_argument('output', type=Path)
     parser.add_argument('--seed', type=int, default=271)
     parser.add_argument('--nominal', action='store_true')
+    parser.add_argument('--confirm', action='store_true', help='use new frets and test the late loss option')
     parser.add_argument('--checkpoint', type=Path)
     args = parser.parse_args()
     known = [r for f in ('calibration', 'development') for r in json.loads((args.folder/(f+'.json')).read_text())]
-    cases = json.loads((args.folder/'holdout.json').read_text())
-    validate(cases, known)
+    test = json.loads((args.folder/'holdout.json').read_text())
+    if args.confirm:
+        known.extend(test)
+        cases = json.loads((args.folder/'confirm.json').read_text())
+        validate(cases, known, 'confirm')
+    else:
+        cases = test
+        validate(cases, known)
     ear = None
     if args.checkpoint:
         import torch
 
         torch.set_num_threads(2)
         ear = MertEar(args.checkpoint)
-    audit(cases, args.output, args.seed, args.nominal, ear)
+    audit(cases, args.output, args.seed, args.nominal, ear, args.confirm)
