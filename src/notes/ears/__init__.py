@@ -3,6 +3,7 @@ measures up against a reference recording (`compare`, numpy and scipy only)."""
 
 from notes.ears.aesthetics import AestheticsEar, fetch_aesthetics
 from notes.ears.bow_separation import bow_pause
+from notes.ears.bow_texture import BowTexture, measure_bow_texture
 from notes.ears.chord_balance import ChordBalance, chord_balance
 from notes.ears.clap import CLAP_SAMPLE_RATE, DEFAULT_MODEL, Ear, Tag, cosine, format_report, to_clap_rate, windows
 from notes.ears.compare import ANALYSIS_RATE, Comparison, compare, format_comparison, listening, load
@@ -93,6 +94,8 @@ __all__ = [
     "chord_balance",
     "band_peak_trajectory",
     "bow_pause",
+    "BowTexture",
+    "measure_bow_texture",
     "compare_peak_trajectories",
     "check_note_onset",
     "cosine",
