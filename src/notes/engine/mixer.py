@@ -39,6 +39,7 @@ from notes.engine.open_strings import OpenStrings, extra_tail, hand_stops
 from notes.engine.pick_return import pairs as pick_pairs
 from notes.engine.pick_return import return_motion
 from notes.engine.registry import build_effect, build_instrument
+from notes.engine.restrike import PianoVoice, strikes
 from notes.engine.shell_mics import send as send_shell
 from notes.engine.sympathetic import StringBank
 from notes.ir.score import NoteEvent, Score, TempoMap
@@ -107,6 +108,9 @@ def _render_voices(
         bank = StringBank(instrument, events, sustain_pedal, tempo, ctx, n, offset)
     dampers = {}
     reopen = isinstance(instrument, Piano) and instrument.repeat_lift
+    repeats = {}
+    if isinstance(instrument, Piano):
+        repeats = strikes(events, tempo, ctx.sr, instrument.restrike, instrument.repetition_damping)
     if sustain_pedal or reopen:
         if not isinstance(instrument, (Piano, CoupledPiano)):
             raise ValueError('sustain_pedal requires Piano, VoicedPiano or CoupledPiano')
@@ -137,6 +141,8 @@ def _render_voices(
             params=dict(e.params),
             damper_motion=dampers.get(i, ()),
         )
+        if i in repeats:
+            voice = PianoVoice(**vars(voice), strike=repeats[i])
         lead, wave = instrument.voice_with_lead(voice, ctx, rng)
         if i in returns:
             wave = return_motion(wave, voice, ctx, *returns[i], instrument.pick_return, seed)

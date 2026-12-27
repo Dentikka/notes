@@ -25,7 +25,8 @@ Neither a sound file nor an impulse response is needed.
 An experimental `repeat_lift=True` lets later presses on the same key lift
 the damper on earlier, decaying notes even with no pedal. This freezes the
 accumulated damping. The new strike still starts from a separate hammer state.
-Keep it off for the example takes. Fast repetitions remain a weak spot.
+Keep it off for the example takes. The separate [restrike controls](piano-restrike.md)
+model hammer feedback and quick damper preparation.
 
 ## Listening
 
