@@ -74,7 +74,10 @@ def north_window(mode):
     source = Piano(model='hammer_damped', ring_method='blocks', damper_model='felt',
                    undamped_from=89, sympathetic={'plain': 0., 'open': .25}.get(mode, .5),
                    resonance_diffusion=float(mode in ('body', 'return')), resonance_only=mode == 'return')
-    part = Track('piano', source, sustain_pedal=pedal)(place(events, length=60))
+    # Lift the isolated response above the absolute loudness gate. Direct
+    # and mixed tracks retain unity input gain. All use the same note keys.
+    part = Track('piano', source, gain=42. if mode == 'return' else 0.,
+                 sustain_pedal=pedal)(place(events, length=60))
     tempo = [(0, 88), (10, 90), (15, 85), (20, 92), (30, 96), (40, 92),
              (45, 84), (50, 80), (55, 74), (57, 63)]
     return Song(part, meter='5/4', tempo=tempo, key='C minor', title='North Window',
