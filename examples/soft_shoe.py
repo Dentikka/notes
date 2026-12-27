@@ -249,9 +249,9 @@ def build(take, profiles=None):
             cymbal_model="bronze",
         )
         guitar = SingleCoilGuitar.flatwound(drive=0.2, tone=0.37, pick_hardness=0.48)
-        music = music | Track("drums", kit, gain=-2.0)(drums())
+        music = music | Track("drums", kit, gain=0.25)(drums())
         music = music | Track(
-            "guitar", guitar, gain=12.8, pan=0.128, fx=(Room(size=0.47, decay=0.82, mix=0.158, damp=0.64),)
+            "guitar", guitar, gain=10.0, pan=0.128, fx=(Room(size=0.47, decay=0.82, mix=0.158, damp=0.64),)
         )(comp())
     return Song(
         music,
