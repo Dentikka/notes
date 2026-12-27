@@ -21,6 +21,7 @@ from notes.ears.note_onset import OnsetCheck, check_note_onset
 from notes.ears.note_profile import PartialDecay, harmonic_shape_distance, infer_expression_points, partial_decays
 from notes.ears.partial_envelopes import PartialEnvelopes, PartialGainFit, fit_partial_gains, partial_envelopes
 from notes.ears.percussion import BandPeakTrajectory, band_peak_trajectory, compare_peak_trajectories
+from notes.ears.pick_gesture import PickGesture, pick_gesture
 from notes.ears.polyphonic import TemplateTrack, notes_from_templates, template_track
 from notes.ears.shared_lines import LineShare, SharedLines, find_shared_lines
 from notes.ears.spectral import spectral_profile
@@ -43,6 +44,8 @@ __all__ = [
     "TEMPLATES",
     "VOCABULARY",
     "Comparison",
+    "PickGesture",
+    "pick_gesture",
     "BandPeakTrajectory",
     "AestheticsEar",
     "Ear",
