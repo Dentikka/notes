@@ -61,8 +61,9 @@ by Valentin Emiya, Nancy Bertin and Roland Badeau (CC BY-NC-SA 2.0 FR).
 Only numerical parameters enter the renderer. The boundary in the
 example is an effective setting for this voice, not an instrument
 specification. Half-pedal motion has no measured calibration here.
-The model does not add sympathetic vibration of unstruck strings or
-sampled mechanical noises.
+For unstruck strings, enable the optional
+[sympathetic string bank](sympathetic-strings.md). No recorded mechanical
+noises are used.
 
 ## Checks and examples
 
