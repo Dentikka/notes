@@ -34,6 +34,7 @@ from notes.engine.instruments.orchestral import BowedString, Piano
 from notes.engine.instruments.rock_drums import RockKit
 from notes.engine.instruments.strings import ElectricGuitar
 from notes.engine.loudness import limit, lufs, peak_db
+from notes.engine.open_strings import OpenStrings, extra_tail, hand_stops
 from notes.engine.registry import build_effect, build_instrument
 from notes.engine.sympathetic import StringBank
 from notes.ir.score import NoteEvent, Score, TempoMap
@@ -106,6 +107,8 @@ def _render_voices(
         dampers = damper_motions(events, sustain_pedal, tempo, horizon)
     cuts = _choke_cuts(choke.choke_groups(), events,
                        group_for=lambda event: choke.choke_group_for(event.pitch, dict(event.params)))
+    hand_stops(instrument, events, cuts)
+    idle = OpenStrings(instrument, events, tempo, ctx, n, offset, cuts) if extra_tail(instrument) else None
     seen: dict[tuple[Fraction, float], int] = {}
     for i, e in enumerate(events):
         start_s = tempo.seconds(e.time)
@@ -171,6 +174,10 @@ def _render_voices(
             out[start:end] += wave[: end - start]
             if bank is not None:
                 bank.excite(start, round(e.pitch), wave[:end-start], seed)
+            if idle is not None:
+                idle.excite(start, wave[:end-start], e.param('legato', False))
+    if idle is not None:
+        out += idle.render(out)
     if bank is not None:
         if instrument.resonance_only:
             return bank.render()
@@ -211,7 +218,7 @@ def _render_track(score: Score, name: str) -> tuple[int, np.ndarray, dict[str, A
     inserts = instrument.inserts()
     effects = [build_effect(f) for f in spec.fx]
     release = max((instrument.release_time_for(dict(e.params)) for e in events), default=instrument.release_time())
-    tail = release + sum(f.tail(ctx) for f in (*inserts, *effects)) + 0.05
+    tail = release + extra_tail(instrument) + sum(f.tail(ctx) for f in (*inserts, *effects)) + 0.05
     first = min((tempo.seconds(e.time) for e in events), default=0.0)
     last = max((tempo.seconds(e.end) for e in events), default=0.0)
     offset = max(0, ctx.samples(first)-ctx.samples(instrument.lead_time()))

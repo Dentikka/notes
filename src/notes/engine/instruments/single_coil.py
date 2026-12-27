@@ -17,6 +17,7 @@ from notes.engine.effects.pedal import PedalDrive
 from notes.engine.flatwound import flatwound_load
 from notes.engine.instruments.strings import ElectricGuitar, _gate, _pick_click, fret_scale
 from notes.engine.nickel import neck_voice
+from notes.engine.open_strings import validate_sympathetic
 from notes.engine.registry import register_instrument
 
 # Robust fit to 54 isolated, dry EGFxSet strokes. No sampled data or
@@ -101,6 +102,8 @@ class SingleCoilGuitar(Instrument):
     palm_timing='gate' follows each muted nickel note's duration in
     seconds, including tempo changes. 'fret' keeps the original response.
     An explicit palm_close in seconds takes priority over both modes.
+    In a track, sympathetic (0..3) enables resonance in unused strings.
+    A note's damp_strings=(6, 5) for example stops the low E and A.
     """
     pickup: str = 'bridge'
     pickup_position: float | None = None
@@ -127,6 +130,7 @@ class SingleCoilGuitar(Instrument):
     palm_pressure: float = 1.
     treble_sustain: float = 0.
     palm_timing: str = 'fret'
+    sympathetic: float = 0.
 
     @classmethod
     def nickel_neck(cls, **overrides):
@@ -147,6 +151,7 @@ class SingleCoilGuitar(Instrument):
                               damp_replucks=self.damp_replucks)
 
     def __post_init__(self):
+        validate_sympathetic(self)
         if self.palm_timing not in ('fret', 'gate') or (self.palm_timing == 'gate' and self.voicing != 'nickel'):
             raise ValueError('palm_timing must be fret or, for nickel voicing, gate')
         object.__setattr__(self, 'treble_sustain', _control('treble_sustain', self.treble_sustain, 0., 1.))
@@ -187,6 +192,8 @@ class SingleCoilGuitar(Instrument):
 
     def to_spec(self):
         spec = super().to_spec()
+        if not self.sympathetic:
+            spec.pop('sympathetic')
         if self.palm_timing == 'fret':
             spec.pop('palm_timing')
         if self.treble_sustain == 0.:

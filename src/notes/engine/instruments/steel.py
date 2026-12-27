@@ -10,6 +10,7 @@ from notes.engine.base import Instrument, RenderContext, Voice
 from notes.engine.dsp import filt
 from notes.engine.hammer import _block_mode
 from notes.engine.instruments.strings import _STANDARD_TUNING, _gate
+from notes.engine.open_strings import validate_sympathetic
 from notes.engine.pick_contact import MAX_LEAD, loading, preparation, release_contact
 from notes.engine.registry import register_instrument
 from notes.engine.steel import modes
@@ -75,6 +76,8 @@ class SteelGuitar(Instrument):
     contact relative to the first 100 ms of the main voice (-60..-10 dB).
     At the beginning of a score, the part before time zero is discarded.
     voice() returns just the main waveform.
+    In the mixer, sympathetic (0..3) couples the bridge to idle strings.
+    A note can silence additional strings via damp_strings=(6, 5).
     """
     program: int | None = 25
     pick_position: float = .185
@@ -87,8 +90,10 @@ class SteelGuitar(Instrument):
     level: float = 1.
     attack: str = 'legacy'
     pick_lead: float | None = None
+    sympathetic: float = 0.
 
     def __post_init__(self):
+        validate_sympathetic(self)
         if self.attack not in ('legacy', 'prepared'):
             raise ValueError('attack must be legacy or prepared')
         if self.pick_lead is not None:
@@ -104,6 +109,8 @@ class SteelGuitar(Instrument):
 
     def to_spec(self):
         spec = super().to_spec()
+        if not self.sympathetic:
+            spec.pop('sympathetic')
         if self.attack == 'legacy':
             spec.pop('attack')
         if self.pick_lead is None:
