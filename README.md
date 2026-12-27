@@ -1022,6 +1022,11 @@ A passing peak guard does not certify the rest of the spectrum or realism.
 procedurally generated room with the unchanged baseline snare and hats. The
 alternative snare fit remains experimental rather than replacing the baseline.
 
+[Crossings](docs/snare-contact.md) features three playable scores and a
+ten-track mixer. Try `RockKit.acoustic(snare_model="club")` for adjustable
+palm damping, wires and strike position. The `snare_flam`, `snare_buzz` and
+`snare_roll` gestures export individual contacts to MIDI.
+
 With `ElectricGuitar(fretting=True)`, an explicit per-note `string=1..6` now
 selects the string used to compute the fret length, pick and pickup geometry.
 Previously it only affected wound/plain damping and the automatic string still

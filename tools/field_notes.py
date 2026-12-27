@@ -2,7 +2,8 @@
 
 Run with the directory containing kite_hill/, fault_line/ and pocket_change/
 and the directory containing balanced.wav, in that order. With --set tickets
-pass just the parent of moss/, stage/ and exit/. Requires notes[media].
+pass just the parent of moss/, stage/ and exit/. With --set crossings use
+the parent of band/, kite/ and shift/. Requires notes[media].
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import base64
 import hashlib
 import json
 import subprocess
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import imageio_ffmpeg
@@ -95,6 +97,25 @@ TICKETS = {
         "Фанк-рок",
         "5/4",
         [(0, "Бас"), (5, "Ударные"), (10, "Рифф"), (40, "Соло"), (60, "Бенды"), (80, "Реприза"), (110, "В унисон")],
+    ),
+}
+
+
+CROSSINGS = {
+    "band": (
+        "Свинг",
+        "4/4",
+        [(0, "Малый"), (8, "Трио"), (40, "Мост"), (56, "Соло"), (64, "Дробь"), (72, "Реприза"), (100, "Кода")],
+    ),
+    "kite": (
+        "Фолк-вальс",
+        "3/4",
+        [(0, "Перебор"), (6, "Виолончель"), (30, "Скрипка"), (54, "Дуэт"), (66, "Ответ"), (78, "Тема"), (96, "Кода")],
+    ),
+    "shift": (
+        "Прогрессив-рок",
+        "5/4",
+        [(0, "Рифф"), (5, "Томы"), (10, "Трио"), (40, "Соло"), (60, "Подъём"), (80, "Реприза"), (110, "Кода")],
     ),
 }
 
@@ -211,22 +232,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("solo", type=Path, nargs="?")
-    parser.add_argument("--set", choices=("original", "tickets"), default="original")
+    programs = {"original": PROGRAM, "tickets": TICKETS, "crossings": CROSSINGS}
+    parser.add_argument("--set", choices=tuple(programs), default="original")
     parser.add_argument("--bits", type=int, choices=(16, 24), default=16)
+    parser.add_argument("--workers", type=int, default=1, help="Number of pieces to synthesize concurrently")
     args = parser.parse_args()
+    if args.workers < 1:
+        parser.error("Use a positive number of workers")
     if (args.set == "original") != (args.solo is not None):
         parser.error("Pass the additional solo directory only for the original set")
-    program = TICKETS if args.set == "tickets" else PROGRAM
-    pieces = [
-        render(
-            args.solo if name == "balanced" else args.folder / name,
-            args.folder / "parts" / name,
-            name,
-            bits=args.bits,
-            program=program,
-        )
+    program = programs[args.set]
+    jobs = [
+        (args.solo if name == "balanced" else args.folder / name, args.folder / "parts" / name, name)
         for name in program
     ]
+    if args.workers == 1:
+        pieces = [render(*job, bits=args.bits, program=program) for job in jobs]
+    else:
+        with ProcessPoolExecutor(max_workers=min(args.workers, len(jobs))) as pool:
+            results = [pool.submit(render, *job, bits=args.bits, program=program) for job in jobs]
+            pieces = [result.result() for result in results]
     html = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
     data = json.dumps(pieces, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c")
     (args.folder / "field-notes.html").write_text(html.replace("/*RECORDS*/[]", data), encoding="utf-8")

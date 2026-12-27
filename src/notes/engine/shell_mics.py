@@ -1,4 +1,4 @@
-"""Synthetic overhead and room pairs for the kick and toms in RockKit.
+"""Synthetic overhead and room pairs for RockKit shells and contact snares.
 
 Seven broadband levels and a delay per route from MuldjordKit 3,
 Lars Muldjord, CC BY 4.0. Drum samples provided by DrumGizmo.org.
@@ -20,6 +20,12 @@ from notes.ir.gm import GM_DRUM_NAMES
 # Delay in ms, then dB by octave region. OH L/R followed by room L/R.
 # The same physical positions are reused across successive strikes.
 ROUTES = {
+    "snare": (
+        (2, -15, -13, -9, 0, -2, -3, -2),
+        (2, -15, -12, -8, -3, -4, -4, -2),
+        (7, -4, -7, -6, 2, 4, 6, 4),
+        (7, -5, -12, -9, 1, -2, -2, -3),
+    ),
     "tom_hi": (
         (2, -15, -14, -10, -2, 0, -5, -8),
         (3, -18, -15, -12, -9, -8, -8, -8),
@@ -55,6 +61,7 @@ LENGTH = 0.68
 # Small stereo balance trims in dB. The kick is shared between the
 # two pedal positions so only half the measured asymmetry is applied.
 BALANCE = {
+    'snare': (0., 0.),
     'tom_hi': (-.25, .16), 'tom_mid': (.84, .69), 'tom_lo': (.73, -.84),
     'tom_floor': (.92, 4.43), 'kick': (1.40, -.455)
 }
@@ -117,6 +124,8 @@ def returns(x, sr, name, overheads, ambience):
 
 def send(bus, start, wave, event, kit, sr):
     name = event.param("sound") or GM_DRUM_NAMES.get(int(round(event.pitch)))
+    if name == "snare" and event.param("snare_model", kit.snare_model) == "legacy":
+        return
     wet = returns(wave, sr, name, kit.shell_overheads, kit.shell_ambience)
     if wet is not None:
         count = min(wet.shape[1], bus.shape[1] - start)

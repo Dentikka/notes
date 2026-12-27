@@ -73,7 +73,7 @@ const album=/*RECORDS*/[];
 const $=id=>document.getElementById(id);
 const colors=['#ffc478','#a0dcc2','#accbff','#ff9979'];
 const labels={bass:'Бас-гитара',kit:'Барабаны',electric:'Электрогитара',tines:'Электропиано',
-  steel:'Акустика',fiddle:'Скрипка',cello:'Виолончель',piano:'Рояль'};
+  steel:'Акустика',fiddle:'Скрипка',violin:'Скрипка',cello:'Виолончель',piano:'Рояль',snare:'Малый барабан'};
 const format=n=>Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0');
 let ctx, index=0, record, strips, generation=0, active=false, loading=false, offset=0, started=0;
 function make(tag,parent,cls,text){

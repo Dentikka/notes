@@ -23,6 +23,7 @@ from notes.lang.music import (
     triplet,
 )
 from notes.lang.notation import chord, chords, euclid, hit, melody, steps, strum
+from notes.lang.rudiments import snare_buzz, snare_flam, snare_roll
 from notes.lang.song import Song, Track
 from notes.lang.theory import Key, chord_pitches, midi_to_hz, parse_pitch, pitch_name, voice_lead
 
@@ -54,6 +55,9 @@ __all__ = [
     "pitch_name",
     "place",
     "stack",
+    "snare_buzz",
+    "snare_flam",
+    "snare_roll",
     "steps",
     "strum",
     "triplet",

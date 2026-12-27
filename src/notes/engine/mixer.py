@@ -42,6 +42,7 @@ from notes.engine.pick_return import return_motion
 from notes.engine.registry import build_effect, build_instrument
 from notes.engine.restrike import PianoVoice, strikes
 from notes.engine.shell_mics import send as send_shell
+from notes.engine.snare_contact import contact_times, damp_earlier
 from notes.engine.steel_link import LinkedPluck, links
 from notes.engine.sympathetic import StringBank
 from notes.ir.score import NoteEvent, Score, TempoMap
@@ -105,6 +106,7 @@ def _render_voices(
     plates = isinstance(instrument, RockKit) and instrument.hat_model != 'legacy'
     pedal = pedal_motion(events, tempo, ctx) if plates else ()
     grabs = choke_times(events) if isinstance(instrument, RockKit) else {}
+    hands = contact_times(events, tempo, ctx) if isinstance(instrument, RockKit) else ()
     bank = None
     if isinstance(instrument, (Piano, CoupledPiano)) and instrument.sympathetic:
         bank = StringBank(instrument, events, sustain_pedal, tempo, ctx, n, offset)
@@ -155,6 +157,8 @@ def _render_voices(
             wave = return_motion(wave, voice, ctx, *returns[i], instrument.pick_return, seed)
         if grabs:
             wave = earlier_grab(wave, e, grabs, tempo, ctx)
+        if hands:
+            wave = damp_earlier(wave, e, ctx.samples(start_s), hands, ctx.sr)
         if plates:
             wave = damp_plate(wave, ctx.sr, ctx.samples(start_s), opening(e.pitch, voice.params), pedal)
         expression = expression_curve(voice.params, len(wave), ctx.sr)
