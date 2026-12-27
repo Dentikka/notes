@@ -1,4 +1,6 @@
+import runpy
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -92,3 +94,16 @@ def test_incompatible_controls_rejected():
         RockKit(hat_color=1.)
     with pytest.raises(ValueError):
         RockKit(hat_model='unknown')
+
+
+def test_closure_audit_uses_late_peak_and_finite_plate_metrics():
+    audit = runpy.run_path(str(Path(__file__).parents[1]/'tools'/'hi_hat_audit.py'))
+    x = np.zeros(44100)
+    x[100:550] = 1.
+    x[13230:13671] = .7
+    assert audit['closure'](x) == pytest.approx(.305)
+    case = dict(kit='colomboADK', art='half', velocity=.7, role='fit', n=1)
+    control = audit['synth']('half', .7, case['kit'], 'plates', 17, None)
+    result = audit['measure'](case, control)
+    assert result['plates'][0]['spectrum_db'] == result['plates'][0]['q95_ms'] == 0.
+    assert result['legacy'][0]['spectrum_db'] > 0

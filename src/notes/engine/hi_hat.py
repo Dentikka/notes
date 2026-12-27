@@ -85,7 +85,9 @@ def _response(sr, tune, gap, color, vel):
     db = (1.-color)*_DARK+color*_BRIGHT
     curve = (1.-gap)*db[0]+gap*db[1]
     density = np.interp(virtual, _HZ, curve)
-    density += (vel-.65)*np.clip(3.*np.log2(np.maximum(virtual, 100.)/3500.), -14., 6.)
+    # Soft closed hits expose the lower contact thud. This tilt fades
+    # as the plates separate and the metal wash dominates.
+    density += (vel-.65)*(1.-1.25*gap)*np.clip(3.*np.log2(np.maximum(virtual, 100.)/3500.), -14., 6.)
     # Locally coloured modes, avoiding harmonically related line spectra.
     for center, peak in ((515., gap*6.), (1360., (1.-color)*gap*9.), (2820., (1.-color)*gap*6.),
                          (3770., 5.), (4710., 6.), (4970., 7.), (5520., 5.), (6220., 7.),
@@ -111,7 +113,7 @@ def plate_hat(sr, rng, vel, tune, decay, gap, color, *, pedal=False):
     strike = impact(n, sr, rng, hardness=.55 if pedal else .78+.2*vel, length=.00075 if pedal else .0005)
     excitation = rng.standard_normal(n+filters.shape[1]-1)
     bass, metal = oaconvolve(excitation[None], filters, mode='valid', axes=-1)
-    tau = (.033+.011*vel)+(.19+.084*vel)*gap**1.65
+    tau = (.033+.011*vel)+(.14+.15*vel)*gap**1.65
     if pedal:
         tau = .031
     # Additional losses after the initial ring. The foot impulse has no
