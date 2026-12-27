@@ -115,6 +115,8 @@ class SingleCoilGuitar(Instrument):
     pick_return (0..1) models the hand approaching the next picked note in
     a monophonic part. Both strokes need explicit string numbers.
     In a track, sympathetic (0..3) enables resonance in unused strings.
+    For round and wide pickups, sympathetic_model="extended" includes
+    higher modes of idle strings and a separate transfer for each pair.
     A note's damp_strings=(6, 5) for example stops the low E and A.
     """
     pickup: str = 'bridge'
@@ -143,6 +145,7 @@ class SingleCoilGuitar(Instrument):
     treble_sustain: float = 0.
     palm_timing: str = 'fret'
     sympathetic: float = 0.
+    sympathetic_model: str = 'standard'
     pick_return: float = 0.
     harmonic_motion: float = 0.
 
@@ -183,6 +186,10 @@ class SingleCoilGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
+        if self.sympathetic_model not in ('standard', 'extended'):
+            raise ValueError('sympathetic_model must be standard or extended')
+        if self.sympathetic_model == 'extended' and self.voicing not in ('round','wide'):
+            raise ValueError('extended sympathetic_model needs a round or wide pickup')
         object.__setattr__(self, 'harmonic_motion', _control('harmonic_motion', self.harmonic_motion, 0., 1.))
         if self.harmonic_motion and self.voicing not in ('round','wide'):
             raise ValueError('harmonic_motion requires round or wide voicing')
@@ -236,6 +243,8 @@ class SingleCoilGuitar(Instrument):
         spec = super().to_spec()
         if not self.sympathetic:
             spec.pop('sympathetic')
+        if self.sympathetic_model == 'standard':
+            spec.pop('sympathetic_model')
         if not self.pick_return:
             spec.pop('pick_return')
         if not self.harmonic_motion:
