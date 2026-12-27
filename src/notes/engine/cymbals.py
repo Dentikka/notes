@@ -156,12 +156,12 @@ def _field(n, sr, rng, art, band, tune, stage):
         diffuse /= np.linalg.norm(diffuse)
         slope = np.clip((.475-bins/size)/.035, 0., 1.)
         spectrum[start:stop] = diffuse*slope
-    if stage:
+    if stage or band < 8:
         # A family of stable inharmonic modes sits above a weaker cloud.
         centres = np.array([f for f in _CENTRES[plate] if lo <= f < hi], dtype=float)
-        cloud = fixed.uniform(lo, hi, max(8, round((hi-lo)*(.23 if stage == 1 else .043))))
+        cloud = fixed.uniform(lo, hi, max(8, round((hi-lo)*(.11 if stage < 2 else .027))))
         poles = np.r_[centres, cloud]
-        weights = np.r_[np.ones(len(centres)), fixed.uniform(.12, .43, len(cloud))]
+        weights = np.r_[np.ones(len(centres)), fixed.uniform(.08, .28, len(cloud))]
         if art == 'ride_bell':
             weights[len(centres):] *= .34
             weights[poles == 1650.] *= 6.
@@ -175,7 +175,8 @@ def _field(n, sr, rng, art, band, tune, stage):
         phase = np.exp(2j*np.pi*rng.random(len(hz)))
         keep = (bins >= start) & (bins < stop)
         brightness = np.clip((.475-hz*tune/sr)/.035, 0., 1.)
-        amplitude = (1.45 if art == 'ride_bell' else .65) if stage == 1 else 1.
+        amplitude = {'ride_bell': (1.25, 2.2, 1.), 'ride': (.78, 1.6, 1.),
+                     'crash': (.70, 1.3, 1.), 'china': (.60, .85, 1.)}[art][stage]
         np.add.at(spectrum, bins[keep], (amplitude*phase*levels*brightness)[keep])
     norm = np.linalg.norm(spectrum[start:stop])
     if norm <= 1e-12:
@@ -188,6 +189,12 @@ def _field(n, sr, rng, art, band, tune, stage):
 
 def _strike(sr, rng, art, vel, tune, decay):
     attack, bloom, late = _STAGES[art]
+    # Compensate for the broad-band envelope peaking after the local
+    # modal rise on edge strokes. Keep the fitted slow losses unchanged.
+    if art == 'crash':
+        bloom *= .63
+    elif art == 'china':
+        bloom *= .55
     amount = np.clip((vel-.06)/.77, 0., 1.)
     table = np.asarray(_TABLE[art])
     gains = 10.**(((1.-amount)*table[:, :3]+amount*table[:, 3:6])/20.)
