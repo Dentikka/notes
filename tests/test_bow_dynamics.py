@@ -1,5 +1,7 @@
+import runpy
 from dataclasses import replace
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -97,3 +99,20 @@ def test_invalid_response_rejected_in_instrument_and_voice(key, value):
         Violin(**{key: value})
     with pytest.raises(ValueError, match=key):
         voice(Cello(), **{key: value})
+
+
+def test_audit_identifies_known_harmonic_movement_in_both_directions():
+    audit = runpy.run_path(str(Path(__file__).parents[1]/'tools'/'bow_dynamics_audit.py'))
+    sr = audit['SR']
+    t = np.arange(2*sr)/sr
+    wave = sum(.2/k*10**((1.+.2*np.log2(k))*t/2.)*np.sin(2*np.pi*220*k*t) for k in range(1, 8))
+    f, support = audit['tuning'](wave, 220.)
+    assert f == pytest.approx(220., abs=.3) and support == 7
+    keep = np.arange(16) < 7
+    for direction, data in [('up', wave), ('down', wave[::-1])]:
+        target = audit['features'](data, 220.)
+        errors, values, _ = audit['metrics'](target, target, keep, direction)
+        assert all(error == 0 for error in errors.values())
+        assert values['level'] > 12. and values['tilt'] == pytest.approx(2.8, abs=.05)
+    with pytest.raises(ValueError):
+        audit['interval'](np.zeros(sr), 'up')
