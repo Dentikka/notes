@@ -115,7 +115,7 @@ def keys():
         pedal.extend(((t+.07, .9), (t+3.85, 0.)))
     piano = Piano(model='hammer_damped', ring_method='blocks', damper_model='felt',
                   undamped_from=89, sympathetic=.35, resonance_diffusion=1.)
-    return Track('keys', piano, sustain_pedal=pedal, pan=-.17, gain=-4.)(place(events, length=68))
+    return Track('keys', piano, sustain_pedal=pedal, pan=-.17, gain=16.5)(place(events, length=68))
 
 
 def groove():
@@ -153,7 +153,7 @@ def groove():
         if i in (7,11,15):
             hit(t+3.01, 'tom_mid', .68)
             hit(t+3.49, 'tom_lo', .75)
-    bass = Track('bass', BassGuitar.articulated(tone=.59), gain=-5.)
+    bass = Track('bass', BassGuitar.articulated(tone=.59), gain=-3.5)
     drums = Track('kit', RockKit(hat_model='plates', cymbal_model='bronze',
                                 resonant_snare=True, wire_brightness=.51), gain=-3.)
     return bass(place(low)) | drums(place(kit))
