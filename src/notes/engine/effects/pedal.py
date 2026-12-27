@@ -10,6 +10,33 @@ from notes.engine.base import Effect, RenderContext
 from notes.engine.dsp import db_to_gain
 from notes.engine.registry import register_effect
 
+# Calibrated to the isolated IDMT-GTR2 strokes in ToneTwist AFx,
+# Harley Benton Rodent, Normal mode, volume 10. Only numeric parameters
+# of this effect are estimated. See tools/rodent_audit.py.
+_PARAMETERS = ('gain_db', 'tight_hz', 'bass_db', 'bandwidth_hz', 'bias', 'compression',
+               'direct', 'presence_db', 'presence_hz', 'cutoff_hz', 'trim_db')
+_SOFT = (45.0983059, 600.7049740, -6.3067563, 8036.4884824, -.2360969, 1., .7172016,
+         -.3638276, 533.3433199, 5147.8642014, -17.9798659)
+_HARD = (49.5400230, 2404.1843848, -4.5073865, 2403.9302220, -.95, 1., .0202511,
+         -2.0013521, 1172.9598791, 6372.3661990, -16.9407291)
+_BRIGHT = (4.8796768, 9000., 10689.4437824, -17.4867509)
+_DARK = (-14.6644909, 564.5282402, 5338.0448756, -17.8454070)
+
+
+def _position(name, value, minimum):
+    if (isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating))
+            or not minimum <= value <= 1.):
+        raise ValueError(f'{name} must be finite in [{minimum}, 1]')
+    return float(value)
+
+
+def _drive_point(distortion):
+    w = np.log(distortion/.3)/np.log(1./.3)
+    result = {}
+    for key, a, b in zip(_PARAMETERS, _SOFT, _HARD, strict=True):
+        result[key] = float(a*(b/a)**w if key.endswith('_hz') else a+w*(b-a))
+    return result
+
 
 def _pole(x, sr, hz):
     """First-order lowpass with a prewarped bilinear corner."""
@@ -89,6 +116,37 @@ class PedalDrive(Effect):
     cutoff_hz: float = 6500.
     trim_db: float = -20.
     integrated: bool = False
+
+    @classmethod
+    def rodent(cls, distortion: float = .5, filter_position: float = .5, **overrides) -> PedalDrive:
+        """Normal-mode distortion, calibrated on paired physical pedal notes.
+
+        Distortion .3 to 1 changes input gain, pre-emphasis, bandwidth
+        and clipping asymmetry together. The filter (0 bright to 1 dark)
+        adjusts the output stage. At distortion .5 the two filter limits
+        are calibrated. Other combinations interpolate or apply the same
+        relative filter change. The two controls describe an empirical
+        response at fixed pedal volume, not exact potentiometer tapers.
+        Render after summing the pickup. As with preset(), keep input
+        levels consistent when comparing voicings. The IR stores the
+        resolved numeric settings and requires no reference files.
+        """
+        drive = _position('distortion', distortion, .3)
+        tone = _position('filter_position', filter_position, 0.)
+        params = _drive_point(drive)
+        mid = _drive_point(.5)
+        endpoint = _BRIGHT if tone <= .5 else _DARK
+        mix = abs(2.*tone-1.)
+        for key, value in zip(_PARAMETERS[-4:], endpoint, strict=True):
+            if key.endswith('_hz'):
+                # On the bright side the shelf changes sign and its
+                # corner moves by more than three octaves. Moving it
+                # early avoids a boost around 3 kHz partway through.
+                weight = 1.-(1.-mix)**3 if key == 'presence_hz' and tone < .5 else mix
+                params[key] *= (value/mid[key])**weight
+            else:
+                params[key] += (value-mid[key])*mix
+        return cls(**{**params, 'integrated': True, **overrides})
 
     @classmethod
     def preset(cls, name: str, **overrides) -> PedalDrive:
