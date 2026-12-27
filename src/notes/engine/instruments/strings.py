@@ -3,15 +3,18 @@ electric guitar."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
 from notes.engine.articulation import _partial_gains, pitch_curve, variable_rate_read
 from notes.engine.base import Effect, Instrument, RenderContext, Voice
 from notes.engine.dsp import adsr, delay, filt, karplus_strong, vel_gain
+from notes.engine.effects.spectral_guide import SpectralGuide
 from notes.engine.effects.tone import EQ, Cabinet, Drive, Filter, GuitarAmp
-from notes.engine.registry import register_instrument
+from notes.engine.registry import build_effect, register_instrument
 from notes.engine.string_model import steel_string
 from notes.engine.waveguide_modes import decay_scales, pitch_offsets
 
@@ -37,6 +40,12 @@ _WOUND_STRINGS, _LOWEST_PLAIN = (4, 5, 6), 55
 def _t60(sustain: float, freq: float) -> float:
     """Lower strings ring longer: T60 scales mildly with pitch around A3."""
     return sustain * (220.0 / freq) ** 0.3
+
+
+def _mute_control(name, value, maximum):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= maximum:
+        raise ValueError(f"{name} must be in [0, {maximum}]")
+    return value
 
 
 def _bass_pickup_position(value: object) -> float:
@@ -189,6 +198,13 @@ class ElectricGuitar(Instrument):
     otherwise they are the same fractions for every note.
 
     ``amplified=False`` bypasses the amp and cabinet for a direct pickup signal.
+    ``pickup_guide`` optionally shapes the summed pickup signal using a silent
+    direct SpectralBank before the shared nonlinear amplifier. Track effects
+    still operate after the cabinet. With ``damp_replucks=True`` a later note
+    on the same explicit string stops its predecessor with a 5 ms fade.
+    Unassigned strings keep ringing, including in the spectral guide.
+    Set ``guide_muted=False`` to keep palm-muted notes out of the pickup
+    correction. They rejoin the other strings before the amplifier.
 
     Optional ``pickup_position``, ``pickup_width`` and ``coil_spacing`` enable a
     spatial pickup with fractional delays and a uniform sensing aperture. These
@@ -232,6 +248,15 @@ class ElectricGuitar(Instrument):
     with the pluck softened to `mute_brightness`. Per-note ``mute_decay`` (positive
     seconds) and ``mute_brightness`` (0..1) override those controls and require
     ``palm_mute=True``; they prescribe losses/excitation, not a physical palm contact.
+    ``mute_loss_tilt`` (0..0.95) moves part of the broadband loop loss to
+    frequency-dependent damping, preserving loss per cycle at the fundamental.
+    ``mute_rise`` (0..0.1 seconds) softens the front of the muted stroke,
+    including its click, without moving the note. Both accept per-note overrides.
+    ``mute_reference_pitch`` sets the lowest MIDI pitch calibrated with
+    mute_decay. Below this anchor the fundamental T60 alone grows inversely
+    with frequency, up to twice its value at one octave down. This optional
+    extrapolation leaves higher modes alone. An explicit first entry in
+    partial_t60_scales takes priority.
     ``legato=True`` for a note sounded by the
     fretting hand (hammer-on, pull-off, the end of a slide): no pick click, a softer and
     quieter start, no pitch kick; ``string=1..6`` (high e to low E) for which string a note
@@ -243,6 +268,9 @@ class ElectricGuitar(Instrument):
     tone: float = 0.5
     cabinet: str = "greenback"
     amplified: bool = True
+    pickup_guide: SpectralGuide | Mapping[str, Any] | None = None
+    guide_muted: bool = True
+    damp_replucks: bool = False
     pickup: str = "bridge"
     pickup_position: float | None = None
     pickup_width: float = 0.0
@@ -272,10 +300,27 @@ class ElectricGuitar(Instrument):
     wound_brightness: float = 1.0
     mute_decay: float = 0.5
     mute_brightness: float = 0.75
+    mute_loss_tilt: float = 0.
+    mute_rise: float = 0.
+    mute_reference_pitch: float | None = None
     release: float = 0.06
     level: float = 0.5
 
     def __post_init__(self) -> None:
+        if not isinstance(self.damp_replucks, bool):
+            raise ValueError("damp_replucks must be boolean")
+        if not isinstance(self.guide_muted, bool):
+            raise ValueError("guide_muted must be boolean")
+        _mute_control("mute_loss_tilt", self.mute_loss_tilt, .95)
+        _mute_control("mute_rise", self.mute_rise, .1)
+        if self.mute_reference_pitch is not None:
+            _mute_control("mute_reference_pitch", self.mute_reference_pitch, 127.)
+        if isinstance(self.pickup_guide, Mapping):
+            if self.pickup_guide.get("type") != "spectral_guide":
+                raise ValueError("pickup_guide needs a spectral_guide spec")
+            object.__setattr__(self, "pickup_guide", build_effect(self.pickup_guide))
+        if self.pickup_guide is not None and not isinstance(self.pickup_guide, SpectralGuide):
+            raise ValueError("pickup_guide needs a SpectralGuide")
         object.__setattr__(self, 'excitation_gains', _partial_gains(self.excitation_gains, name='excitation_gains'))
         object.__setattr__(self, 'excitation_noise', _excitation_noise(self.excitation_noise))
         object.__setattr__(self, 'partial_t60_scales', decay_scales(self.partial_t60_scales))
@@ -315,14 +360,30 @@ class ElectricGuitar(Instrument):
     def release_time(self) -> float:
         return self.release
 
+    def to_spec(self):
+        spec = super().to_spec()
+        if self.pickup_guide is not None:
+            spec["pickup_guide"] = self.pickup_guide.to_spec()
+        return spec
+
+    def choke_group_for(self, pitch, params):
+        string = params.get("string")
+        if not self.damp_replucks or string is None:
+            return None
+        if type(string) is not int or not 1 <= string <= 6:
+            raise ValueError("string must be an integer from 1 to 6")
+        return f"string-{string}"
+
     def inserts(self) -> tuple[Effect, ...]:
         freq, q = _PICKUP_RESONANCE[self.pickup]
         freq = freq if self.pickup_cutoff is None else self.pickup_cutoff
         q = q if self.pickup_q is None else self.pickup_q
+        direct = (Filter(kind="lowpass", cutoff=freq, q=q),)
+        if self.pickup_guide is not None and self.pickup_guide.active:
+            direct += (self.pickup_guide,)
         if not self.amplified:
-            return (Filter(kind="lowpass", cutoff=freq, q=q),)
-        return (
-            Filter(kind="lowpass", cutoff=freq, q=q),
+            return direct
+        return direct + (
             GuitarAmp(drive=self.drive, tone=self.tone),
             Cabinet(tone=self.tone, model=self.cabinet),
         )
@@ -339,6 +400,12 @@ class ElectricGuitar(Instrument):
         stiffness = _note_stiffness(v, self.stiffness)
         muted = bool(v.params.get("palm_mute", False))
         legato = bool(v.params.get("legato", False))
+        if not muted and ("mute_loss_tilt" in v.params or "mute_rise" in v.params):
+            raise ValueError("per-note mute_loss_tilt and mute_rise require palm_mute=True")
+        tilt = _mute_control("mute_loss_tilt", v.params.get("mute_loss_tilt", self.mute_loss_tilt), .95)
+        rise = _mute_control("mute_rise", v.params.get("mute_rise", self.mute_rise), .1)
+        if muted and not losses and self.mute_reference_pitch is not None and v.pitch < self.mute_reference_pitch:
+            losses = (2**min(1., (self.mute_reference_pitch-v.pitch)/12),)
         mute_decay, mute_brightness = self.mute_decay, self.mute_brightness
         for name in ("mute_decay", "mute_brightness"):
             if name not in v.params:
@@ -383,7 +450,7 @@ class ElectricGuitar(Instrument):
                              hardness=hardness, stiffness=stiffness, second=self.polarization,
                              dispersion_fit=self.dispersion_fit,
                              prompt_t60=prompt, excitation_gains=gains, noise=noise, pluck_sampling=sampling,
-                             partial_t60_scales=losses, partial_pitch_cents=offsets)
+                             partial_t60_scales=losses, partial_pitch_cents=offsets, loss_tilt=tilt if muted else 0.)
             if spatial:
                 from notes.engine.pickup import spatial_pickup
 
@@ -404,6 +471,9 @@ class ElectricGuitar(Instrument):
             string, curve, interpolation=v.params.get("pitch_interpolation", "linear"))
         # A hammered or pulled note: quieter, and no pick to click.
         y = y * _LEGATO_LEVEL if legato else y + self.pick_noise * _pick_click(n, sr, rng)
+        if muted and rise:
+            length = min(n, ctx.samples(rise))
+            y[:length] *= np.sin(np.arange(length)*np.pi/(2*rise*sr))**2
         return self.level * vel_gain(v.vel) * y * _gate(gate, n, sr, self.release)
 
 

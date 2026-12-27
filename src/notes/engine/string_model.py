@@ -46,7 +46,8 @@ def _allpass_delay(c: float, w: float) -> float:
     return float(1.0 - 2.0 * np.arctan2(c * np.sin(w), 1.0 + c * np.cos(w)) / w)
 
 
-def _loss_filter(f0: float, sr: int, t60: float, t60_high: float) -> tuple[float, float]:
+def _loss_filter(f0: float, sr: int, t60: float, t60_high: float,
+                 loss_tilt: float = 0.) -> tuple[float, float]:
     """(g, a) of the one-pole g(1+a)/(1+a z^-1) whose loss per period gives the two decay times."""
     w0, wh = 2 * np.pi * f0 / sr, 2 * np.pi * min(_F_HIGH, 0.45 * sr) / sr
     per_period = lambda t: 10.0 ** (-3.0 / (f0 * max(t, 1e-3)))  # noqa: E731
@@ -57,7 +58,22 @@ def _loss_filter(f0: float, sr: int, t60: float, t60_high: float) -> tuple[float
         # A one-pole can only dip so far between f0 and 4 kHz; past that, take its steepest.
         steepest = mag(-0.9999, wh) / mag(-0.9999, w0)
         a = -0.9999 if ratio <= steepest else brentq(lambda x: mag(x, wh) / mag(x, w0) - ratio, -0.9999, 0.0)
-    return per_period(t60) / mag(a, w0), a
+    g = per_period(t60) / mag(a, w0)
+    if not loss_tilt:
+        return g, a
+    # Move a fraction of broadband loss (dB) into the lowpass, retaining
+    # the loop magnitude at f0, including on the second polarisation.
+    # For p=-a, 1/|H(w)|^2 - 1 = 4p sin^2(w/2)/(1-p)^2 at unity DC.
+    if not 0 < g < 1:
+        raise ValueError('loss_tilt requires a contractive starting loop')
+    g = g**(1.-loss_tilt)
+    ratio = per_period(t60)/g
+    r = np.sqrt(max(0., 1.-ratio**2))
+    k = ratio*np.sin(w0/2)
+    a = -(r/(np.hypot(r, k)+k))**2
+    if g >= 1 or a <= -1:
+        raise ValueError('loss_tilt exceeds the stable range at this pitch and duration')
+    return g, a
 
 
 def _fraction_coefficient(frac: float, w0: float) -> float:
@@ -69,7 +85,7 @@ def _fraction_coefficient(frac: float, w0: float) -> float:
 
 
 def _loop(f0: float, sr: int, t60: float, t60_high: float, stiffness: float,
-          dispersion_fit: str = "legacy"):
+          dispersion_fit: str = "legacy", loss_tilt: float = 0.):
     """Integer delay and loop filter (losses, dispersion, fine tuning) that resonate at f0.
 
     The partials of the loop sit where its total phase delay D(w) satisfies w D(w) = 2 pi h.
@@ -80,7 +96,7 @@ def _loop(f0: float, sr: int, t60: float, t60_high: float, stiffness: float,
     """
     period = sr / f0
     w0 = 2 * np.pi * f0 / sr
-    g, a = _loss_filter(f0, sr, t60, t60_high)
+    g, a = _loss_filter(f0, sr, t60, t60_high, loss_tilt)
     stages = _DISPERSION_STAGES if stiffness > 0 else 0
 
     def design(d: float):
@@ -191,12 +207,16 @@ def steel_string(
     partial_t60_scales: tuple[float, ...] = (),
     partial_pitch_cents: tuple[float, ...] = (),
     secondary_t60_scales: tuple[float, ...] = (),
+    loss_tilt: float = 0.,
 ) -> np.ndarray:
     """n samples of a string plucked at fraction `pick` of its length from the bridge.
 
     `excitation` selects the original velocity readout or a triangular-displacement
     variant; both are designed mathematically without recorded excitation.
     `t60` / `t60_high`: decay (s) of the fundamental and of partials near 4 kHz;
+    `loss_tilt` (0..0.95) reallocates a fraction of broadband loss to the
+    one-pole filter. The fundamental keeps its loss per cycle. The upper
+    partials then decay faster than specified by t60_high.
     `hardness` 0..1 rounds the pluck from a soft thumb to a hard pick; `noise` is the share
     of noise in the pluck; `stiffness` is the inharmonicity B; the second polarisation is
     `detune` cents sharp, rings 1.4x longer and is mixed at `second`. With `prompt_t60`
@@ -240,6 +260,8 @@ def steel_string(
     Mode crossing/Nyquist violations are rejected; omitted/unavailable modes
     are unchanged. Empty/zero offsets retain the decay-only path exactly.
     """
+    if isinstance(loss_tilt, bool) or not isinstance(loss_tilt, (float, int)) or not 0 <= loss_tilt <= .95:
+        raise ValueError('loss_tilt must be in [0, .95]')
     if excitation not in ("velocity", "displacement"):
         raise ValueError("excitation must be velocity or displacement")
     if dispersion_fit not in ("legacy", "bracketed"):
@@ -262,8 +284,7 @@ def steel_string(
     for (weight, f0, decay, decay_high), scales in zip(strings, (shared, secondary), strict=True):
         if weight <= 0:
             continue
-        length, b, a = (_loop(f0, sr, decay, decay_high, stiffness) if dispersion_fit == "legacy"
-                        else _loop(f0, sr, decay, decay_high, stiffness, dispersion_fit))
+        length, b, a = _loop(f0, sr, decay, decay_high, stiffness, dispersion_fit, loss_tilt)
         burst = (_pluck(length, sr, pick, hardness, noise, rng, excitation) if pluck_sampling == "grid"
                  else _pluck(length, sr, pick, hardness, noise, rng, excitation, sampling=pluck_sampling))
         burst = _shape_excitation(burst, gains)
