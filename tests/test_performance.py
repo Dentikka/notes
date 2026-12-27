@@ -19,6 +19,21 @@ def midi(tmp_path, rows, *, ppq=480, format_=0):
     return path
 
 
+def test_capture_pitch_wheel_with_running_status_and_tempo_change(tmp_path):
+    p = midi(tmp_path, [[(0, b'\x91\x40\x46'), (120, b'\xe1\x00\x00'), (120, b'\x7f\x7f'),
+                         (0, b'\xe2\x7f\x3f'), (0, b'\xff\x51\x03\x0f\x42\x40'),
+                         (240, b'\xe1\x00\x40'), (0, b'\x81\x40\x00')]])
+    with pytest.raises(ValueError, match='Pitch bends'):
+        read_midi_performance(p)
+    with pytest.raises(ValueError, match='bool'):
+        read_midi_performance(p, capture_bends='no')
+    perf = read_midi_performance(p, capture_bends=True)
+    assert [(b.time, b.channel, b.value) for b in perf.bends] == [
+        (.125, 1, -8192), (.25, 1, 8191), (.25, 2, -1), (.75, 1, 0)]
+    assert [(n.channel, n.pitch, n.offset) for n in perf.notes] == [(1, 64, .75)]
+    assert read_midi_performance(midi(tmp_path, [[(0, b'\xe1\x00\x40')]])).bends == ()
+
+
 def test_export_roundtrip_with_tempo_change(tmp_path):
     score = Score((NoteEvent(Fraction(0), Fraction(2), 60, 80/127, 'p'),
                    NoteEvent(Fraction(2), Fraction(1, 2), 64, 40/127, 'p')),
