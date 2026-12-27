@@ -19,6 +19,7 @@ from notes.engine.effects import (
     Reverb,
     Room,
     SpectralGuide,
+    TwoStageDrive,
 )
 from notes.engine.instruments import (
     FM,
@@ -97,6 +98,7 @@ __all__ = [
     "Filter",
     "GuitarAmp",
     "PedalDrive",
+    "TwoStageDrive",
     "Instrument",
     "Lead",
     "ModalString",

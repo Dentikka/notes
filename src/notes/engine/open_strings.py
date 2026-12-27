@@ -14,6 +14,7 @@ from bisect import bisect_right
 import numpy as np
 from scipy.signal import lfilter
 
+from notes.engine import electric_bridge
 from notes.engine.bass import OPEN as BASS
 from notes.engine.coil import OPEN as GUITAR
 
@@ -44,6 +45,8 @@ def validate_sympathetic(model):
 def extra_tail(model):
     if getattr(model, "spec_type", None) not in PROFILES or not model.sympathetic:
         return 0.0
+    if getattr(model,"sympathetic_model",None)=="extended":
+        return 4.9
     return max(profile[1] for profile in PROFILES[model.spec_type])
 
 
@@ -127,33 +130,49 @@ class OpenStrings:
         self.ctx = ctx
         self.tuning, self.spans = _blocked(events, tempo, model, ctx, offset, n, cuts)
         self.hit = np.zeros(n)
+        self.contacts = [] if getattr(model, "sympathetic_model", None) == "extended" else None
 
-    def excite(self, start, wave, legato):
+    def excite(self, start, wave, legato, event=None):
         if not legato and len(wave):
             # One excitation for each actual pluck after dynamics and
             # same-string cuts. Zero velocity and silent inputs stay silent.
             first = wave[: max(1, self.ctx.samples(0.04))]
-            self.hit[start] += float(np.sqrt(np.mean(first**2)))
+            rms = float(np.sqrt(np.mean(first**2)))
+            if self.contacts is not None:
+                if event is None:
+                    raise ValueError("extended sympathetic response needs the pluck event")
+                self.contacts.append((start, _wire(event,self.tuning)-1, rms))
+            else:
+                self.hit[start] += rms
 
     def render(self, drive):
         sr = self.ctx.sr
         profile = PROFILES[self.model.spec_type]
         out = np.zeros_like(drive)
-        for midi, blocked, (db, decay) in zip(self.tuning, self.spans, profile, strict=True):
+        for wire, (midi, blocked, (db, decay)) in enumerate(zip(self.tuning, self.spans, profile, strict=True)):
             f = self.ctx.a4 * 2.0 ** ((midi - 69) / 12.0)
+            if self.contacts is None:
+                hits = self.hit
+                modes = [(f*h, decay*life, 10.0**(db/20.), weight) for h, weight, life in MODES]
+            else:
+                wide = self.model.voicing == "wide"
+                hits = electric_bridge.excitation(self.contacts, wire, len(drive), wide)
+                # The fitted hit levels already include the modal weights.
+                # Only the weaker continuous feed follows the order taper.
+                modes = [(hz, life, level / weight, weight)
+                         for hz, life, level, weight in electric_bridge.modes(wire, f, wide)]
             for start, end in _free(blocked, len(drive)):
                 if end - start < 2:
                     continue
                 piece = drive[start:end]
-                hit = self.hit[start:end]
+                hit = hits[start:end]
                 if not hit.any() and not piece.any():
                     continue
                 signal = np.zeros(len(piece))
-                for h, weight, life in MODES:
-                    hz = f * h
+                for hz, lifetime, strength, weight in modes:
                     if hz > 0.44 * sr:
                         continue
-                    signal += weight * _ring(piece, hit, hz, sr, decay * life, 10.0 ** (db / 20.0))
+                    signal += weight * _ring(piece, hit, hz, sr, lifetime, strength)
                 count = min(self.ctx.samples(0.004), len(signal))
                 if count:
                     signal[-count:] *= np.linspace(1.0, 0.0, count)

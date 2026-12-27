@@ -17,6 +17,7 @@ from notes.engine.dsp import adsr, delay, filt, karplus_strong, vel_gain
 from notes.engine.effects.pedal import PedalDrive
 from notes.engine.effects.spectral_guide import SpectralGuide
 from notes.engine.effects.tone import EQ, Cabinet, Drive, Filter, GuitarAmp
+from notes.engine.effects.two_stage import TwoStageDrive
 from notes.engine.open_strings import validate_sympathetic
 from notes.engine.registry import build_effect, register_instrument
 from notes.engine.string_model import steel_string
@@ -202,7 +203,7 @@ class ElectricGuitar(Instrument):
     otherwise they are the same fractions for every note.
 
     ``amplified=False`` bypasses the amp and cabinet for a direct pickup signal.
-    ``drive_stage=PedalDrive(...)`` optionally replaces the stock GuitarAmp,
+    A PedalDrive or TwoStageDrive in ``drive_stage`` replaces the stock GuitarAmp,
     operating on the summed pickup output before the cabinet. In this mode
     the pedal supplies its own gain and tone controls. The instrument's
     tone still controls the cabinet and amplified=False bypasses both stages.
@@ -276,7 +277,7 @@ class ElectricGuitar(Instrument):
     tone: float = 0.5
     cabinet: str = "greenback"
     amplified: bool = True
-    drive_stage: PedalDrive | Mapping[str, Any] | None = None
+    drive_stage: PedalDrive | TwoStageDrive | Mapping[str, Any] | None = None
     pickup_guide: SpectralGuide | Mapping[str, Any] | None = None
     guide_muted: bool = True
     damp_replucks: bool = False
@@ -319,11 +320,11 @@ class ElectricGuitar(Instrument):
         if not isinstance(self.damp_replucks, bool):
             raise ValueError("damp_replucks must be boolean")
         if isinstance(self.drive_stage, Mapping):
-            if self.drive_stage.get("type") != "pedal_drive":
-                raise ValueError("drive_stage needs a pedal_drive spec")
+            if self.drive_stage.get("type") not in ("pedal_drive", "two_stage_drive"):
+                raise ValueError("drive_stage needs a pedal_drive spec or two_stage_drive spec")
             object.__setattr__(self, "drive_stage", build_effect(self.drive_stage))
-        if self.drive_stage is not None and not isinstance(self.drive_stage, PedalDrive):
-            raise ValueError("drive_stage needs a PedalDrive")
+        if self.drive_stage is not None and not isinstance(self.drive_stage, (PedalDrive, TwoStageDrive)):
+            raise ValueError("drive_stage needs a PedalDrive or TwoStageDrive")
         if not isinstance(self.guide_muted, bool):
             raise ValueError("guide_muted must be boolean")
         _bounded_control("mute_loss_tilt", self.mute_loss_tilt, .95)

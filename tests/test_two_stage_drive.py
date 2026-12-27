@@ -1,0 +1,103 @@
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from notes import ElectricGuitar, Note, SingleCoilGuitar, Song, Track, TwoStageDrive
+from notes.engine import RenderContext, build_effect, build_instrument, render_score
+from notes.ir import Score
+
+MODELS = [TwoStageDrive.rodent(v) for v in ("mild", "normal", "hard")] + [
+    TwoStageDrive.drop_kick(v) for v in ("normal", "soft", "tense")
+]
+
+
+@pytest.mark.parametrize("drive", MODELS)
+def test_independent_channels_and_exact_block_boundaries(drive):
+    ctx = RenderContext(48000, 95.0)
+    rng = np.random.default_rng(42)
+    x = rng.normal(size=32771) * 0.016
+    u = np.stack([x, np.zeros_like(x)])
+    y = drive.process(u, ctx)
+    assert np.isfinite(y).all() and np.max(abs(y[0])) > 0.01
+    assert not np.any(y[1])
+    np.testing.assert_array_equal(y[0], drive.process(x, ctx))
+    for block in (113, 65536):
+        np.testing.assert_array_equal(y, drive._process(u, ctx, factor=4, block=block))
+    assert drive.process(u[:, :0], ctx).shape == (2, 0)
+    assert drive.process(u[:, :1], ctx).shape == (2, 1)
+    assert np.isfinite(drive.process(u[:, :1], ctx)).all()
+    assert drive == build_effect(drive.to_spec())
+
+
+@pytest.mark.parametrize("sr", [8000, 16000, 22050, 44100, 48000, 96000])
+def test_sweep_silence_gain_and_dc(sr):
+    ctx = RenderContext(sr, 90.0)
+    t = np.arange(sr) / sr
+    x = 0.036 * np.sin(2 * np.pi * (95.0 * t + 0.37 * sr * t * t))
+    drive = TwoStageDrive.drop_kick("soft")
+    y = drive.process(x, ctx)
+    assert abs(y).max() < 2.0
+    np.testing.assert_array_equal(-y, replace(drive, polarity=1).process(x, ctx))
+    np.testing.assert_allclose(
+        y * 0.5, replace(drive, trim_db=drive.trim_db + 20 * np.log10(0.5)).process(x, ctx), atol=2.0e-12
+    )
+    z = replace(drive, input_db=-20.0).process(x, ctx)
+    assert np.std(y - z * 10.0) > 0.2
+    steady = drive.process(np.full(sr, 0.2), ctx)
+    assert np.max(abs(steady[sr * 3 // 4 : -32])) < 2.0e-6
+    assert not np.any(drive.process(np.zeros(76), ctx))
+
+
+@pytest.mark.parametrize("drive", MODELS)
+def test_high_gain_convergence_on_decay(drive):
+    ctx = RenderContext(48000, 123.0)
+    t = np.arange(12800) / ctx.sr
+    x = 0.12 * (np.sin(2 * np.pi * 330 * t) + 0.18 * np.sin(2 * np.pi * 993 * t)) * np.exp(-5 * t)
+    a = drive.process(x, ctx)
+    b = drive._process(x, ctx, factor=16)
+    assert 20.0 * np.log10(np.std((a - b)[32:-32]) / np.std(b)) < -39.0
+
+
+@pytest.mark.parametrize("factory", [ElectricGuitar, SingleCoilGuitar.wide_pick])
+def test_nested_inserts_share_the_same_pedal_and_score_survives_ir(factory):
+    effect = TwoStageDrive.drop_kick("tense", input_db=-18.0)
+    src = factory(drive_stage=effect)
+    assert build_instrument(src.to_spec()) == src
+    assert effect in src.inserts()
+    score = Song(
+        Track("part", src)(Note(52, 0.4, 0.7).param(string=4) | Note(59, 0.35, 0.5).param(string=3).shift(0.015)),
+        bpm=95,
+        sample_rate=22050,
+        loudness=None,
+    ).compile()
+    a = render_score(score, workers=1)
+    b = render_score(Score.from_json(score.to_json()), workers=1)
+    np.testing.assert_array_equal(a.audio, b.audio)
+    assert np.std(a.audio) > 1.0e-6
+
+
+@pytest.mark.parametrize(
+    "key,bad",
+    [
+        ("input_hz", None),
+        ("first_gain_db", True),
+        ("coupling", np.inf),
+        ("parallel", -1.0),
+        ("polarity", False),
+        ("polarity", 0),
+        ("first_bias", np.nan),
+        ("trim_db", 29.0),
+    ],
+)
+def test_validation(key, bad):
+    with pytest.raises(ValueError, match=key):
+        TwoStageDrive(**{key: bad})
+
+
+def test_mode_validation_and_factory_defaults():
+    assert TwoStageDrive.rodent() == TwoStageDrive()
+    assert len(set(MODELS)) == 6
+    with pytest.raises(ValueError, match="mode"):
+        TwoStageDrive.rodent("soft")
+    with pytest.raises(ValueError, match="mode"):
+        TwoStageDrive.drop_kick("turbo")

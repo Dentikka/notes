@@ -191,7 +191,7 @@ def _render_voices(
             if bank is not None:
                 bank.excite(start, round(e.pitch), wave[:end-start], seed)
             if idle is not None:
-                idle.excite(start, wave[:end-start], e.param('legato', False))
+                idle.excite(start, wave[:end-start], e.param('legato', False), e)
             if drum_pair is not None:
                 send_shell(drum_pair, start, wave[:end-start], e, instrument, ctx.sr)
     if idle is not None:
