@@ -235,11 +235,11 @@ def build(take, profile=None):
             cymbal_model="bronze",
         )
         piano = EPiano(tine=0.15, index=1.36, release=0.14)
-        music = music | Track("kit", kit, gain=-2.6)(beat())
+        music = music | Track("kit", kit, gain=-0.65)(beat())
         music = music | Track(
             "keys",
             piano,
-            gain=-1.7,
+            gain=-6.1,
             pan=-0.12,
             fx=(
                 Filter(cutoff=4900.0),
@@ -254,7 +254,7 @@ def build(take, profile=None):
         seed=851,
         sample_rate=44100,
         key="B minor",
-        loudness=-21.5,
+        loudness=-22.5,
         tempo=[(0, 110), (16, 111), (32, 107), (48, 111), (64, 108), (72, 112), (92, 109), (96, 103)],
     )
 
