@@ -20,6 +20,7 @@ from notes.ears.note_profile import PartialDecay, harmonic_shape_distance, infer
 from notes.ears.partial_envelopes import PartialEnvelopes, PartialGainFit, fit_partial_gains, partial_envelopes
 from notes.ears.percussion import BandPeakTrajectory, band_peak_trajectory, compare_peak_trajectories
 from notes.ears.polyphonic import TemplateTrack, notes_from_templates, template_track
+from notes.ears.shared_lines import LineShare, SharedLines, find_shared_lines
 from notes.ears.spectral import spectral_profile
 from notes.ears.texture import (
     InterharmonicEnergy,
@@ -49,6 +50,7 @@ __all__ = [
     "InharmonicPartial",
     "InterharmonicEnergy",
     "KnownNoteTuning",
+    "LineShare",
     "MertEar",
     "ModalPluckGeometryFit",
     "ModalPluckObservation",
@@ -58,6 +60,7 @@ __all__ = [
     "PartialGainFit",
     "PartialPitchFit",
     "RoughnessEstimate",
+    "SharedLines",
     "TextureFitResult",
     "StringInharmonicity",
     "Tag",
@@ -88,6 +91,7 @@ __all__ = [
     "notes_from_templates",
     "partial_decays",
     "partial_envelopes",
+    "find_shared_lines",
     "string_inharmonicity",
     "spectral_profile",
     "template_track",

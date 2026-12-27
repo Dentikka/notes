@@ -640,6 +640,24 @@ compare CE to the reference rather than maximizing enjoyment. Upstream:
 [Meta Audiobox Aesthetics: Unified Automatic Quality Assessment for Speech, Music, and Sound](https://arxiv.org/pdf/2502.05139),
 [official source and license](https://github.com/facebookresearch/audiobox-aesthetics).
 
+For repeated narrow peaks across recordings, calibrate on independent
+excerpts of different notes from the same setup. Give all excerpts and the
+test window the same duration (e.g. 400 ms), sample rate and mono layout.
+
+```python
+from notes.ears import find_shared_lines
+
+lines = find_shared_lines(calibration_tails, sr, support=.75)
+share = lines.measure(test_tail, 2500., 6000.)
+print(lines.frequencies, share.power, share.neighbour_power)
+```
+
+`power` measures the fraction of band energy around recurring peaks.
+`neighbour_power` measures the average for two nearby, shifted masks.
+Compare their frequency coverage via `coverage` and `neighbour_coverage`.
+A persistent peak could be electrical interference or a resonance of the
+instrument. This diagnostic leaves all audio and original scores unchanged.
+
 Known-note reference diagnostics are available in `notes.ears.note_profile`:
 `profile_note(mono, sr, expected_f0)` measures tuning, harmonic envelopes and attack;
 `compare_profiles(reference, candidate)` separates harmonic, envelope, pitch and
