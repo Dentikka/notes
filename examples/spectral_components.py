@@ -63,6 +63,20 @@ def probe(cases, profiles: Path, output: Path):
     return rows
 
 
+if __name__ == '__notes__':
+    from notes import Note, Rest, Song, Track, cat
+
+    base = SpectralProfile(ratios=(1., 2.003, 3.01), times=(0., .008, .22, 1.4),
+                           amplitudes=((0., .21, .14, .04), (0., .14, .06, .01), (0., .08, .02, 0.)),
+                           noise_bands=((1200., 7000.),), noise_rms=((0., .045, .008, 0.),))
+    tones = replace(base, noise_bands=(), noise_rms=())
+    noise = replace(base, amplitudes=((0.,)*4,)*3)
+    phrase = Note('A4', 1.4) + Rest(.4)
+    song = Song(cat(*(Track(name, SpectralTone(profile=p))(phrase)
+                      for name, p in [('tones', tones), ('noise', noise), ('together', base)])),
+                title='Tones, residual and sum', bpm=60, loudness=-22.)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('manifest', type=Path)

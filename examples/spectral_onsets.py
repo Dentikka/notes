@@ -6,15 +6,16 @@ import hashlib
 import json
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
 import numpy as np
 from notes.ears import load
 
 
 def audit(cases, output: Path):
+    import matplotlib
+
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
     output.mkdir(parents=True, exist_ok=True)
     sr = 44100
     rows = []
@@ -43,6 +44,14 @@ def audit(cases, output: Path):
     (output/'audit.json').write_text(json.dumps(rows, indent=2)+'\n')
     (output/'candidates.json').write_text(json.dumps(aligned, indent=2)+'\n')
     return rows
+
+
+if __name__ == '__notes__':
+    from notes import Note, Piano, Song, Track, cat
+
+    touch = cat(*(Note('D4', 1.5, v) for v in (.35, .5, .68, .84)))
+    song = Song(Track('piano', Piano(model='hammer_damped'))(touch), title='Four hammer attacks',
+                bpm=68, loudness=-22.)
 
 
 if __name__ == '__main__':

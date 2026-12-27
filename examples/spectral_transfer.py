@@ -10,11 +10,11 @@ import numpy as np
 from notes import SpectralProfile, SpectralTone
 from notes.ears import load
 from notes.ears.note_profile import profile_note
+from notes.ears.spectral import analysis_band
 from notes.engine import RenderContext, Voice, build_instrument, write_wav
 from notes.engine.dsp import filt
 from notes.engine.effects.tone import _OVERSAMPLE, Drive
 from scipy.signal import resample_poly, stft
-from spectral_capacity import analysis_band
 
 
 def rms(x):
@@ -116,6 +116,19 @@ def transfer(cases, output: Path):
             (output/'scores.json').write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
             print(json.dumps(row), flush=True)
     (output/'scores.json').write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
+
+
+if __name__ == '__notes__':
+    from notes import Note, Rest, Song, Track, cat
+    from notes.ears import spectral_profile
+    from notes.engine.instruments import AcousticGuitar
+
+    steel = AcousticGuitar()
+    tone = steel.voice(Voice(220., 57., 2., .7, {}), RenderContext(44100, 60), np.random.default_rng(42))
+    profile = spectral_profile(tone, 44100, 220., pitch=57., normalize_rms=None)
+    phrase = cat(*(Note(p, 1.1, .7) for p in (57, 62, 69))) + Rest(.5)
+    song = Song(Track('steel', steel)(phrase), Track('transposed profile', SpectralTone(profile=profile))(phrase),
+                title='Moving one profile across an octave', bpm=78, loudness=-22.)
 
 
 if __name__ == '__main__':

@@ -14,21 +14,13 @@ import numpy as np
 from notes import SpectralTone
 from notes.ears import load, spectral_profile
 from notes.ears.note_profile import profile_note
+from notes.ears.spectral import analysis_band
 from notes.engine import RenderContext, Voice, write_wav
-from scipy.signal import butter, sosfiltfilt, stft
+from scipy.signal import stft
 
 
 def rms(x: np.ndarray) -> float:
     return float(np.sqrt(np.mean(x*x)))
-
-
-def analysis_band(audio: np.ndarray, sr: int, cutoff: float | None, expected_hz: float) -> np.ndarray:
-    """Explicit symmetric analysis filter; None preserves the original array."""
-    if cutoff is None:
-        return audio
-    if not np.isfinite(cutoff) or not 0 < cutoff < expected_hz/4:
-        raise ValueError('analysis highpass must be positive and below one quarter of the known fundamental')
-    return sosfiltfilt(butter(4, cutoff, fs=sr, btype='highpass', output='sos'), audio)
 
 
 def probe(cases: list[dict], output: Path, sr: int = 44100, knot_policy: str = 'fixed',
@@ -115,6 +107,17 @@ def probe(cases: list[dict], output: Path, sr: int = 44100, knot_policy: str = '
         print(json.dumps(row), flush=True)
     (output/'scores.json').write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
     return rows
+
+
+if __name__ == '__notes__':
+    from notes import AcousticGuitar, Note, Rest, Song, Track
+
+    original = AcousticGuitar()
+    tone = original.voice(Voice(220., 57., 2., .7, {}), RenderContext(44100, 60), np.random.default_rng(42))
+    profile = spectral_profile(tone, 44100, 220., pitch=57., normalize_rms=None)
+    phrase = Note(57, 2., .7) + Rest(.45)
+    song = Song(Track('acoustic', original)(phrase), Track('partials', SpectralTone(profile=profile))(phrase),
+                title='Acoustic A and its magnitude profile', bpm=60, loudness=-22.)
 
 
 if __name__ == '__main__':

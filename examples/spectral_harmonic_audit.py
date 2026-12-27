@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from notes.ears import load
 from notes.ears.note_profile import profile_note
-from spectral_capacity import analysis_band
+from notes.ears.spectral import analysis_band
 
 
 def audit(cases, first: Path, second: Path, output: Path):
@@ -45,6 +45,16 @@ def audit(cases, first: Path, second: Path, output: Path):
         rows.append(row)
         (output/'scores.json').write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
         print(json.dumps(row), flush=True)
+
+
+if __name__ == '__notes__':
+    from notes import Note, Rest, SingleCoilGuitar, Song, Track
+
+    phrase = Note('E3', 1.35).param(string=4) + Note('B3', 1.35).param(string=2) + Rest(.3)
+    neck = SingleCoilGuitar(pickup='neck', amplified=False)
+    bridge = SingleCoilGuitar(pickup='bridge', amplified=False)
+    song = Song(Track('neck', neck)(phrase), Track('bridge', bridge)(phrase),
+                title='Neck and bridge harmonics', bpm=70, loudness=-22.)
 
 
 if __name__ == '__main__':
