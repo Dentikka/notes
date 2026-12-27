@@ -35,6 +35,7 @@ from notes.engine.instruments.rock_drums import RockKit
 from notes.engine.instruments.strings import ElectricGuitar
 from notes.engine.loudness import limit, lufs, peak_db
 from notes.engine.registry import build_effect, build_instrument
+from notes.engine.sympathetic import StringBank
 from notes.ir.score import NoteEvent, Score, TempoMap
 
 __all__ = ["RenderResult", "render_score"]
@@ -94,6 +95,9 @@ def _render_voices(
     plates = isinstance(instrument, RockKit) and instrument.hat_model != 'legacy'
     pedal = pedal_motion(events, tempo, ctx) if plates else ()
     grabs = choke_times(events) if isinstance(instrument, RockKit) else {}
+    bank = None
+    if isinstance(instrument, (Piano, CoupledPiano)) and instrument.sympathetic:
+        bank = StringBank(instrument, events, sustain_pedal, tempo, ctx, n, offset)
     dampers = {}
     if sustain_pedal:
         if not isinstance(instrument, (Piano, CoupledPiano)):
@@ -110,7 +114,10 @@ def _render_voices(
         # Select a bus only after computing cross-bus string cuts and seed indices.
         if palm_mute is not None and bool(e.param('palm_mute')) != palm_mute:
             continue
-        rng = np.random.default_rng(stable_seed(ctx.seed, track, str(e.time), e.pitch, dup))
+        seed = stable_seed(ctx.seed, track, str(e.time), e.pitch, dup)
+        rng = np.random.default_rng(seed)
+        if bank is not None and not e.vel:
+            continue
         voice = Voice(
             freq=ctx.a4 * 2.0 ** ((e.pitch - 69.0) / 12.0),
             pitch=e.pitch,
@@ -144,6 +151,10 @@ def _render_voices(
         end = min(n, start + len(wave))
         if end > start:
             out[start:end] += wave[: end - start]
+            if bank is not None:
+                bank.excite(start, round(e.pitch), wave[:end-start], seed)
+    if bank is not None:
+        out += bank.render()
     return out
 
 

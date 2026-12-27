@@ -83,6 +83,11 @@ def write_midi(score: Score, path: str | Path, ppq: int = 480) -> Path:
         for beat, lift in spec.sustain_pedal:
             msgs.append((round(beat*ppq), 1, bytes((0xB0 | ch, 64, round(127*lift)))))
         for e in events:
+            # A silently depressed key is a damper control. MIDI 1.0 uses
+            # velocity zero as note-off, so do not substitute a quiet attack.
+            if not e.vel and spec.instrument.get('sympathetic') and spec.instrument.get('type') in (
+                    'piano', 'voiced_piano', 'coupled_piano'):
+                continue
             key = min(127, max(0, round(e.pitch)))
             vel = min(127, max(1, round(e.vel * 127)))
             msgs.append((round(e.time * ppq), 3, bytes([0x90 | ch, key, vel])))

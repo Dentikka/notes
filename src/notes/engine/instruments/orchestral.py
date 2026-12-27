@@ -23,6 +23,7 @@ from notes.engine.dsp import adsr, biquad, filt, vel_gain
 from notes.engine.hammer import _radiation_loss_scale, _upper_controls
 from notes.engine.piano_impact import _impact_controls, impact_duration, piano_impact
 from notes.engine.registry import register_instrument
+from notes.engine.sympathetic import validate_resonance
 from notes.ir.dynamics import bow_dynamics_points
 
 
@@ -127,7 +128,9 @@ class Piano(Instrument):
     damper_model="felt" adds register-dependent damping after release. The
     release control scales its time constants relative to .18 s. undamped_from
     optionally selects the first key with no damper. Per-note undamped=False
-    overrides this threshold. These controls do not add sympathetic strings.
+    overrides this threshold. sympathetic > 0 additionally enables a shared
+    string bank at the track level. A zero-velocity note opens its damper
+    without exciting a hammer. resonance_time scales receiver lifetimes.
     Per-note undamped=True also free-rings without a pedal event; it models the
     absence of a key damper, not sympathetic resonance or a universal key range.
     brightness controls hammer hardness, detune is unison spread in cents.
@@ -199,8 +202,11 @@ class Piano(Instrument):
     damper_model: str = 'legacy'
     undamped_from: int | None = None
     ring_method: str = 'direct'
+    sympathetic: float = 0.
+    resonance_time: float = 1.
 
     def __post_init__(self) -> None:
+        validate_resonance(self)
         if (self.ring_method not in ('direct', 'blocks')
                 or (self.ring_method == 'blocks' and self.model not in ('hammer', 'hammer_damped'))):
             raise ValueError('ring_method must be direct, or blocks for a hammer piano')

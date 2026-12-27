@@ -13,6 +13,7 @@ from notes.engine.dsp import adsr
 from notes.engine.instruments.orchestral import _hammer_speed_points
 from notes.engine.piano_unison import _number, _Parameters, struck_unisons
 from notes.engine.registry import register_instrument
+from notes.engine.sympathetic import validate_resonance
 
 
 def _boolean(value: object, name: str) -> bool:
@@ -47,6 +48,8 @@ class CoupledPiano(Instrument):
     `pedal` or `undamped` notes ring for the explicit finite `ring_time` after
     their gate. Track.sustain_pedal steps support re-pedalling over this same
     finite ring. `release` and `ring_time` also accept note overrides.
+    Optional sympathetic strings respond to other keys on the same track,
+    separately from the contact simulation of the struck unison.
     """
 
     program: int | None = 0
@@ -70,8 +73,11 @@ class CoupledPiano(Instrument):
     release: float = .18
     ring_time: float = 8.
     level: float = .45
+    sympathetic: float = 0.
+    resonance_time: float = 1.
 
     def __post_init__(self) -> None:
+        validate_resonance(self)
         p = self._settings({})
         for field in fields(p):
             object.__setattr__(self, field.name, getattr(p, field.name))
