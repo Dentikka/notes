@@ -50,8 +50,12 @@ def breakwater(plain=False):
             if bar in (3, 7, 19, 22) and at > 1.6:
                 continue
             put(bar, at, note(6-i, shape[i], gate, vel*weight, pick_hardness=.37))
+        # Bring out the top line without hardening the attack. Keep the
+        # expression and the balance identical in both performances.
+        lift = 5.5 if bar < 4 else 3.6 if bar < 8 else 2.8 if bar < 20 else 4.5
         for at, string, fret, gate, vel, slur in contour:
-            put(bar, at, note(string, fret, gate, vel*weight, legato=bool(slur)))
+            put(bar, at, note(string, fret, gate, vel*weight, legato=bool(slur),
+                              source_gain_db=lift+1.4*slur))
 
     # Entries are beat, string, fret, gate, velocity and left-hand attack.
     call = [(0.025, 1, 0, .66, .79, 0), (.76, 1, 3, .26, .77, 0),
