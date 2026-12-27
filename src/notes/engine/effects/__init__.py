@@ -9,6 +9,7 @@ from notes.engine.effects.room import Room
 from notes.engine.effects.space import Chorus, Delay, Reverb
 from notes.engine.effects.spectral_guide import SpectralGuide
 from notes.engine.effects.tone import EQ, Cabinet, Drive, Filter, GuitarAmp
+from notes.engine.effects.two_stage import TwoStageDrive
 
 __all__ = ["EQ", "Body", "Cabinet", "Chorus", "Compressor", "Delay", "Drive", "Fader", "Filter", "GuitarAmp",
-           "ClassicalPair", "PedalDrive", "Reverb", "Room", "SpectralGuide"]
+           "ClassicalPair", "PedalDrive", "Reverb", "Room", "SpectralGuide", "TwoStageDrive"]

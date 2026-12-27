@@ -15,6 +15,7 @@ from notes.engine.coil_palm import palm_voice
 from notes.engine.coil_response import CoilResponse
 from notes.engine.dsp import filt, vel_gain
 from notes.engine.effects.pedal import PedalDrive
+from notes.engine.effects.two_stage import TwoStageDrive
 from notes.engine.flatwound import flatwound_load
 from notes.engine.instruments.strings import ElectricGuitar, _gate, _pick_click, fret_scale
 from notes.engine.nickel import neck_voice
@@ -131,7 +132,7 @@ class SingleCoilGuitar(Instrument):
     release: float = .06
     level: float = .30
     amplified: bool = True
-    drive_stage: PedalDrive | Mapping[str, Any] | None = None
+    drive_stage: PedalDrive | TwoStageDrive | Mapping[str, Any] | None = None
     drive: float = .65
     tone: float = .5
     cabinet: str = 'greenback'
