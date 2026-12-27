@@ -194,7 +194,7 @@ def metrics(source, target, keep, direction):
     return result, ref, syn
 
 
-def evaluate(cases, specs, output, ear=None):
+def evaluate(cases, specs, output, ear=None, *, cello_friction=False):
     rows = []
     for row, x in read(cases):
         rows.append(row)
@@ -219,6 +219,11 @@ def evaluate(cases, specs, output, ear=None):
         gain = dict(bow_tilt=0., bow_noise_response=0.)
         modes = [('plain', base, ()), ('level', replace(base, **gain), profile), ('responsive', base, profile),
                  ('voiced_level', replace(calibrated, **gain), profile), ('voiced', calibrated, profile)]
+        if cello_friction and name == 'cello':
+            # Keep the noise near the instrument body instead of raising
+            # broadband hiss when the bow becomes quiet.
+            filtered = replace(base, bow_noise=.075, bow_noise_highpass=280., bow_noise_lowpass=1500.)
+            modes.extend([('filtered_level', replace(filtered, **gain), profile), ('filtered', filtered, profile)])
         for label, inst, path in modes:
             y = voice(inst, row, len(x), path)
             y *= amplitude/np.linalg.norm(y)
@@ -238,6 +243,7 @@ if __name__ == '__main__':
     parser.add_argument('profiles', type=Path)
     parser.add_argument('--evaluate', type=Path)
     parser.add_argument('--checkpoint', type=Path)
+    parser.add_argument('--cello-friction', action='store_true', help='include two band-limited cello noise controls')
     args = parser.parse_args()
     cases = json.loads(args.manifest.read_text())
     if not args.evaluate:
@@ -249,4 +255,4 @@ if __name__ == '__main__':
 
             torch.set_num_threads(2)
             ear = MertEar(args.checkpoint)
-        evaluate(cases, json.loads(args.profiles.read_text()), args.evaluate, ear)
+        evaluate(cases, json.loads(args.profiles.read_text()), args.evaluate, ear, cello_friction=args.cello_friction)
