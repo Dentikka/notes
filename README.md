@@ -719,6 +719,11 @@ diagnostics, residual error and `reliable`; coupled modes, unisons, missing
 fundamentals and departures from the simple string law can invalidate it.
 This is an analysis tool; it never inserts reference audio into a render.
 
+[`ClassicalGuitar()`](docs/classical-guitar.md) offers fingerstyle and
+plectrum excitation, per-string losses and stereo body radiation.
+[Sunlit Stone](examples/sunlit_stone.py) compares the same waltz across
+techniques. [Marina Steps](examples/marina_steps.py) layers two nylon guitars.
+
 `NylonGuitar()` is an experimental procedural classical-guitar variant using a
 rounded triangular-displacement waveguide readout. It supports the acoustic
 instrument's body and twelve-string controls. `AcousticGuitar(fretting=True)` and
