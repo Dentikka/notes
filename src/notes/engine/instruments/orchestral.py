@@ -18,6 +18,7 @@ from notes.engine.bow_phrase import (
     soften_changes,
     vibrato_profile,
 )
+from notes.engine.bow_turn import turn_curves
 from notes.engine.dampers import render_release
 from notes.engine.dsp import adsr, biquad, filt, vel_gain
 from notes.engine.hammer import _radiation_loss_scale, _upper_controls
@@ -610,6 +611,12 @@ class BowedString(Instrument):
                                     float(params.get('vibrato_delay', 0.)))
             curve = motion if curve is None else curve+motion
         moving = 'bow_points' in v.params
+        turns = v.params.get('_bow_turns', ())
+        if turns:
+            if not moving:
+                raise ValueError('bow turns require a connected phrase')
+            drive, ring, rub = turn_curves(turns, t)
+            changes = np.flatnonzero(ring)
         touch = v.vel
         if moving:
             offsets, touch = bow_curves(v.params['bow_points'], t)
@@ -638,6 +645,9 @@ class BowedString(Instrument):
             if moving:
                 amp *= np.clip((.47*ctx.sr-hz)/(.04*ctx.sr), 0., 1.)
             partial = amp * np.sin(2 * np.pi * k * phase)
+            if turns:
+                partial *= drive
+                partial[changes] += amp[changes]*ring[changes]*np.cos(2*np.pi*k*phase[changes])
             if rows and n and k <= gains.shape[1]:
                 response = np.interp(t, t[grid], gains[:, k-1])
                 partial *= response
@@ -674,6 +684,8 @@ class BowedString(Instrument):
             noise = filt(noise, 'lowpass', corners['bow_noise_lowpass'], ctx.sr, 0.7)
         if db is not None and friction:
             noise *= 10.**(np.clip(-friction*db, -12., 12.)/20.)
+        if turns:
+            noise *= rub
         y += controls['bow_noise'] * noise
         if not moving:
             modulation_phase = rng.uniform(0, 2 * np.pi)
@@ -708,3 +720,20 @@ class Cello(BowedString):
     bow_noise_response: float = .5
     attack: float = 0.16
     vibrato_rate: float = 4.7
+
+    @classmethod
+    def open_strings(cls, *, bow_position=0., bow_speed=0., **overrides):
+        """Calibrated open-string tone, with vibrato off by default.
+
+        bow_position runs from -1 (over the fingerboard) to +1 (near
+        the bridge). bow_speed runs from -1 (slow) to +1 (fast). The
+        three dynamics anchors are velocities .50, .65 and .80.
+        These are relative controls. Other pitches interpolate the four
+        open strings using bow_response, not a model of stopping position.
+        The IR stores ordinary cello controls and needs no external files.
+        """
+        from notes.engine.cello_contact import response_table
+
+        settings = dict(vibrato=0., bow_noise=.006, bow_noise_lowpass=3200.,
+                        bow_response=response_table(bow_position, bow_speed))
+        return cls(**{**settings, **overrides})
