@@ -88,11 +88,13 @@ def observe(x, key):
     return dict(peaks=peaks, drift=_drift(peaks)[0], power=np.array(powers))
 
 
-def waveform(model, row, seed, tension=None):
+def waveform(model, row, seed, tension=None, *, attack_cents=None):
     wire, key, layer = row
     params = {"string": wire}
     if tension is not None:
         params["tension"] = tension
+    if attack_cents is not None:
+        params["attack_cents"] = attack_cents
     voice = Voice(440 * np.exp2((key - 69) / 12.0), key, 1.8, sa.V[layer - 1], params)
     return model.voice(voice, CTX, np.random.default_rng(seed + 100 * key + 10 * wire + layer))
 
@@ -174,14 +176,16 @@ def compare(pair, observed, seeds):
     controls = {"base": SteelGuitar(attack="prepared"), "current": SteelGuitar.responsive()}
     gesture = pluck_motion(observed, SR, key)
     strength = gesture.tension_for(wire, sa.V[layer - 1])
-    row = dict(wire=wire, pitch=key, layer=layer, estimated_tension=strength)
-    for name in ("base", "current", "guided"):
-        if name == "guided" and strength is None:
+    fast = gesture.attack_cents_for(wire, sa.V[layer - 1])
+    row = dict(wire=wire, pitch=key, layer=layer, estimated_tension=strength, attack_cents=fast)
+    for name in ("base", "current", "guided", "attack"):
+        if (name == "guided" and strength is None) or (name == "attack" and fast is None):
             row[name] = row["current"]
             continue
-        model = controls["current" if name == "guided" else name]
+        model = controls.get(name, controls["current"])
         take = strength if name == "guided" else None
-        values = [errors(ref, observe(waveform(model, pair, seed, take), key)) for seed in seeds]
+        attack = fast if name == "attack" else None
+        values = [errors(ref, observe(waveform(model, pair, seed, take, attack_cents=attack), key)) for seed in seeds]
         row[name] = {k: mean(np.array([v[k] for v in values], dtype=float)) for k in values[0]}
     return row
 
@@ -209,6 +213,7 @@ def main():
         seeds=args.seeds,
         standalone=summarize(rows, ["base", "current"]),
         assisted=summarize(rows, ["current", "guided"]),
+        attack_fit=summarize(rows, ["current", "attack"]),
         rows=rows,
     )
     args.out.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")

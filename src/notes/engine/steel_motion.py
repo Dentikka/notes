@@ -67,13 +67,13 @@ _ANGLE = (
 )
 
 
-def pitch_offset(t, wire, velocity):
+def pitch_offset(t, wire, velocity, *, attack_cents=None):
     """Excess tension falls as the vibrating string loses energy.
 
     The sustained pitch belongs to the score. No tuning error of the
     reference instrument is imported. Return semitones, like pitch_curve.
     """
-    fast = np.interp(velocity, TOUCH, _FAST[wire])
+    fast = np.interp(velocity, TOUCH, _FAST[wire]) if attack_cents is None else attack_cents
     slow = np.interp(velocity, TOUCH, _SLOW[wire])
     excitation = min(1.0, velocity / TOUCH[0]) ** 2
     return 0.01 * excitation * (fast * np.exp(-t / _TIMES[0]) + slow * np.exp(-t / _TIMES[1]))

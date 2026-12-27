@@ -82,6 +82,8 @@ class SteelGuitar(Instrument):
     A note can silence additional strings via damp_strings=(6, 5).
     The responsive preset enables a finite picking region, revised string
     losses and pitch relaxation. tension and loss_amount also work per note.
+    Per-note attack_cents (0..12) overrides the fast component only,
+    before the tension multiplier. It needs a positive tension setting.
     With linked_stops=True consecutive events on the same numbered string
     pass their modal phases to a legato destination across gaps up to 25 ms.
     """
@@ -183,6 +185,11 @@ class SteelGuitar(Instrument):
         pick = _check('pick_position', p.get('pick_position', self.pick_position), .01, .5)
         hardness = _check('pick_hardness', p.get('pick_hardness', self.pick_hardness), 0., 1.)
         tension = _check('tension', p.get('tension', self.tension), 0., 2.)
+        fast = None
+        if 'attack_cents' in p:
+            fast = _check('attack_cents', p['attack_cents'], 0., 12.)
+            if not tension:
+                raise ValueError('attack_cents requires positive tension')
         damping = _check('loss_amount', p.get('loss_amount', self.loss_amount), 0., 1.)
         legato = bool(p.get('legato', False))
         sr = ctx.sr
@@ -197,7 +204,7 @@ class SteelGuitar(Instrument):
         t = np.arange(n)/sr
         curve = pitch_curve(p, n, sr, vibrato_shape='push', rng=rng)
         if tension and not legato:
-            motion = tension*pitch_offset(t, string-1, v.vel)
+            motion = tension*pitch_offset(t, string-1, v.vel, attack_cents=fast)
             curve = motion if curve is None else curve+motion
         if curve is not None:
             ratio = np.exp2(curve/12.)

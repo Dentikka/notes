@@ -85,13 +85,7 @@ class PluckMotion:
     cents: tuple[float | None, ...]
     partial_counts: tuple[int, ...]
 
-    def tension_for(self, string: int, velocity: float) -> float | None:
-        """Estimate the bounded tension control for one explicitly fingered note.
-
-        Requires several early windows with two or more supporting partials.
-        Use on plain notes without vibrato or intentional pitch changes.
-        The fit uses the first 230 ms and a 330 ms tuning anchor only.
-        """
+    def _estimate(self, string, velocity, attack_only):
         if type(string) is not int or not 1 <= string <= 6:
             raise ValueError("string must be an integer in 1..6")
         if (
@@ -100,15 +94,37 @@ class PluckMotion:
             or not 0.0 <= velocity <= 1.0
         ):
             raise ValueError("velocity must be finite in [0,1]")
-        prediction = 100.0 * pitch_offset(np.asarray(self.times_s), string - 1, velocity)
+        t = np.asarray(self.times_s)
+        if attack_only:
+            background = 100.0 * pitch_offset(t, string - 1, velocity, attack_cents=0.0)
+            prediction = 100.0 * pitch_offset(t, string - 1, velocity, attack_cents=1.0) - background
+        else:
+            background = np.zeros_like(t)
+            prediction = 100.0 * pitch_offset(t, string - 1, velocity)
         origin = self.times_s.index(0.33)
         pred = prediction[:origin] - prediction[origin]
-        measured = np.asarray(self.cents[:origin], dtype=float)
+        measured = np.asarray(self.cents[:origin], dtype=float) - (background[:origin] - background[origin])
         ok = (np.asarray(self.partial_counts[:origin]) >= 2) & np.isfinite(measured) & (pred > 0.12)
         if ok.sum() < 3 or np.linalg.norm(pred[ok]) < 0.75:
             return None
         amplitude = measured[ok] / pred[ok]
-        return float(np.clip(_weighted_median(amplitude, pred[ok]), 0.0, 2.0))
+        return float(np.clip(_weighted_median(amplitude, pred[ok]), 0.0, 9.0 if attack_only else 2.0))
+
+    def tension_for(self, string: int, velocity: float) -> float | None:
+        """Estimate the global tension control using the attack and a 330 ms anchor.
+
+        For a plain isolated pluck without vibrato or bends. Requires at
+        least three early windows with multiple supporting partials.
+        """
+        return self._estimate(string, velocity, False)
+
+    def attack_cents_for(self, string: int, velocity: float) -> float | None:
+        """Fit only the fast loss of excess tension, keeping slow relaxation intact.
+
+        Pass as attack_cents to SteelGuitar.responsive() with tension=1.
+        The conservative fit range is 0..9 cents. Missing support gives None.
+        """
+        return self._estimate(string, velocity, True)
 
 
 def pluck_motion(audio: np.ndarray, sr: int, pitch: float, *, a4: float = 440.0) -> PluckMotion:

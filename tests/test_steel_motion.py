@@ -43,6 +43,7 @@ def test_detect_relaxation_in_detuned_synthetic_tone(rate):
     clock = np.cumsum(f * np.exp2(pitch_offset(t, 1, 0.9) / 12.0)) / rate
     x = np.cos(2 * np.pi * clock) + 0.42 * np.sin(4 * np.pi * clock) + 0.25 * np.cos(6 * np.pi * clock)
     obs = pluck_motion(x, rate, 71)
+    assert obs.attack_cents_for(2, 0.9) == pytest.approx(6.31, abs=0.1)
     assert obs.tension_for(2, 0.9) == pytest.approx(1.0, abs=0.03)
     assert 5.0 < obs.cents[0] < 6.0 and obs.cents[5] == 0.0 and obs.cents[9] < -1.0
     assert min(obs.partial_counts) >= 3
@@ -57,6 +58,7 @@ def test_constant_pitch_repeated_motion_and_short_tail():
     x = np.cos(2 * np.pi * 440 * t)
     a = pluck_motion(x, 48000, 69)
     assert a.tension_for(2, 0.8) is None
+    assert a.attack_cents_for(2, 0.8) is None
     assert a.tension_for(1, 0.35) is None
     with pytest.raises(ValueError):
         a.tension_for(7, 0.5)
@@ -110,3 +112,17 @@ def test_invalid_controls(key, value):
 def test_invalid_pluck():
     with pytest.raises(ValueError, match="pluck_model"):
         SteelGuitar(pluck_model="bad")
+
+
+def test_attack_fit_never_changes_the_slow_component():
+    t = np.array([0.0, 0.03, 0.3, 1.6])
+    a = pitch_offset(t, 1, 0.9, attack_cents=5.0)
+    b = pitch_offset(t, 1, 0.9, attack_cents=0.0)
+    assert a[0] - b[0] == pytest.approx(0.05)
+    assert a[-1] == pytest.approx(b[-1], abs=1.0e-8)
+    np.testing.assert_array_equal(render(NEW, attack_cents=6.31)[1], render(NEW)[1])
+    with pytest.raises(ValueError, match="attack_cents"):
+        render(BASE, attack_cents=2.0)
+    for bad in (True, np.inf, -1.0, 12.01):
+        with pytest.raises(ValueError, match="attack_cents"):
+            render(NEW, attack_cents=bad)
