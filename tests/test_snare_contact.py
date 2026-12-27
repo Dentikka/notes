@@ -150,3 +150,20 @@ def test_measurement_distinguishes_gain_from_timbre(monkeypatch):
     assert err["spectrum_db"] < 1.0e-6
     with pytest.raises(ValueError):
         audit.features(np.zeros(44100))
+
+
+def test_roll_control_changes_only_late_audio(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "tools"))
+    audit = importlib.import_module("snare_roll_audit")
+    seq = audit.sequence("roll", 0.76, 71, 1.0)
+    assert len(seq) == 45 and np.all(np.diff([t for t, v in seq]) > 0)
+    hits = [(0, np.ones(4096)), (2400, np.ones(4096))]
+    a, b = [audit.combine(hits, gate) for gate in (False, True)]
+    np.testing.assert_array_equal(a[:2000], b[:2000])
+    assert a[2400] == 2 and b[2400] == 1
+    assert (hits[0][1] == 1.0).all()
+    x = np.random.default_rng(1089).normal(size=audit.WIDTH)
+    for k, v in audit.texture(x).items():
+        np.testing.assert_allclose(v, audit.texture(0.5 * x)[k], atol=1.0e-8)
+    with pytest.raises(ValueError):
+        audit.texture(np.zeros(audit.WIDTH))
