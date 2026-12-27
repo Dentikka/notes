@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from notes import Cabinet, ElectricGuitar, GuitarAmp, Note, PedalDrive, Song, Track
 from notes.engine import RenderContext, build_effect, build_instrument, render_score, write_wav
+from notes.engine.effects.pedal import _integrated
 from notes.engine.mixer import _render_track, _render_voices
 from notes.ir import Score
 
@@ -110,3 +111,44 @@ def test_pedal_reference_duration_covers_analysis_without_warping(tmp_path):
         else:
             y = tools['audio'](entry)
             assert len(y) == count and np.argmax(y) == 173
+
+
+@pytest.mark.parametrize('mix', [0., .6, 1.])
+def test_centered_clipper_integral_matches_quadrature_at_turns_and_on_plateaus(mix):
+    from scipy.integrate import quad
+
+    z = np.array([0., .01, -.4, 800., -300., .55, .55, .55+1e-8, .91, -999.])
+    output = _integrated(z, mix)
+
+    def average(a, b):
+        def f(t):
+            x = a*(1.-t)+b*t
+            return mix*np.tanh(x)+(1.-mix)*np.arcsinh(x)
+        return quad(f, 0., .5, epsabs=1e-11, epsrel=1e-11)[0]
+
+    padded = np.pad(z, 1, mode='edge')
+    expected = [average(v, padded[i])+average(v, padded[i+2]) for i, v in enumerate(z)]
+    np.testing.assert_allclose(output, expected, atol=1e-9, rtol=1e-9)
+
+
+def test_integrated_drive_blocks_silence_and_channels():
+    x = np.random.default_rng(42).normal(size=(2, 131081))
+    x[1] = 0.
+    y = _integrated(x, .8)
+    np.testing.assert_allclose(y[0, 65533:65542], _integrated(x[0, 65532:65543], .8)[1:-1], atol=1e-12)
+    effect = PedalDrive(gain_db=75., bias=.59, integrated=True)
+    out = effect.process(x, RenderContext(48000, 60))
+    assert np.isfinite(out).all()
+    np.testing.assert_array_equal(out[1], 0.)
+    assert build_effect(effect.to_spec()) == effect
+    with pytest.raises(ValueError):
+        replace(effect, integrated=1)
+
+
+def test_integration_improves_high_gain_guitar_against_high_rate_control():
+    t = np.arange(24000)/48000
+    x = .4*np.sin(2*np.pi*330*t)+.26*np.sin(2*np.pi*991*t)+.11*np.sin(2*np.pi*2320*t)
+    effect = PedalDrive(gain_db=74., bias=.59, compression=1.)
+    gold = effect._clip(x, 64)
+    rms = lambda y: np.linalg.norm((y-gold)[500:-500])  # noqa: E731
+    assert rms(replace(effect, integrated=True)._clip(x)) < .4*rms(effect._clip(x))
