@@ -1112,6 +1112,9 @@ the winding contact and the change in partial lifetimes along each string.
 The [round and wide pickup profiles](docs/electric-harmonics.md) model
 relative harmonic motion. [Blue Hour](examples/blue_hour.py) compares
 these profiles, pedal switch settings and the level before clipping.
+[Crimson Bay](examples/crimson_bay.py) compares the optional
+[two-stage drive and extended string response](docs/two-stage-drive.md)
+on one lead performance, both solo and in a quartet.
 Try `examples/night_ferry.py` for a clean neck pickup and
 `NOTES_COIL=1` with `examples/signal_fires.py` for the driven bridge.
 `CoilResponse` controls the two vibration planes' lifetimes and how the
