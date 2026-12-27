@@ -25,6 +25,7 @@ from notes.engine.registry import register_instrument
 from notes.engine.shell_mics import LENGTH as MIC_TAIL
 from notes.engine.shells import SHELLS
 from notes.engine.shells import hit as shell_hit
+from notes.engine.snare_contact import strike as snare_strike
 from notes.ir.gm import GM_DRUM_NAMES
 
 __all__ = ["RockKit"]
@@ -225,7 +226,10 @@ class RockKit(Instrument):
     An empty per-note list restores the kit's regular snare mode selection.
     ``wire_brightness`` (0..2, default 0) adds direct high-passed wire noise.
     ``wire_tau`` (.005.. .2 seconds at decay=1) controls its amplitude decay.
-    Both can be set per snare note. The final hit is still peak normalized.
+    Both can be set per snare note. The legacy snare is peak normalized.
+    snare_model="studio" or "club" opts into a pressure-calibrated snare.
+    hit_position selects centre to outer head (0..1), snare_mute describes
+    hand contact (0..1) and wires=0 disengages the snare-side wires.
     Per-note ``tune`` and ``decay`` override their absolute instrument values,
     so one track can tune each drum independently while sharing hat chokes.
     Tune is supported on pitched heads/cymbals/cowbell; decay also on clap.
@@ -299,8 +303,23 @@ class RockKit(Instrument):
     shell_model: str = 'legacy'
     shell_overheads: float = 0.
     shell_ambience: float = 0.
+    snare_model: str = 'legacy'
+
+    @classmethod
+    def acoustic(cls, **overrides):
+        """Studio shells, close snare and bronze cymbals with control over strike position."""
+        options = dict(snare_model='studio', rimshot=0., shell_model='studio', hat_model='plates',
+                       hat_color=.24, cymbal_model='bronze')
+        return cls(**{**options, **overrides})
 
     def __post_init__(self) -> None:
+        if self.snare_model not in ('legacy', 'studio', 'club'):
+            raise ValueError('snare_model must be legacy, studio or club')
+        if self.snare_model != 'legacy':
+            unit(self.wires, 'wires')
+            unit(self.rimshot, 'rimshot')
+            if self.snare_modes or self.resonant_snare or self.damped_snare:
+                raise ValueError('legacy snare modes and flags require snare_model=legacy')
         if self.shell_model not in ('legacy', 'studio'):
             raise ValueError('shell_model must be legacy or studio')
         for key in ('shell_overheads', 'shell_ambience'):
@@ -344,6 +363,8 @@ class RockKit(Instrument):
 
     def to_spec(self):
         spec = super().to_spec()
+        if self.snare_model == 'legacy':
+            spec.pop('snare_model')
         if self.shell_model == 'legacy':
             spec.pop('shell_model')
         for key in ('shell_overheads', 'shell_ambience'):
@@ -434,17 +455,29 @@ class RockKit(Instrument):
 
     def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
         name = v.params.get("sound") or GM_DRUM_NAMES.get(int(round(v.pitch)))
+        snare = v.params.get('snare_model', self.snare_model)
+        if 'snare_model' in v.params and (name != 'snare' or snare not in ('legacy', 'studio', 'club')):
+            raise ValueError('snare_model requires a snare and legacy, studio or club')
+        active = name == 'snare' and snare != 'legacy'
+        if not active and any(k in v.params for k in ('snare_mute', 'wires', 'rimshot')):
+            raise ValueError('snare_mute, wires and rimshot require a studio or club snare')
         shell = v.params.get('shell_model', self.shell_model)
         if 'shell_model' in v.params and (name not in SHELLS or shell not in ('legacy', 'studio')):
             raise ValueError('shell_model requires a kick or tom, and legacy or studio')
-        if 'hit_position' in v.params and (name not in SHELLS or shell != 'studio'):
-            raise ValueError('hit_position requires a studio kick or tom')
+        if 'hit_position' in v.params and not active and (name not in SHELLS or shell != 'studio'):
+            raise ValueError('hit_position requires a studio kick or tom, or a studio or club snare')
         cymbal_controls(v.params, name)
         if 'cymbal_focus' in v.params and self.cymbal_model != 'bronze':
             raise ValueError('cymbal_focus requires bronze')
         if 'ride_position' in v.params and self.cymbal_model != 'bronze':
             raise ValueError('ride_position requires the bronze model')
         controls = self._note_controls(v.params)
+        if 'snare_model' in v.params:
+            controls['snare_model'] = snare
+        if active:
+            for key in ('wires', 'rimshot'):
+                if key in v.params:
+                    controls[key] = unit(v.params[key], key)
         for key in ('damped_snare', 'resonant_snare', 'wire_brightness', 'wire_tau', 'snare_modes'):
             if key in v.params:
                 if name != 'snare':
@@ -457,6 +490,10 @@ class RockKit(Instrument):
         if any(key.startswith('tom_') for key in controls) and name not in _TOM:
             raise ValueError('per-note tom glide controls require a tom sound')
         kit = replace(self, **controls) if controls else self
+        if active:
+            position = unit(v.params.get('hit_position', 0.), 'hit_position')
+            mute = unit(v.params.get('snare_mute', 0.), 'snare_mute')
+            return snare_strike(kit, ctx.sr, rng, v.vel, position, mute)
         sounds = kit._sounds(ctx.sr, float(np.clip(v.vel, 0.0, 1.0)))
         if name not in sounds and name not in CYMBALS:
             raise ValueError(f"The rock kit has no sound for {name or v.pitch!r}; sounds: {', '.join(sounds)}")

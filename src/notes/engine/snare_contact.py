@@ -1,0 +1,198 @@
+"""Coupled head, stick and snare contact in a close microphone."""
+
+from bisect import bisect_right
+from functools import lru_cache
+
+import numpy as np
+from scipy.signal import butter, sosfilt
+
+from notes.engine.dsp import fade, filt
+from notes.engine.hi_hat import unit
+from notes.engine.snare_profiles import CENTRES, CLUB, LEVELS, NOISE_TIMES, STUDIO
+from notes.ir.gm import GM_DRUM_NAMES
+
+
+def contact_times(events, tempo, ctx):
+    """Only explicit hand contact interferes with previous strokes."""
+    marked = {}
+    for event in events:
+        pressure = event.param("snare_mute")
+        if pressure is None:
+            continue
+        depth = unit(pressure, "snare_mute")
+        if depth and event.vel:
+            start = ctx.samples(tempo.seconds(event.time))
+            marked[start] = max(marked.get(start, 0.0), depth)
+    return sorted(marked.items())
+
+
+def damp_earlier(y, event, at, marks, sr):
+    """Keep attack continuity. A hand on the head removes stored energy."""
+    if (event.param("sound") or GM_DRUM_NAMES.get(int(round(event.pitch)))) != "snare":
+        return y
+    j = bisect_right(marks, (at, 1.0))
+    for when, pressure in marks[j:]:
+        begin = when - at
+        if begin >= len(y):
+            break
+        t = np.arange(len(y) - begin) / sr
+        y[begin:] *= np.exp(-(pressure**2) * t / 0.012)
+    return y
+
+
+# Approximate SFZ midpoints and measured attack levels. A common output
+# trim leaves room for accents. Extra low velocities fade to silence.
+_KNOTS = (0.05, 0.20, 0.35, 0.50, 0.65, 0.80, 0.95, 1.0)
+_LEVELS = {
+    "club": (-42.0, -32.0, -27.0, -23.0, -19.0, -15.0, -11.0, -10.0),
+    "bare": (-34.0, -25.0, -20.0, -17.0, -15.0, -13.0, -12.0, -11.0),
+    "side": (-52.0, -43.0, -33.0, -27.0, -22.0, -15.0, -12.0, -11.0),
+    "bare_side": (-39.0, -32.0, -28.0, -22.0, -18.0, -16.0, -15.0, -14.0),
+    "mute": (-57.0, -45.0, -35.0, -28.0, -23.0, -19.0, -18.0, -17.0),
+    "bare_mute": (-57.0, -42.0, -36.0, -31.0, -27.0, -22.0, -20.0, -19.0),
+    "rim": (-33.0, -26.0, -22.0, -17.0, -15.0, -14.0, -11.0, -10.0),
+}
+
+
+def _mix(a, b, u):
+    return a + (b - a) * u
+
+
+def force(model, velocity, position, wires, rim, damping):
+    """Pressure curve at a fixed velocity, not per-hit peak normalization."""
+    v = velocity
+    if model == "studio":
+        level = np.interp(
+            v,
+            (0.05, 0.2, 0.29, 0.35, 0.4, 0.55, 0.72, 0.90, 1.0),
+            (-45.0, -29.0, -24.0, -21.0, -17.6, -16.0, -12.0, -10.0, -8.0),
+        )
+        return level - 4.1 - 2.0 * position - 5.0 * damping + rim
+
+    def at(k):
+        return np.interp(v, _KNOTS, _LEVELS[k])
+
+    def contact(prefix):
+        normal = _mix(at(prefix or "club"), at("bare_side" if prefix else "side"), position)
+        return _mix(normal, at("bare_mute" if prefix else "mute"), damping)
+
+    active = _mix(contact(""), at("rim"), rim)
+    return _mix(contact("bare"), active, wires) - 2.5
+
+
+def _excitation(model, v, position, wires, rim, mute):
+    soft, hard = LEVELS[model + "_soft"], LEVELS[model + "_hard"]
+    weights = _mix(soft, hard, np.clip((v - 0.26) / 0.54, 0.0, 1.0))
+    if model == "club":
+        dry = _mix(LEVELS["bare"], LEVELS["bare_side"], position)
+        dry = _mix(dry, LEVELS["bare_mute"], mute)
+        wet = _mix(weights, LEVELS["side"], position)
+        wet = _mix(wet, LEVELS["rim"], rim)
+        wet = _mix(wet, LEVELS["mute"], mute)
+        return _mix(dry, wet, wires)
+    # Transfer lower-head damping to the studio setup while keeping its
+    # own resonance frequencies. The noise bank uses a common frequency grid.
+    weights[:5] *= np.array([1.0, 1.0 - 0.3 * position, 1.0 + position, 1.0, 1.0])
+    weights[7:] *= 1.0 + 0.42 * position
+    weights[2] += 1.62 * (1.0 - wires)
+    weights[3] += 0.11 * (1.0 - wires)
+    bands = slice(-len(CENTRES) * len(NOISE_TIMES), None)
+    weights[bands] = _mix(LEVELS["bare"][bands], weights[bands], wires)
+    weights[bands] = _mix(weights[bands], LEVELS["rim"][bands], rim)
+    weights[bands] = _mix(weights[bands], LEVELS["mute"][bands], mute)
+    return weights
+
+
+@lru_cache(maxsize=64)
+def _noise_band(sr, center):
+    return butter(2, (center * 0.78, min(center * 1.30, sr * 0.47)), btype="bandpass", fs=sr, output="sos")
+
+
+def _modes(profile, weights, t, u, tune, v, wires, mute, rim, rng, sr):
+    y = np.zeros_like(t)
+    i = 0
+    for j, (frequency, losses) in enumerate(profile):
+        gains = weights[i : i + len(losses)]
+        i += len(losses)
+        if frequency * tune >= 0.44 * sr or not np.any(gains):
+            continue
+        envelope = np.zeros_like(t)
+        for gain, tau in zip(gains, losses, strict=True):
+            if gain == 0.0:
+                continue
+            rise = 0.00365 if j == 0 else 0.00088 if tau < 0.025 else 0.0027
+            component = gain * (-np.expm1(-u / rise)) * np.exp(-u / tau)
+            envelope += component * component
+        frequency *= tune * (1.0 + rng.normal(0.0, 0.0024 if j == 0 else 0.004))
+        phase = rng.uniform(-np.pi, np.pi)
+        if j == 0:
+            # The stick pushes the head in a consistent direction. Allow
+            # slight variation of the turnaround, not a random full cycle.
+            travel = 0.00086 if profile is STUDIO else 0.00072
+            phase = -0.25 - 2 * np.pi * frequency * travel + 0.075 * phase
+            # Release the opposing head sooner as the wires tighten.
+            if profile is CLUB:
+                frequency *= (226.0 - 1.5 * wires - 3.0 * mute) / 230.0
+            kick = (0.006 + 0.033 * wires + 0.037 * mute) * (0.79 + 0.42 * v)
+            phi = 2.0 * np.pi * frequency * (t - kick * 0.019 * np.expm1(-t / 0.019))
+            if profile is STUDIO:
+                envelope *= np.exp(-u * mute * 148.0)
+        else:
+            phi = 2.0 * np.pi * frequency * t
+            if profile is STUDIO:
+                envelope *= np.exp(-u * mute * 58.0) * (1.0 + 1.1 * rim)
+        y += np.sin(phi + phase) * np.sqrt(envelope) * rng.uniform(0.93, 1.07)
+    return y
+
+
+def _contact(weights, u, rng, sr, brightness, wire_tau):
+    """Energy of the initial crack, rebounds and diffuse wire buzz in each band."""
+    noise = np.zeros_like(u)
+    times = np.asarray(NOISE_TIMES)
+    states = []
+    for j, tau in enumerate(times):
+        if j == len(times) - 1:
+            # The wires can catch and release again after the first click.
+            states.append((u / 0.022) ** 3.1 * np.exp(3.1 * (1.0 - u / 0.022)))
+            continue
+        rise = 0.00012 if j == 0 else 0.00135 if j == 1 else 0.003
+        states.append(np.square(np.expm1(-u / rise) * np.exp(-u / tau)))
+    weights = weights[-len(CENTRES) * len(times) :].reshape(len(CENTRES), len(times))
+    for k, center in enumerate(CENTRES):
+        if center >= sr * 0.45 or not np.any(weights[k]):
+            continue
+        filt_noise = sosfilt(_noise_band(sr, center), rng.standard_normal(len(u)))
+        envelope = sum(g * g * state for g, state in zip(weights[k], states, strict=True) if g > 0.0)
+        noise += filt_noise * np.sqrt(envelope) / np.sqrt(2.0 * center * 0.52 / sr)
+    if brightness:
+        noise += brightness * filt(noise, "highpass", min(3900.0, 0.36 * sr), sr, 0.7) * np.exp(-u / wire_tau)
+    return noise
+
+
+def strike(kit, sr, rng, velocity, position, mute):
+    """Synthetic close hit, including its response to the drum tuning."""
+    v = float(np.clip(velocity, 0.0, 1.0))
+    t = np.arange(max(1, round(0.98 * sr * kit.decay))) / sr
+    if not v:
+        return np.zeros_like(t)
+    model = kit.snare_model
+    u = t / kit.decay
+    wires = float(np.clip(kit.wires / 0.8, 0.0, 1.0))
+    rim = float(np.clip(kit.rimshot, 0.0, 1.0)) ** 2
+    pressure = mute**3
+    # Half palm contact also shifts the effective striking point.
+    point = position + 0.44 * (1.0 - position) * 4.0 * mute * (1.0 - mute)
+    profile = CLUB if model == "club" else STUDIO
+    weights = _excitation(model, v, point, wires, rim, pressure)
+    head = _modes(profile, weights, t, u, 2.0 ** (kit.tune / 12.0), v, wires, pressure, rim, rng, sr)
+    brightness = kit.wire_brightness * wires + max(0.0, kit.wires - 0.8)
+    noise = _contact(weights, u, rng, sr, brightness, kit.wire_tau)
+    signal = head + noise
+    # The peak of membrane response occurs after initial stick contact.
+    if model == "studio":
+        signal *= 1.0 + 0.31 * np.exp(-(((u - 0.007) / 0.004) ** 2))
+    level = force(model, v, point, wires, rim, pressure)
+    start = signal[: max(1, round(0.025 * sr * kit.decay))]
+    anchor = max(np.sqrt(np.mean(start * start)), 1.0e-7)
+    signal *= 10.0 ** (level / 20.0) * min(1.0, v / 0.05) / anchor
+    return kit.level * fade(signal, sr, fade_out=min(0.025 * kit.decay, 0.03))
