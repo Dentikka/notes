@@ -82,6 +82,10 @@ def audio(archive, tag, source):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", wavfile.WavFileWarning)
         sr, x = wavfile.read(io.BytesIO(archive.read(f"{tag}_techniques/audio/{source}/{source}_PalmMute.wav")))
+    # P2 PalmMute DI stores the same mono channel twice. Do not silently
+    # collapse a different stereo recording or assume a channel ordering.
+    if x.ndim == 2 and x.shape[1] == 2 and np.array_equal(x[:, 0], x[:, 1]):
+        x = x[:, 0]
     if sr != SR or x.ndim != 1:
         raise ValueError("Unexpected audio format")
     if x.dtype.kind == "i":
