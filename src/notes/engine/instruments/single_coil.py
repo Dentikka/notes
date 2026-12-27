@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -102,6 +102,11 @@ class SingleCoilGuitar(Instrument):
     palm_timing='gate' follows each muted nickel note's duration in
     seconds, including tempo changes. 'fret' keeps the original response.
     An explicit palm_close in seconds takes priority over both modes.
+    For a muted nickel note with explicit string, palm_span in seconds
+    sets an independent physical gate and selects gate timing. The MIDI
+    note length stays intact. A new pick or a hand stop still takes priority.
+    pick_return (0..1) models the hand approaching the next picked note in
+    a monophonic nickel part. Both strokes need explicit string numbers.
     In a track, sympathetic (0..3) enables resonance in unused strings.
     A note's damp_strings=(6, 5) for example stops the low E and A.
     """
@@ -131,6 +136,7 @@ class SingleCoilGuitar(Instrument):
     treble_sustain: float = 0.
     palm_timing: str = 'fret'
     sympathetic: float = 0.
+    pick_return: float = 0.
 
     @classmethod
     def nickel_neck(cls, **overrides):
@@ -152,6 +158,9 @@ class SingleCoilGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
+        object.__setattr__(self, 'pick_return', _control('pick_return', self.pick_return, 0., 1.))
+        if self.pick_return and (self.voicing != 'nickel' or not self.damp_replucks):
+            raise ValueError('pick_return requires a nickel guitar with damp_replucks enabled')
         if self.palm_timing not in ('fret', 'gate') or (self.palm_timing == 'gate' and self.voicing != 'nickel'):
             raise ValueError('palm_timing must be fret or, for nickel voicing, gate')
         object.__setattr__(self, 'treble_sustain', _control('treble_sustain', self.treble_sustain, 0., 1.))
@@ -194,6 +203,8 @@ class SingleCoilGuitar(Instrument):
         spec = super().to_spec()
         if not self.sympathetic:
             spec.pop('sympathetic')
+        if not self.pick_return:
+            spec.pop('pick_return')
         if self.palm_timing == 'fret':
             spec.pop('palm_timing')
         if self.treble_sustain == 0.:
@@ -215,6 +226,18 @@ class SingleCoilGuitar(Instrument):
     def release_time(self):
         return self.release
 
+    def sounding_gate(self, params, duration):
+        if 'palm_span' not in params:
+            return duration
+        if self.voicing != 'nickel' or not params.get('palm_mute') or params.get('string') is None:
+            raise ValueError('palm_span requires an explicitly strung, muted nickel note')
+        if 'palm_close' in params or 'mute_decay' in params or params.get('palm_timing', 'gate') != 'gate':
+            raise ValueError('palm_span needs gate timing without palm_close or mute_decay')
+        return _control('palm_span', params['palm_span'], .01, 3.)
+
+    def release_time_for(self, params):
+        return self.release + self.sounding_gate(params, 0.)
+
     def choke_group_for(self, pitch, params):
         return _string_group(params.get('string')) if self.damp_replucks else None
 
@@ -223,6 +246,9 @@ class SingleCoilGuitar(Instrument):
 
     def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
         params = v.params
+        if 'palm_span' in params:
+            params = {**params, 'palm_timing': params.get('palm_timing', 'gate')}
+            v = replace(v, dur=self.sounding_gate(params, v.dur), params=params)
         string = params.get('string', next((k+1 for k, note in enumerate(OPEN) if note <= v.pitch), 6))
         if isinstance(string, bool) or not isinstance(string, int) or not 1 <= string <= 6:
             raise ValueError('string must be an integer from 1 to 6')

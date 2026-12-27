@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
+from fractions import Fraction
 from typing import Any, ClassVar
 
 import numpy as np
@@ -27,6 +28,8 @@ class RenderContext:
     a4: float = 440.0
     seed: int = 0
     offset: int = 0
+    # Absolute beat changes; empty for standalone constant-tempo DSP.
+    tempo: tuple[tuple[Fraction, float], ...] = ()
 
     def samples(self, seconds: float) -> int:
         return max(0, int(round(seconds * self.sr)))

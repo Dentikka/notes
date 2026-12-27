@@ -100,6 +100,9 @@ def _blocked(events, tempo, model, ctx, offset, n, cuts):
         damp = _damp(e, tuning)
         start = max(0, ctx.samples(tempo.seconds(e.time)) - offset)
         stop = ctx.samples(tempo.seconds(e.end)) - offset + ctx.samples(model.release)
+        if e.param("palm_span") is not None and model.spec_type == "single_coil_guitar":
+            span = model.sounding_gate(dict(e.params), 0.)
+            stop = start + ctx.samples(span) + ctx.samples(model.release)
         if i in cuts:
             stop = min(stop, ctx.samples(tempo.seconds(cuts[i])) - offset)
         for wire in (played, *damp):

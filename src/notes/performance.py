@@ -11,7 +11,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 from pathlib import Path
 
-__all__ = ['MidiControl', 'MidiNote', 'MidiPerformance', 'read_midi_performance']
+__all__ = ['MidiBend', 'MidiControl', 'MidiNote', 'MidiPerformance', 'read_midi_performance']
 
 
 @dataclass(frozen=True)
@@ -35,12 +35,21 @@ class MidiControl:
 
 
 @dataclass(frozen=True)
+class MidiBend:
+    """Pitch wheel, signed 14-bit value. The receiver defines the range in semitones."""
+    time: float
+    channel: int
+    value: int
+
+
+@dataclass(frozen=True)
 class MidiPerformance:
     notes: tuple[MidiNote, ...]
     controls: tuple[MidiControl, ...]
     duration: float
     ppq: int
     format: int
+    bends: tuple[MidiBend, ...] = ()
 
 
 def _vlq(data: bytes, at: int) -> tuple[int, int]:
@@ -109,14 +118,14 @@ def _track(data: bytes) -> list[tuple[int, str, tuple[int, ...]]]:
                 if payload[0] in (120, 121, 123):
                     raise ValueError('Channel-mode note termination/reset is not supported')
                 events.append((tick, 'control', (channel, *payload)))
-            elif kind == 14 and payload != b'\x00\x40':
-                raise ValueError('Pitch bends require a pitch trajectory, not fixed MIDI notes')
+            elif kind == 14:
+                events.append((tick, 'bend', (channel, payload[0] + 128*payload[1] - 8192)))
         else:
             raise ValueError('Unsupported MIDI system status')
     raise ValueError('Missing MIDI end-of-track event')
 
 
-def read_midi_performance(path: str | Path) -> MidiPerformance:
+def read_midi_performance(path: str | Path, *, capture_bends: bool = False) -> MidiPerformance:
     """Read an annotated performance with key gates and binary pedal-held gates.
 
     Repeated overlapping keys pair FIFO within their channel. CC64 holds released
@@ -125,7 +134,12 @@ def read_midi_performance(path: str | Path) -> MidiPerformance:
     MIDI threshold 64. A held note at file end is explicitly marked truncated;
     an unmatched key on/off is rejected. Cross-track equal-tick ties follow file
     track order. Later re-pedaling cannot resurrect a previously damped note.
+    By default nonzero pitch bends are rejected. capture_bends=True keeps
+    all wheel events (including resets) in channel and time order without
+    retuning keys or assuming a pitch wheel sensitivity.
     """
+    if not isinstance(capture_bends, bool):
+        raise ValueError('capture_bends must be a bool')
     data = Path(path).read_bytes()
     if len(data) < 14 or data[:4] != b'MThd':
         raise ValueError('Not a Standard MIDI File')
@@ -157,6 +171,7 @@ def read_midi_performance(path: str | Path) -> MidiPerformance:
     sustain, sostenuto = [False]*16, [False]*16
     records: list[dict] = []
     controls = []
+    bends = []
     now, last_tick, tempo = 0., 0, 500000
 
     def close_dampers(channel: int) -> None:
@@ -172,6 +187,12 @@ def read_midi_performance(path: str | Path) -> MidiPerformance:
         last_tick = tick
         if kind == 'tempo':
             tempo = payload[0]
+        elif kind == 'bend':
+            channel, value = payload
+            if capture_bends:
+                bends.append(MidiBend(now, channel, value))
+            elif value:
+                raise ValueError('Pitch bends require a pitch trajectory, not fixed MIDI notes')
         elif kind == 'on':
             channel, pitch, velocity = payload
             index = len(records)
@@ -206,4 +227,4 @@ def read_midi_performance(path: str | Path) -> MidiPerformance:
     for index in ringing:
         records[index].update(offset=now, damper_truncated=True)
     notes = tuple(MidiNote(**record) for record in records)
-    return MidiPerformance(notes, tuple(controls), now, ppq, format_)
+    return MidiPerformance(notes, tuple(controls), now, ppq, format_, tuple(bends))

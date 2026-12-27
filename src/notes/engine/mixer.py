@@ -32,9 +32,12 @@ from notes.engine.hi_hat import damp_plate, opening, pedal_motion
 from notes.engine.instruments.coupled_piano import CoupledPiano
 from notes.engine.instruments.orchestral import BowedString, Piano, Violin
 from notes.engine.instruments.rock_drums import RockKit
+from notes.engine.instruments.single_coil import SingleCoilGuitar
 from notes.engine.instruments.strings import ElectricGuitar
 from notes.engine.loudness import limit, lufs, peak_db
 from notes.engine.open_strings import OpenStrings, extra_tail, hand_stops
+from notes.engine.pick_return import pairs as pick_pairs
+from notes.engine.pick_return import return_motion
 from notes.engine.registry import build_effect, build_instrument
 from notes.engine.shell_mics import send as send_shell
 from notes.engine.sympathetic import StringBank
@@ -111,6 +114,7 @@ def _render_voices(
     cuts = _choke_cuts(choke.choke_groups(), events,
                        group_for=lambda event: choke.choke_group_for(event.pitch, dict(event.params)))
     hand_stops(instrument, events, cuts)
+    returns = pick_pairs(events, tempo) if isinstance(instrument, SingleCoilGuitar) and instrument.pick_return else {}
     idle = OpenStrings(instrument, events, tempo, ctx, n, offset, cuts) if extra_tail(instrument) else None
     seen: dict[tuple[Fraction, float], int] = {}
     for i, e in enumerate(events):
@@ -133,6 +137,8 @@ def _render_voices(
             damper_motion=dampers.get(i, ()),
         )
         lead, wave = instrument.voice_with_lead(voice, ctx, rng)
+        if i in returns:
+            wave = return_motion(wave, voice, ctx, *returns[i], instrument.pick_return, seed)
         if grabs:
             wave = earlier_grab(wave, e, grabs, tempo, ctx)
         if plates:
@@ -217,7 +223,7 @@ def _render_track(score: Score, name: str) -> tuple[int, np.ndarray, dict[str, A
     """
     spec = score.track(name)
     tempo = score.tempo_map()
-    ctx = RenderContext(sr=score.sample_rate, bpm=tempo.bpm_at(0), a4=score.a4, seed=score.seed)
+    ctx = RenderContext(sr=score.sample_rate, bpm=tempo.bpm_at(0), a4=score.a4, seed=score.seed, tempo=score.tempo)
     events = score.events_of(name)
     instrument = build_instrument(spec.instrument)
     inserts = instrument.inserts()
