@@ -1049,6 +1049,11 @@ For amplified guitars, instrument `level` is an excitation gain before the amp;
 changing it changes saturation even after loudness matching. Use `Track.gain` or
 master loudness for output-volume changes that preserve the amp operating point.
 
+`ElectricGuitar(drive_stage=PedalDrive.preset("overdrive"))` routes the summed
+pickup signal through a [parametric drive stage](docs/pedal-drive.md) before
+the cabinet. See `examples/signal_fires.py` for the same riff through four
+drive settings, solo or with bass and drums.
+
 For crescendo/diminuendo inside a held note, use
 `Note("A3", dur=4).param(expression_points=((0, .2), (.6, 1), (2.5, .35)))`.
 Points are seconds from onset and linear gains from 0 to 1; values interpolate
