@@ -1,0 +1,94 @@
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from notes import Note, RockKit, Song, Track, place
+from notes.engine import RenderContext, Voice, render_score
+from notes.engine.hi_hat import damp_plate
+from notes.engine.mixer import _render_voices
+from notes.ir import Score
+
+KIT = RockKit(hat_model='plates')
+
+
+def hit(pitch, kit=KIT, sr=44100, seed=27, **params):
+    voice = Voice(300., pitch, .05, .72, params)
+    return kit.voice(voice, RenderContext(sr, 60), np.random.default_rng(seed))
+
+
+@pytest.mark.parametrize('rate', [8000, 16000, 22050, 44100, 48000])
+def test_continuous_gap_controls_ring_and_respects_gm(rate):
+    closed, half, full = [hit(42, sr=rate, hat_openness=o) for o in (0., .5, 1.)]
+    np.testing.assert_array_equal(hit(42, sr=rate), closed)
+    np.testing.assert_array_equal(hit(46, sr=rate), full)
+    np.testing.assert_array_equal(hit(60, sound='open_hat', sr=rate), full)
+
+    def tail(x):
+        return np.linalg.norm(x[rate//6:])/np.linalg.norm(x)
+
+    assert tail(closed) < tail(half) < tail(full)
+    for x in (closed, half, full, hit(44, sr=rate)):
+        assert np.isfinite(x).all() and .01 < abs(x).max() < 1 and x[-1] == 0
+    assert not np.array_equal(full, hit(46, seed=28, sr=rate))
+
+
+def test_plate_color_tuning_decay_and_legacy_drums():
+    assert not np.array_equal(hit(46), hit(46, kit=replace(KIT, hat_color=1.)))
+    assert not np.array_equal(hit(42), hit(42, tune=-2.))
+    np.testing.assert_array_equal(hit(42, decay=1.8, tune=-3.), hit(42, kit=replace(KIT, decay=1.8, tune=-3.)))
+    assert len(hit(46, decay=2.)) == 2*len(hit(46))
+    for pitch in (36, 38, 45, 49, 51):
+        np.testing.assert_array_equal(hit(pitch, sr=8000), hit(pitch, kit=RockKit(), sr=8000))
+
+
+def test_closure_is_causal_does_not_restore_energy_and_handles_partial_pressure():
+    x = np.ones(1000)
+    y = damp_plate(x, 1000, 20, 1., [(0, 0.), (120, 1.), (220, .5), (320, 1.), (420, 0.)])
+    np.testing.assert_array_equal(y[:201], 1.)
+    assert y[400] == pytest.approx(np.exp(-.2*9))
+    assert y[500] == pytest.approx(np.exp(-.2*9-.1*36))
+    assert np.all(np.diff(y) <= 0.) and np.all(x == 1.)
+    assert damp_plate(x, 1000, 0, .8, [(0, .8), (100, 1.)]) is x
+
+
+@pytest.mark.parametrize('sound,gap', [('open_hat', 1.), ('hat', 0.), ('pedal_hat', 0.), ('kick', 1.)])
+def test_pedal_on_track_uses_actual_sound_and_absolute_sample_clock(monkeypatch, sound, gap):
+    # A second stick or pedal moves the plates even when intentionally silent.
+    monkeypatch.setattr(RockKit, 'voice', lambda self, v, ctx, rng: np.full(ctx.sr, float(v.vel)))
+    first = Note(60, .1, 1.).param(sound='open_hat')
+    stop = Note(46, .1, 0.).param(sound=sound)
+    part = place([(.25, first), (.75, stop)])
+    score = Song(Track('kit', KIT)(part), sample_rate=16000, bpm=60, tempo=[(0, 60), (.5, 120)]).compile()
+    ctx = RenderContext(16000, 60, offset=4000)
+    result = _render_voices(KIT, score.events, score.tempo_map(), ctx, 16000, 'kit', ctx.offset)
+    np.testing.assert_array_equal(result[:6001], 1.)
+    assert result[7600] == pytest.approx(np.exp(-3.6*(1.-gap)))
+
+
+def test_pedal_and_gap_round_trip_with_close_at_same_sample():
+    s = Song(Track('kit', KIT)(Note(42, .1).param(hat_openness=.55) | Note(44, .1).shift(.11)
+                               | Note(46, .1).shift(.11)), sample_rate=22050, bpm=60, loudness=None).compile()
+    result = render_score(s).audio
+    np.testing.assert_array_equal(result, render_score(Score.from_json(s.to_json())).audio)
+    assert np.max(abs(result[:, 17000:]), initial=0.) < 1e-6
+    assert len(hit(44, replace(KIT, decay=.01))) <= 44100*replace(KIT, decay=.01).release_time()
+
+
+@pytest.mark.parametrize('bad', [-1., 1.01, np.inf, np.nan, True, None, '1'])
+def test_bad_controls_rejected(bad):
+    with pytest.raises(ValueError):
+        replace(KIT, hat_color=bad)
+    with pytest.raises(ValueError):
+        hit(46, hat_openness=bad)
+
+
+def test_incompatible_controls_rejected():
+    with pytest.raises(ValueError):
+        hit(46, kit=RockKit(), hat_openness=.2)
+    for pitch in (36, 38, 44):
+        with pytest.raises(ValueError):
+            hit(pitch, hat_openness=.2)
+    with pytest.raises(ValueError):
+        RockKit(hat_color=1.)
+    with pytest.raises(ValueError):
+        RockKit(hat_model='unknown')

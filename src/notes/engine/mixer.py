@@ -26,7 +26,9 @@ from notes.engine.base import Instrument, RenderContext, Voice
 from notes.engine.bow_phrase import bow_phrases
 from notes.engine.dsp import db_to_gain, stable_seed
 from notes.engine.effects.spectral_guide import SpectralGuide
+from notes.engine.hi_hat import damp_plate, opening, pedal_motion
 from notes.engine.instruments.orchestral import BowedString
+from notes.engine.instruments.rock_drums import RockKit
 from notes.engine.instruments.strings import ElectricGuitar
 from notes.engine.loudness import limit, lufs, peak_db
 from notes.engine.registry import build_effect, build_instrument
@@ -85,6 +87,8 @@ def _render_voices(
     if isinstance(instrument, BowedString) and any(e.param('bow_group') is not None for e in events):
         events = bow_phrases(events, tempo)
     choke = instrument if choke_source is None else choke_source
+    plates = isinstance(instrument, RockKit) and instrument.hat_model == 'plates'
+    pedal = pedal_motion(events, tempo, ctx) if plates else ()
     cuts = _choke_cuts(choke.choke_groups(), events,
                        group_for=lambda event: choke.choke_group_for(event.pitch, dict(event.params)))
     seen: dict[tuple[Fraction, float], int] = {}
@@ -104,6 +108,8 @@ def _render_voices(
             params=dict(e.params),
         )
         wave = instrument.voice(voice, ctx, rng)
+        if plates:
+            wave = damp_plate(wave, ctx.sr, ctx.samples(start_s), opening(e.pitch, voice.params), pedal)
         expression = expression_curve(voice.params, len(wave), ctx.sr)
         if expression is not None:
             wave = wave*expression
