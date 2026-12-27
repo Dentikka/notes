@@ -1,0 +1,123 @@
+import json
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from notes import ElectricGuitar, Note, PedalDrive, SingleCoilGuitar, Song, Track
+from notes.engine import RenderContext, Voice, build_instrument, render_score
+from notes.engine.coil import OPEN, STIFFNESS, mode_parameters
+from notes.engine.instruments.single_coil import _PARAMS
+from notes.ir import Score
+
+
+def pluck(g, pitch=45, dur=.8, seed=13, vel=.75, sr=24000, **params):
+    v = Voice(440*2**((pitch-69)/12), pitch, dur, vel, params)
+    return g.voice(v, RenderContext(sr, 60), np.random.default_rng(seed))
+
+
+@pytest.mark.parametrize('rate', [8000, 22050, 44100, 48000, 96000])
+@pytest.mark.parametrize('pickup', ['neck', 'bridge', 'middle'])
+def test_sweep(rate, pickup):
+    g = SingleCoilGuitar(pickup=pickup)
+    for i, pitch in enumerate(OPEN):
+        for fret in (0, 12, 22):
+            y = pluck(g, pitch+fret, dur=.05, sr=rate, string=i+1, slide=-1., vibrato=.2)
+            assert len(y) == round(.05*rate)+round(.06*rate)
+            assert np.isfinite(y).all() and np.std(y) > .001
+            assert np.max(abs(y[-3:])) < .1
+
+
+def test_spread_and_fret_move_spectral_notch():
+    g = SingleCoilGuitar(pickup='neck', pitch_attack=0., polarization=0., pick_noise=0.)
+    # Near the open string quarter point the fourth mode is attenuated.
+    # An octave up the same position is close to the middle of the string.
+    def contrast(fret):
+        x = pluck(g, 45+fret, string=5)
+        spec = abs(np.fft.rfft(x[:4800]*np.hanning(4800)))
+        j = 22*2**(fret//12)
+        return spec[2*j]/spec[3*j], spec[4*j]/spec[3*j]
+
+    a, b = contrast(0), contrast(12)
+    assert a[0] > b[0]*2 and a[1] < 1.
+    assert not np.array_equal(pluck(g, 55, string=3), pluck(g, 55, string=4))
+
+
+def test_dispersion_is_in_tune_and_follows_string():
+    g = SingleCoilGuitar(pitch_attack=0., polarization=0., pick_noise=0.)
+    x = pluck(g, 55, dur=1., string=3)
+    f = 440*2**((55-69)/12)
+    spec = abs(np.fft.rfft(x[:24000], n=96000))
+    for k in (1, 2, 3, 5):
+        expected = f*k*np.sqrt((1+STIFFNESS[2]*k*k)/(1+STIFFNESS[2]))
+        pos = round(4*expected)
+        assert abs(np.argmax(spec[pos-12:pos+13])-12) <= 2
+
+
+def test_attack_and_sustain_are_independent():
+    g = SingleCoilGuitar(polarization=0.)
+    normal = pluck(g, dur=1.8)
+    softer = pluck(replace(g, attack_colour=0.), dur=1.8)
+    short = pluck(replace(g, sustain=.42), dur=1.8)
+    assert np.std(softer[:1000]) < np.std(normal[:1000])*.85
+    assert np.std(short[-8000:]) < np.std(normal[-8000:])*.6
+    np.testing.assert_allclose(softer[-8000:], normal[-8000:], atol=1e-8)
+    assert not pluck(g, vel=0.).any()
+    assert np.std(pluck(g, legato=True)[:1000]) < np.std(softer[:1000])
+
+
+def test_mode_power_and_losses_finite_for_the_entire_fretboard():
+    h = np.arange(1., 41.)
+    for index, note in enumerate(OPEN):
+        for coil in range(3):
+            r = 2.**(np.arange(25.)[:, None]/12.)
+            hz = 440.*2**((note-69)/12)*r
+            db, loss, lift, tau = mode_parameters(_PARAMS, index, coil, r, h, hz)
+            assert np.isfinite(db).all() and np.isfinite(loss).all()
+            assert np.all(np.diff(loss, axis=1) > 0) and np.min(loss) > 0 and np.min(lift) > 0 and tau > 0
+
+
+def test_pick_contact_and_seed():
+    g = SingleCoilGuitar()
+    a = pluck(g, pick_position=.095, pick_hardness=.5)
+    np.testing.assert_array_equal(a, pluck(replace(g, pick_position=.095, pick_hardness=.5)))
+    assert not np.array_equal(a, pluck(g))
+    assert not np.array_equal(a, pluck(g, seed=311, pick_position=.095, pick_hardness=.5))
+    assert not np.array_equal(pluck(g), pluck(g, bend=2., vibrato=.22))
+
+
+def test_existing_palm_contact_waveform():
+    g = SingleCoilGuitar()
+    ref = ElectricGuitar(amplified=False, fretting=True, level=.30, pickup_position=.06, pickup_width=.04)
+    params = dict(string=6, palm_mute=True, mute_decay=1.2, mute_loss_tilt=.18, mute_rise=.017)
+    np.testing.assert_array_equal(pluck(g, **params), pluck(ref, **params))
+
+
+def test_pedal_order_round_trip_and_repluck():
+    stage = PedalDrive.preset('overdrive')
+    g = SingleCoilGuitar(drive_stage=stage)
+    assert build_instrument(json.loads(json.dumps(g.to_spec()))) == g
+    assert g.inserts()[1] == stage
+    assert replace(g, amplified=False).inserts() == g.inserts()[:1]
+    assert g.choke_group_for(50, {'string': 5}) == g.choke_group_for(48, {'string': 5})
+    assert g.choke_group_for(50, {'string': 5}) != g.choke_group_for(50, {'string': 4})
+    assert replace(g, damp_replucks=False).choke_group_for(50, {'string': 5}) is None
+    phrase = Note(45, .45).param(string=5) | Note(52, .47).param(string=4).shift(.025)
+    score = Song(Track('power', g)(phrase), bpm=60, sample_rate=24000, seed=42).compile()
+    y = render_score(score).audio
+    np.testing.assert_array_equal(y, render_score(Score.from_json(score.to_json())).audio)
+    assert abs(y).max() > .1
+
+
+@pytest.mark.parametrize('kwargs', [dict(pickup='x'), dict(attack_colour=-.1), dict(polarization=2),
+                                    dict(sustain=0.), dict(pick_hardness=np.nan), dict(pick_position=0.),
+                                    dict(pickup_position=True), dict(level=np.inf), dict(drive_stage={'type': 'eq'})])
+def test_bad_controls(kwargs):
+    with pytest.raises(ValueError):
+        SingleCoilGuitar(**kwargs)
+
+
+@pytest.mark.parametrize('kwargs', [dict(string=True), dict(string=7), dict(stiffness=np.nan),
+                                    dict(pick_position=0), dict(mute_decay=1.), dict(pick_hardness=1.4)])
+def test_bad_note(kwargs):
+    with pytest.raises(ValueError):
+        pluck(SingleCoilGuitar(), **kwargs)

@@ -1,0 +1,174 @@
+"""Procedural single-coil electric guitar with a two-stage decay per mode."""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from notes.engine.articulation import _string_group, pitch_curve
+from notes.engine.base import Effect, Instrument, RenderContext, Voice
+from notes.engine.coil import OPEN, PICKUPS, STIFFNESS, mode_parameters
+from notes.engine.dsp import vel_gain
+from notes.engine.effects.pedal import PedalDrive
+from notes.engine.instruments.strings import ElectricGuitar, _gate, _pick_click, fret_scale
+from notes.engine.registry import register_instrument
+
+# Robust fit to 54 isolated, dry EGFxSet strokes. No sampled data or
+# measured phases. See tools/coil_fit.py for units and calibration.
+_PARAMS = np.array([
+    .064663, .150493, .243435, .002976, .158040, .000632, .963257, .034463, .154482,
+    .758061, .496319, .733039, .487321, .952559, 1.015474, -.224198, 6.007442,
+    11.443935, 7.54136, 6.453577, 3.154343, 3.389559, 4.156479,
+    .394206, .947619, 1.612566, 2.233155, 2.190866, 1.759789, .837199, 2.,
+    1.525975, 1.710799, 1.764162, .069322
+])
+_PARAMS.flags.writeable = False
+
+
+def _control(key, value, low, high):
+    if (isinstance(value, (bool, np.bool_)) or not isinstance(value, (float, int, np.floating, np.integer))
+            or not low <= value <= high):
+        raise ValueError(f'{key} must be finite in [{low}, {high}]')
+    return float(value)
+
+
+@register_instrument('single_coil_guitar')
+@dataclass(frozen=True, kw_only=True)
+class SingleCoilGuitar(Instrument):
+    """Fretted magnetic guitar with explicit pickup, pluck and decay geometry.
+
+    Specify string=1..6 (high to low) on notes to identify the fret.
+    Otherwise select the highest open string that can sound the pitch.
+    pick_position and pickup_position are fractions of open length from
+    the bridge. The default bridge coil is slanted. Positions are effective
+    acoustic parameters. pick_hardness controls relative upper-mode strength.
+    sustain scales the slow lifetimes, attack_colour scales the transient.
+    The existing steel waveguide handles palm mutes. The summed pickup path
+    uses the same amplifier or PedalDrive and cabinet as ElectricGuitar.
+    """
+    pickup: str = 'bridge'
+    pickup_position: float | None = None
+    pick_position: float | None = None
+    pick_hardness: float = .7
+    attack_colour: float = 1.
+    sustain: float = 1.
+    polarization: float = .19
+    pitch_attack: float = 5.
+    pick_noise: float = .38
+    release: float = .06
+    level: float = .30
+    amplified: bool = True
+    drive_stage: PedalDrive | Mapping[str, Any] | None = None
+    drive: float = .65
+    tone: float = .5
+    cabinet: str = 'greenback'
+    damp_replucks: bool = True
+
+    def _chain(self) -> ElectricGuitar:
+        return ElectricGuitar(pickup=self.pickup, amplified=self.amplified, drive_stage=self.drive_stage,
+                              drive=self.drive, tone=self.tone, cabinet=self.cabinet, pickup_q=.7,
+                              damp_replucks=self.damp_replucks)
+
+    def __post_init__(self):
+        if not isinstance(self.amplified, bool):
+            raise ValueError('amplified must be boolean')
+        object.__setattr__(self, 'drive_stage', self._chain().drive_stage)
+        for key in ('pickup_position', 'pick_position'):
+            if getattr(self, key) is not None:
+                object.__setattr__(self, key, _control(key, getattr(self, key), .01, .5))
+        for key, lo, hi in (('pick_hardness', 0., 1.), ('attack_colour', 0., 2.), ('sustain', .1, 5.),
+                            ('polarization', 0., .8), ('pitch_attack', 0., 60.), ('pick_noise', 0., 2.),
+                            ('release', .001, 3.), ('level', 0., 4.), ('drive', 0., 1.), ('tone', 0., 1.)):
+            object.__setattr__(self, key, _control(key, getattr(self, key), lo, hi))
+
+    def to_spec(self):
+        spec = super().to_spec()
+        if self.drive_stage is not None:
+            spec['drive_stage'] = self.drive_stage.to_spec()
+        return spec
+
+    def release_time(self):
+        return self.release
+
+    def choke_group_for(self, pitch, params):
+        return _string_group(params.get('string')) if self.damp_replucks else None
+
+    def inserts(self) -> tuple[Effect, ...]:
+        return self._chain().inserts()
+
+    def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
+        params = v.params
+        string = params.get('string', next((k+1 for k, note in enumerate(OPEN) if note <= v.pitch), 6))
+        if isinstance(string, bool) or not isinstance(string, int) or not 1 <= string <= 6:
+            raise ValueError('string must be an integer from 1 to 6')
+        i = string-1
+        scale = fret_scale(v.pitch, string)
+        pickup = PICKUPS.index(self.pickup)
+        pick = self.pick_position
+        if 'pick_position' in params:
+            pick = _control('pick_position', params['pick_position'], .01, .5)
+        hardness = _control('pick_hardness', params.get('pick_hardness', self.pick_hardness), 0., 1.)
+        if params.get('palm_mute', False):
+            # Preserve the calibrated palm contact controls on the waveguide.
+            pos = self.pickup_position or (.06, .17, .27)[pickup]
+            pos = min(.94*scale, pos)
+            width = min(.04, 1.8*min(pos, scale-pos))
+            muted = ElectricGuitar(amplified=False, pickup=self.pickup, pickup_width=width, pickup_position=pos,
+                                   fretting=True, level=self.level, release=self.release,
+                                   pick_position=pick or .15, brightness=hardness)
+            return muted.voice(v, ctx, rng)
+        if any(key in params for key in ('mute_loss_tilt', 'mute_rise', 'mute_decay', 'mute_brightness')):
+            raise ValueError('mute controls require palm_mute=True')
+        legato = bool(params.get('legato', False))
+        gate = ctx.samples(v.dur)
+        n = gate+ctx.samples(self.release)
+        t = np.arange(n)/ctx.sr
+        curve = pitch_curve(params, n, ctx.sr, vibrato_shape='push', rng=rng)
+        if curve is None:
+            curve = np.zeros(n)
+        if not legato:
+            curve += (.01*self.pitch_attack*v.vel)*np.exp(-t/.075)
+        ratio = np.exp2(curve/12.)
+        if not np.isfinite(ratio).all() or np.any(ratio <= 0):
+            raise ValueError('invalid pitch curve')
+        # Integrate frequency, leaving loss and contact time on the original clock.
+        phase = np.cumsum(ratio)*(2*np.pi*v.freq/ctx.sr)
+        b = STIFFNESS[i]/scale**2
+        if 'stiffness' in params:
+            b = _control('stiffness', params['stiffness'], 0., .01)
+        h = np.arange(1., 41.)
+        mode = h*np.sqrt((1.+b*h*h)/(1.+b))
+        db, slope, lift, tau = mode_parameters(_PARAMS, i, pickup, 1./scale, h, v.freq,
+                                               pick=pick, position=self.pickup_position)
+        touch = hardness-.7+.32*(v.vel-.75)-.28*legato
+        db += 5.5*touch*np.log2(h)
+        # Signs follow the two geometric combs. The small random release phase
+        # and a second vibration plane vary with the note seed.
+        magnet = self.pickup_position or (_PARAMS[pickup]+_PARAMS[3]*(i-2.5)*(pickup == 0))
+        point = pick or (_PARAMS[4]+_PARAMS[5]*(i-2.5))
+        signs = np.sin(np.pi*h*min(.965, magnet/scale))*np.sin(np.pi*h*min(.92, point/scale**_PARAMS[6]))
+        gain = np.copysign(10.**(db/20.), signs)
+        gain /= np.linalg.norm(gain)
+        lift *= self.attack_colour*(.23 if legato else 1.)
+        slow = slope/self.sustain
+        onset = np.exp(-t/tau)
+        y = np.zeros(n)
+        for k, m in enumerate(mode):
+            freq = v.freq*m
+            if freq > 12500. or abs(gain[k]) < 1e-5:
+                continue
+            # Smoothly drop partials as a bend carries them near Nyquist.
+            ceiling = np.clip((.47-freq*ratio/ctx.sr)/.07, 0., 1.)
+            theta = m*phase+rng.normal(0., .085)
+            wave = np.sin(theta)
+            if self.polarization:
+                detune = 2.**(rng.uniform(-1.6, 1.6)/1200.)
+                wave += self.polarization*np.sin(theta*detune+rng.uniform(-np.pi, np.pi))
+            envelope = np.exp((np.log(10.)/20.)*(lift[k]*onset-slow[k]*t))
+            y += gain[k]*wave*envelope*ceiling
+        y *= 1.72*(.69 if legato else 1.)
+        if not legato and self.pick_noise:
+            y += self.pick_noise*_pick_click(n, ctx.sr, rng)
+        return self.level*vel_gain(v.vel)*y*_gate(gate, n, ctx.sr, self.release)
