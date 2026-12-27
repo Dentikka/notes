@@ -1,0 +1,260 @@
+"""Calibrated open cello response for the existing additive bow model.
+
+Good-sounds cello open strings, pack 4, Neumann, CC BY 4.0. See
+tools/cello_contact_audit.py. Rows 1-4 are the intercepts for A, D, G,
+C. Rows 5-7 are slopes for dynamics, contact position and speed. Only
+log-level corrections in dB. No sampled waves, phases or impulses.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+HARMONICS = np.r_[np.arange(1.0, 21.0), 23.0, 31.0, 42.0, 55.0, 70.0]
+COEFFICIENTS = np.array(
+    [
+        [
+            -21.574,
+            -10.017,
+            -6.539,
+            -18.345,
+            -13.509,
+            -21.404,
+            5.139,
+            -7.095,
+            6.935,
+            4.553,
+            -2.182,
+            0.337,
+            -5.829,
+            -5.305,
+            1.842,
+            -4.047,
+            1.264,
+            -1.833,
+            -4.805,
+            -3.945,
+            -1.713,
+            -3.616,
+            0.612,
+            0.000,
+            0.000,
+        ],
+        [
+            -6.771,
+            -5.340,
+            -1.251,
+            -6.990,
+            -12.035,
+            -9.143,
+            -9.127,
+            -18.001,
+            -16.357,
+            4.116,
+            1.215,
+            -9.371,
+            3.238,
+            9.318,
+            4.945,
+            4.538,
+            -0.888,
+            -0.258,
+            -0.868,
+            -3.058,
+            -2.930,
+            -2.646,
+            -0.869,
+            4.916,
+            0.000,
+        ],
+        [
+            3.351,
+            -14.179,
+            -1.474,
+            1.984,
+            -21.722,
+            0.143,
+            -15.219,
+            1.543,
+            -7.094,
+            -1.704,
+            -7.517,
+            -12.832,
+            -2.830,
+            -7.274,
+            7.025,
+            2.662,
+            5.034,
+            -12.155,
+            -2.933,
+            7.100,
+            9.164,
+            3.888,
+            1.697,
+            2.123,
+            8.458,
+        ],
+        [
+            -24.071,
+            -7.150,
+            -12.779,
+            -0.342,
+            9.548,
+            0.860,
+            -12.498,
+            0.499,
+            6.599,
+            -7.170,
+            -7.146,
+            4.049,
+            -21.110,
+            -2.045,
+            -5.647,
+            -7.796,
+            -18.052,
+            -9.402,
+            -13.588,
+            -8.188,
+            6.284,
+            10.852,
+            12.250,
+            8.743,
+            11.974,
+        ],
+        [
+            -0.549,
+            -0.964,
+            -0.598,
+            -0.865,
+            -0.459,
+            -1.111,
+            0.239,
+            -0.390,
+            -0.336,
+            -0.077,
+            0.894,
+            -0.197,
+            1.446,
+            0.360,
+            0.833,
+            0.376,
+            1.079,
+            0.685,
+            2.205,
+            0.951,
+            0.924,
+            0.567,
+            0.573,
+            -0.335,
+            -0.677,
+        ],
+        [
+            1.557,
+            3.073,
+            2.015,
+            2.463,
+            2.209,
+            2.470,
+            3.211,
+            2.374,
+            3.410,
+            3.491,
+            2.514,
+            3.142,
+            3.687,
+            3.849,
+            2.875,
+            3.749,
+            2.559,
+            2.334,
+            3.455,
+            2.852,
+            3.331,
+            3.272,
+            3.564,
+            3.902,
+            3.878,
+        ],
+        [
+            3.179,
+            4.068,
+            3.022,
+            3.805,
+            3.146,
+            3.186,
+            3.028,
+            2.902,
+            1.987,
+            3.091,
+            2.296,
+            3.255,
+            3.702,
+            2.746,
+            2.571,
+            2.386,
+            3.865,
+            2.220,
+            2.710,
+            3.394,
+            2.791,
+            2.089,
+            1.716,
+            1.383,
+            2.331,
+        ],
+    ]
+)
+COEFFICIENTS.flags.writeable = False
+HARMONICS.flags.writeable = False
+
+
+def response_table(position, speed):
+    """Expand four modal anchors into standard bow_response rows."""
+    for name, value in [("bow_position", position), ("bow_speed", speed)]:
+        if (
+            isinstance(value, (bool, np.bool_))
+            or not isinstance(value, (int, float, np.integer, np.floating))
+            or not -1.0 <= value <= 1.0
+        ):
+            raise ValueError(f"{name} must be finite in [-1,1]")
+    table = []
+    for j, key in enumerate((57.0, 50.0, 43.0, 36.0)):
+        center = COEFFICIENTS[j] + position * COEFFICIENTS[5] + speed * COEFFICIENTS[6]
+        for k, velocity in enumerate((0.5, 0.65, 0.8)):
+            curve = center + (k - 1) * COEFFICIENTS[4]
+            values = np.interp(np.arange(1.0, 81.0), HARMONICS, curve)
+            table.append((key, velocity, *map(float, np.round(np.clip(values + 4.0, -24.0, 24.0), 4))))
+    return tuple(sorted(table))
+
+
+# Stopped notes: broad response in log Hz, plus a shared slope over
+# harmonic order. Good-sounds pack 22, excluding all open pitches.
+BODY_HZ = (63, 74, 89, 101, 119, 145, 170, 196, 224, 255, 293, 335, 385, 445, 515, 600, 700,
+           810, 940, 1100, 1300, 1500, 1770, 2080, 2450, 2900, 3500, 4200, 5100, 6400, 8000)
+ORDER = (1, 2, 3, 5, 8, 12, 18, 26, 40, 60, 80)
+STOPPED = (
+
+    -1.591, -2.941, 3.083, 1.496, 3.252, 3.762, 0.955, -1.457, 0.277, -4.207,
+    2.110, 2.103, 2.023, -0.966, -2.914, -0.990, -2.454, -1.314, -6.263, -9.834,
+    -5.026, 2.733, 1.802, 4.533, 2.527, 0.998, -0.273, 2.513, 1.229, 3.789,
+    1.046, -4.104, -0.132, -0.353, 1.094, 0.846, -0.460, 1.056, 1.381, 0.634,
+    0.038, 0.000,
+)
+
+
+def stopped_table():
+    """Apply the frequency response without altering nominal harmonic power."""
+    keys = np.arange(36., 70.)
+    h = np.arange(1., 81.)
+    f = 440.*np.exp2((keys[:, None]-69.)/12.)*h
+    shape = np.interp(np.log2(f), np.log2(BODY_HZ), STOPPED[:len(BODY_HZ)])
+    shape += np.interp(np.log2(h), np.log2(ORDER), STOPPED[len(BODY_HZ):])
+    shape = np.clip(shape, -14., 14.)
+    # Normalize at the fitted mf setting of BowedString. The common
+    # pressure and expression controls are still applied during synthesis.
+    body = .35+sum(g/(1.+((f-f0/2.2)/(w/2.2))**2)
+                   for f0,w,g in ((460,100,.9),(550,90,.7),(2400,700,1.8)))
+    power = (body*np.exp(-(h-1.)/(8+30*.55*.65))/h)**2
+    change = 10.*np.log10((power*10.**(shape/10.)).sum(1)/power.sum(1))
+    adjustment = np.clip(shape-change[:,None], -18., 18.)
+    return tuple((float(key), .65, *map(float, row)) for key,row in zip(keys, adjustment, strict=True))

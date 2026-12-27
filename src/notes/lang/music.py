@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
-from notes.ir.dynamics import bow_dynamics_points
+from notes.ir.dynamics import bow_dynamics_points, bow_turn_controls
 from notes.lang.theory import parse_pitch
 
 if TYPE_CHECKING:
@@ -248,6 +248,25 @@ class Music:
             return self.param(bow_group=group, bow_transition=float(transition),
                               bow_dip_db=float(dip_db), bow_dip_time=float(dip_time))
         return self.param(bow_group=group, bow_transition=float(transition))
+
+    def rebow(self, group: str = 'bow', *, brake: float = .115, recovery: float = .115,
+              residual_db: float = -15., pause: float = 0.) -> Music:
+        """Reverse a continuous violin or cello bow at tagged note onsets.
+
+        Use on a sequence for alternating strokes or on selected incoming
+        notes within a slur of the same group. A rest or new group starts
+        a fresh stroke. Even identical pitches get a bow change. Brake
+        and recovery times in seconds are shortened to fit fast notes.
+        residual_db sets the remaining vibration at zero speed. An optional
+        pause in seconds holds the bow still around the boundary while
+        the remaining vibration dies away, without shifting later notes.
+        Pitch changes use up to 10 ms and replace the slur dip at a turn.
+        The whole connected phrase retains one vibrato and dynamics clock.
+        """
+        if not isinstance(group, str) or not group:
+            raise ValueError('bow group must be a nonempty string')
+        controls = bow_turn_controls((brake, recovery, residual_db, pause))
+        return self.param(bow_group=group, bow_turn=controls)
 
     def param(self, **params: Any) -> Music:
         """Attach per-note parameters for the instrument (e.g. palm_mute=True); inner values win."""
