@@ -30,6 +30,7 @@ from notes.ears.pick_timing import PalmStop, PickTime, palm_stop, pick_onsets
 from notes.ears.polyphonic import TemplateTrack, notes_from_templates, template_track
 from notes.ears.shared_lines import LineShare, SharedLines, find_shared_lines
 from notes.ears.spectral import spectral_profile
+from notes.ears.steel_motion import PluckMotion, pluck_motion
 from notes.ears.texture import (
     InterharmonicEnergy,
     RoughnessEstimate,
@@ -55,11 +56,13 @@ __all__ = [
     "drive_response",
     "ChordBalance",
     "PickGesture",
+    "PluckMotion",
     "PalmStop",
     "PickTime",
     "palm_stop",
     "pick_onsets",
     "pick_gesture",
+    "pluck_motion",
     "BandPeakTrajectory",
     "AestheticsEar",
     "Ear",
