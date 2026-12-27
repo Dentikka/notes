@@ -28,23 +28,47 @@ PEAKS = (
 )
 
 
-def response(hz, tone):
+# P2 small practice combo and close microphone. Estimated independently
+# from isolated tones via tools/neck_cabinet_audit.py. Only magnitudes
+# above the coherence threshold were used, never a measured phase or IR.
+PRACTICE_GAIN, PRACTICE_BASS, PRACTICE_CUTOFF = -1.34545, 83.68496, 3230.28217
+PRACTICE_PEAKS = (
+    (108.76004, 6.27511, 2.46788), (133.89197, 2.42316, 3.28576), (193.09653, .86912, 1.16039),
+    (267.8988, .55, .38815), (332.82603, 1.68102, -2.63903), (438.87384, .55, 1.40229),
+    (682.65, 3.39319, 1.14146), (907.98, 3.10726, -2.58163), (1043.11012, 10.85805, 3.06434),
+    (1242.68195, 14., -2.75142), (1534.50566, 10.57431, -8.02692), (2020.43488, 3.64137, -6.59457),
+    (2634.59752, 9.98475, 1.91017), (3259.50078, 8.98115, 10.),
+)
+
+
+def response(hz, tone, *, practice=False):
     """Keep centres and bandwidths fixed in Hz across rendering rates."""
     fs = 48000
-    sections = [np.r_[*biquad('highpass', BASS, fs, .75)]]
-    sections.extend(np.r_[*biquad('lowpass', CUTOFF, fs, q)] for q in (.51764, .70711, 1.93185))
-    sections.extend(np.r_[*biquad('peak', f, fs, q, g)] for f, q, g in PEAKS)
+    if practice:
+        gain, bass, cut, peaks = PRACTICE_GAIN, PRACTICE_BASS, PRACTICE_CUTOFF, PRACTICE_PEAKS
+        q_bass, poles = .78, (.5412, 1.3066)
+    else:
+        gain, bass, cut, peaks = GAIN, BASS, CUTOFF, PEAKS
+        q_bass, poles = .75, (.51764, .70711, 1.93185)
+    sections = [np.r_[*biquad('highpass', bass, fs, q_bass)]]
+    sections.extend(np.r_[*biquad('lowpass', cut, fs, q)] for q in poles)
+    sections.extend(np.r_[*biquad('peak', f, fs, q, g)] for f, q, g in peaks)
     sections.append(np.r_[*biquad('highshelf', 2430., fs, .7, 15.*(tone-.5))])
     spectrum = sosfreqz(sections, worN=np.minimum(hz, fs/2), fs=fs)[1]
-    return np.maximum(1e-7, 10.**(GAIN/20.)*abs(spectrum))
+    return np.maximum(1e-7, 10.**(gain/20.)*abs(spectrum))
+
+
+def combo_tail(practice: bool) -> float:
+    # The 109 Hz resonance in the practice combo rings longer.
+    return .135 if practice else .065
 
 
 @lru_cache(maxsize=12)
-def combo_ir(sr: int, tone: float, room: float) -> np.ndarray:
+def combo_ir(sr: int, tone: float, room: float, *, practice: bool = False) -> np.ndarray:
     """Generate minimum phase from the analytic curve. No stored impulse."""
     size = 1 << (max(4096, round(.4*sr))-1).bit_length()
     f = np.fft.rfftfreq(size, 1./sr)
-    raw = _minimum_phase(response(f, tone))[:round(.065*sr)]
+    raw = _minimum_phase(response(f, tone, practice=practice))[:round(combo_tail(practice)*sr)]
     raw[-round(.012*sr):] *= np.linspace(1., 0., round(.012*sr))**2
     out = raw.copy()
     # Optional extra short early reflections. Use room=0 for calibration.
