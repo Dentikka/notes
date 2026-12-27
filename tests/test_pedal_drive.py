@@ -1,0 +1,79 @@
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from notes import Cabinet, ElectricGuitar, GuitarAmp, Note, PedalDrive, Song, Track
+from notes.engine import RenderContext, build_effect, build_instrument, render_score
+from notes.engine.mixer import _render_track, _render_voices
+from notes.ir import Score
+
+
+@pytest.mark.parametrize('rate', [8000, 22050, 44100, 48000, 96000])
+def test_silence_channel_independence_and_odd_lengths(rate):
+    effect = PedalDrive(bias=.55, gain_db=53.)
+    ctx = RenderContext(rate, 90)
+    left = np.random.default_rng(42).normal(size=3017)
+    x = np.stack([left, left*0])
+    before = x.copy()
+    y = effect.process(x, ctx)
+    np.testing.assert_array_equal(x, before)
+    np.testing.assert_array_equal(y[0], effect.process(x[:1], ctx)[0])
+    np.testing.assert_array_equal(y[1], np.zeros_like(left))
+    assert y.shape == x.shape and np.isfinite(y).all()
+    assert effect.process(x[:, :0], ctx).shape == (2, 0)
+    assert effect.process(x[:, :1], ctx).shape == (2, 1)
+
+
+def test_gain_structure_and_dc_rejection():
+    ctx = RenderContext(48000, 60)
+    t = np.arange(ctx.sr)/ctx.sr
+    x = .18*np.sin(2*np.pi*377*t)[None]
+    effect = PedalDrive(direct=0., bias=0., compression=1.)
+    y = effect.process(x, ctx)
+    np.testing.assert_allclose(replace(effect, trim_db=-14.).process(x, ctx), y*10**(.3), atol=1e-12)
+    np.testing.assert_allclose(effect.process(-x, ctx), -y, atol=1e-12)
+    assert not np.allclose(replace(effect, gain_db=48.).process(x, ctx), y)
+    assert not np.allclose(replace(effect, bias=.3).process(-x, ctx), -y)
+    dc = effect.process(np.ones_like(x), ctx)
+    assert np.max(abs(dc[:, ctx.sr//2:-100])) < 1e-8
+
+
+def test_clipper_antialiasing_removes_folded_fifth():
+    sr = 48000
+    t = np.arange(sr)/sr
+    x = np.sin(2*np.pi*5300*t)
+    stage = PedalDrive(compression=1., gain_db=36., bias=0.)
+    # 5 * 5300Hz folds to 21.5 kHz at base rate.
+    powers = [abs(np.fft.rfft(stage._clip(x, factor)*np.hanning(sr)))[21500] for factor in (1, 4)]
+    assert powers[1] < .15*powers[0]
+
+
+def test_stage_is_after_combined_pickup_and_before_cabinet():
+    effect = PedalDrive(gain_db=39., compression=.67)
+    inst = ElectricGuitar(drive_stage=effect, damp_replucks=True)
+    part = (Note(40, .65).param(string=6) | Note(47, .63).param(string=5).shift(.02)).shift(.25)
+    score = Song(Track('power', inst)(part), sample_rate=44100, bpm=60, seed=17, loudness=None).compile()
+    offset, result, _ = _render_track(score, 'power')
+    ctx = RenderContext(44100, 60, seed=17, offset=offset)
+    pickup, drive, cab = inst.inserts()
+    assert drive is effect and isinstance(cab, Cabinet)
+    assert replace(inst, amplified=False).inserts() == (pickup,)
+    assert isinstance(replace(inst, drive_stage=None).inserts()[1], GuitarAmp)
+    x = _render_voices(inst, score.events, score.tempo_map(), ctx, result.shape[1], 'power', offset)
+    expected = cab.process(effect.process(pickup.process(x[None], ctx), ctx), ctx)
+    np.testing.assert_allclose(result[0], expected[0]/np.sqrt(2.), atol=1e-7)
+    np.testing.assert_array_equal(result, _render_track(Score.from_json(score.to_json()), 'power')[1])
+    assert inst == build_instrument(inst.to_spec())
+    assert effect == build_effect(effect.to_spec())
+    old = score.to_dict()
+    old['tracks'][0]['instrument'].pop('drive_stage')
+    assert not np.array_equal(render_score(score).audio, render_score(Score.from_dict(old)).audio)
+
+
+@pytest.mark.parametrize('kwargs', [dict(compression=True), dict(gain_db=np.nan), dict(direct=-.01),
+                                     dict(tight_hz=0), dict(cutoff_hz=np.inf), dict(presence_db=22), dict(bias=None)])
+def test_bad_controls_rejected(kwargs):
+    with pytest.raises(ValueError):
+        PedalDrive(**kwargs)
+    with pytest.raises(ValueError, match='drive_stage'):
+        ElectricGuitar(drive_stage=GuitarAmp().to_spec())

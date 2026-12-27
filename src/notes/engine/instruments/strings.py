@@ -14,6 +14,7 @@ from notes.engine.base import Effect, Instrument, RenderContext, Voice
 from notes.engine.bass import STYLES, contact_tone, excitation, length_ratio, technique
 from notes.engine.bass import attack as bass_attack
 from notes.engine.dsp import adsr, delay, filt, karplus_strong, vel_gain
+from notes.engine.effects.pedal import PedalDrive
 from notes.engine.effects.spectral_guide import SpectralGuide
 from notes.engine.effects.tone import EQ, Cabinet, Drive, Filter, GuitarAmp
 from notes.engine.registry import build_effect, register_instrument
@@ -200,6 +201,10 @@ class ElectricGuitar(Instrument):
     otherwise they are the same fractions for every note.
 
     ``amplified=False`` bypasses the amp and cabinet for a direct pickup signal.
+    ``drive_stage=PedalDrive(...)`` optionally replaces the stock GuitarAmp,
+    operating on the summed pickup output before the cabinet. In this mode
+    the pedal supplies its own gain and tone controls. The instrument's
+    tone still controls the cabinet and amplified=False bypasses both stages.
     ``pickup_guide`` optionally shapes the summed pickup signal using a silent
     direct SpectralBank before the shared nonlinear amplifier. Track effects
     still operate after the cabinet. With ``damp_replucks=True`` a later note
@@ -270,6 +275,7 @@ class ElectricGuitar(Instrument):
     tone: float = 0.5
     cabinet: str = "greenback"
     amplified: bool = True
+    drive_stage: PedalDrive | Mapping[str, Any] | None = None
     pickup_guide: SpectralGuide | Mapping[str, Any] | None = None
     guide_muted: bool = True
     damp_replucks: bool = False
@@ -311,6 +317,12 @@ class ElectricGuitar(Instrument):
     def __post_init__(self) -> None:
         if not isinstance(self.damp_replucks, bool):
             raise ValueError("damp_replucks must be boolean")
+        if isinstance(self.drive_stage, Mapping):
+            if self.drive_stage.get("type") != "pedal_drive":
+                raise ValueError("drive_stage needs a pedal_drive spec")
+            object.__setattr__(self, "drive_stage", build_effect(self.drive_stage))
+        if self.drive_stage is not None and not isinstance(self.drive_stage, PedalDrive):
+            raise ValueError("drive_stage needs a PedalDrive")
         if not isinstance(self.guide_muted, bool):
             raise ValueError("guide_muted must be boolean")
         _bounded_control("mute_loss_tilt", self.mute_loss_tilt, .95)
@@ -364,6 +376,8 @@ class ElectricGuitar(Instrument):
 
     def to_spec(self):
         spec = super().to_spec()
+        if self.drive_stage is not None:
+            spec["drive_stage"] = self.drive_stage.to_spec()
         if self.pickup_guide is not None:
             spec["pickup_guide"] = self.pickup_guide.to_spec()
         return spec
@@ -381,7 +395,7 @@ class ElectricGuitar(Instrument):
         if not self.amplified:
             return direct
         return direct + (
-            GuitarAmp(drive=self.drive, tone=self.tone),
+            self.drive_stage if self.drive_stage is not None else GuitarAmp(drive=self.drive, tone=self.tone),
             Cabinet(tone=self.tone, model=self.cabinet),
         )
 
