@@ -26,6 +26,7 @@ def attack_locations(y):
     if peak < 1.0e-14:
         return []
     found = []
+    fallback = None
     for i in np.flatnonzero(p >= 0.085 * peak):
         if found and i - found[-1] < 36:
             continue
@@ -34,9 +35,18 @@ def attack_locations(y):
         # The previous note may be present, but require a new 12 dB rise.
         before = np.mean(p[max(0, i - 12) : i - 1]) if i > 1 else 0.0
         section = np.mean(p[i : i + 7])
-        if section < max(16.0 * before, 0.032 * peak) or np.mean(p[i + 3 : i + 12]) < 0.009 * peak:
+        if section < 0.032 * peak or np.mean(p[i + 3 : i + 12]) < 0.009 * peak:
+            continue
+        if section < 16.0 * before:
+            # A previous string can still be ringing at the start of the
+            # file. Allow an 8 dB entry only in the absence of a strong
+            # attack anywhere. Never count that fallback as a second note.
+            if fallback is None and section >= 6.31 * before:
+                fallback = int(i)
             continue
         found.append(int(i))
+    if not found and fallback is not None:
+        return [fallback * hop]
     return [i * hop for i in found]
 
 

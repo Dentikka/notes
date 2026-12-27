@@ -33,3 +33,15 @@ def test_lone_click_and_quiet_tail_are_not_new_strikes(label_tool):
     assert label_tool["scan"](np.zeros(sr), 43) == []
     with pytest.raises(ValueError, match="repeated"):
         label_tool["survey"]([dict(sha256="a")] * 2)
+
+
+def test_sustained_entry_over_background_only_used_as_fallback(label_tool):
+    p = np.full(44100, 0.18)
+    p[8820:17640] = 0.5
+    find = label_tool["attack_locations"]
+    # A quiet lead-in below the trigger avoids declaring an onset at zero.
+    p[17640:] = 0.0
+    p[8820:9261] = 0.69
+    assert find(p) == [8820]
+    p[26460:35280] = 1.0
+    assert find(p) == [26460]
