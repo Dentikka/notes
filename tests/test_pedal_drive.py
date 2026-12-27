@@ -1,3 +1,4 @@
+import hashlib
 import runpy
 from dataclasses import replace
 from pathlib import Path
@@ -5,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from notes import Cabinet, ElectricGuitar, GuitarAmp, Note, PedalDrive, Song, Track
-from notes.engine import RenderContext, build_effect, build_instrument, render_score
+from notes.engine import RenderContext, build_effect, build_instrument, render_score, write_wav
 from notes.engine.mixer import _render_track, _render_voices
 from notes.ir import Score
 
@@ -93,3 +94,19 @@ def test_pedal_fit_preserves_relative_levels_and_prevents_reuse(tmp_path):
     with pytest.raises(ValueError, match='training'):
         tools['evaluate']([{'Clean': {'sha256': 'seen'}}],
                           {'effect': 'RAT', 'wet_hashes': [], 'dry_hashes': ['seen']}, tmp_path/'scores.json')
+
+
+def test_pedal_reference_duration_covers_analysis_without_warping(tmp_path):
+    tools = runpy.run_path(str(Path(__file__).parents[1]/'tools'/'pedal_audit.py'))
+    path = tmp_path/'clip.wav'
+    for count in (238253, 240297, 120000):
+        x = np.zeros(count)
+        x[173] = .7
+        write_wav(path, x, 48000, bits=24)
+        entry = dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+        if count < 3*48000:
+            with pytest.raises(ValueError):
+                tools['audio'](entry)
+        else:
+            y = tools['audio'](entry)
+            assert len(y) == count and np.argmax(y) == 173

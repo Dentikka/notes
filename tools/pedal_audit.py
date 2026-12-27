@@ -42,8 +42,11 @@ def audio(entry):
     if hashlib.sha256(path.read_bytes()).hexdigest() != entry['sha256']:
         raise ValueError(f'wrong input hash for {path.name}')
     x, sr = read_wav(path)
-    if sr != SR or x.shape != (1, 5*SR) or not np.isfinite(x).all() or abs(x).max() < 1e-6:
-        raise ValueError(f'expected a non-silent 5 s mono note at 48 kHz: {path.name}')
+    # Native dry files differ slightly at the trailing boundary. All windows
+    # end by 3 seconds. Keep filter context beyond that, without resampling
+    # or shifting any strike.
+    if sr != SR or x.shape[0] != 1 or x.shape[1] < 3.1*SR or not np.isfinite(x).all() or abs(x).max() < 1e-6:
+        raise ValueError(f'expected at least 3.1 s of non-silent mono at 48 kHz: {path.name}')
     return x[0]
 
 
