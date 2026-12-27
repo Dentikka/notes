@@ -49,6 +49,7 @@ from notes.engine import (
     SpectralGuide,
     SpectralProfile,
     SpectralTone,
+    SteelGuitar,
     Synth,
     SynthGuitar,
     Violin,
@@ -85,6 +86,7 @@ from notes.lang import (
     place,
     stack,
     steps,
+    strum,
     triplet,
     voice_lead,
 )
@@ -130,6 +132,7 @@ __all__ = [
     "Pluck",
     "RockKit",
     "SingleCoilGuitar",
+    "SteelGuitar",
     "Q",
     "RenderResult",
     "Rest",
@@ -164,6 +167,7 @@ __all__ = [
     "render_score",
     "stack",
     "steps",
+    "strum",
     "triplet",
     "voice_lead",
 ]

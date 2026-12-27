@@ -22,7 +22,7 @@ from notes.lang.music import (
     stack,
     triplet,
 )
-from notes.lang.notation import chord, chords, euclid, hit, melody, steps
+from notes.lang.notation import chord, chords, euclid, hit, melody, steps, strum
 from notes.lang.song import Song, Track
 from notes.lang.theory import Key, chord_pitches, midi_to_hz, parse_pitch, pitch_name, voice_lead
 
@@ -55,6 +55,7 @@ __all__ = [
     "place",
     "stack",
     "steps",
+    "strum",
     "triplet",
     "voice_lead",
 ]
