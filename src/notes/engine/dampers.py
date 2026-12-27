@@ -142,12 +142,12 @@ _PROFILE = (
 )
 
 
-def graded_curves(motion, pitch, sr, limit, release):
+def graded_curves(motion, pitch, sr, limit, release, *, preparation=0.):
     """Independent post-contact gains for the fundamental and overtone group."""
     motion = _motion(motion)
     fast, slow, share, lag, rate_change, mix_change = (np.interp(pitch, _KEYS, a) for a in _PROFILE)
     scale = .18/release
-    delay = lag*.001*(1.-motion[0][1])**2
+    delay = lag*.001*(1.-motion[0][1])**2*(1.-preparation)
     budget = .012+65./(min(fast, slow)*scale*min(1., 1.+rate_change))
     active = np.maximum(0., _exposure(motion, sr, limit, budget, delay)-delay)
     contact = scale*(active+.012*np.expm1(-active/.012))
@@ -160,7 +160,9 @@ def graded_curves(motion, pitch, sr, limit, release):
 
 def render_graded(render_key, v, ctx, rng, *, limit, release):
     """Damp string modes but let the independently excited board decay naturally."""
-    low, high = graded_curves(v.damper_motion, v.pitch, ctx.sr, limit, release)
+    strike = getattr(v, 'strike', None)
+    early = strike.preparation if strike is not None else 0.
+    low, high = graded_curves(v.damper_motion, v.pitch, ctx.sr, limit, release, preparation=early)
     gate = ctx.samples(v.dur)
     n = gate+len(low)
     extended = replace(v, dur=n/ctx.sr, damper_motion=())

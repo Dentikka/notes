@@ -25,6 +25,8 @@ from notes.engine.dsp import adsr, biquad, filt, vel_gain
 from notes.engine.hammer import _radiation_loss_scale, _upper_controls
 from notes.engine.piano_impact import _impact_controls, impact_duration, piano_impact
 from notes.engine.registry import register_instrument
+from notes.engine.restrike import PianoVoice
+from notes.engine.restrike import strength as restrike_strength
 from notes.engine.sympathetic import validate_resonance
 from notes.ir.dynamics import bow_dynamics_points
 
@@ -140,6 +142,10 @@ class Piano(Instrument):
     lifts the damper on its residual vibration, including with no pedal.
     key_return (0..3, also per note) adds a separate mechanical return
     at physical key-up, including under pedal and on undamped treble keys.
+    With graded dampers, restrike (0..1) feeds the remaining modal motion
+    of that key back into the next hammer contact on its track.
+    repetition_damping (0..1) shortens the damper lag during a quick return
+    to the same key. Physical gate and controller times remain unchanged.
     brightness controls hammer hardness, detune is unison spread in cents.
     model="soundboard" enables hammer-position coloration and two-stage decay;
     model="hammer" integrates a nonlinear felt contact exciting string modes.
@@ -208,6 +214,8 @@ class Piano(Instrument):
     impact_delay: float = 0.0
     damper_model: str = 'legacy'
     repeat_lift: bool = False
+    restrike: float = 0.
+    repetition_damping: float = 0.
     key_return: float = 0.
     undamped_from: int | None = None
     ring_method: str = 'direct'
@@ -244,6 +252,10 @@ class Piano(Instrument):
             spec.pop('grand_body')
         if not self.repeat_lift:
             spec.pop('repeat_lift')
+        if not self.restrike:
+            spec.pop('restrike')
+        if not self.repetition_damping:
+            spec.pop('repetition_damping')
         if not self.key_return:
             spec.pop('key_return')
         return spec
@@ -269,6 +281,10 @@ class Piano(Instrument):
         if not isinstance(self.repeat_lift, bool):
             raise ValueError('repeat_lift must be boolean')
         object.__setattr__(self, 'key_return', key_return.control(self.key_return))
+        object.__setattr__(self, 'restrike', restrike_strength(self.restrike))
+        object.__setattr__(self, 'repetition_damping', restrike_strength(self.repetition_damping, 'repetition_damping'))
+        if (self.restrike or self.repetition_damping) and self.damper_model != 'graded':
+            raise ValueError('restrike and repetition_damping require graded dampers')
         if self.undamped_from is not None and (
                 type(self.undamped_from) is not int or not 0 <= self.undamped_from <= 127):
             raise ValueError('undamped_from must be a MIDI key or None')
@@ -441,6 +457,8 @@ class Piano(Instrument):
             readout_options = {'partial_gain_points': points} if points else {}
             if damping is not None:
                 readout_options['_damping'] = damping
+            if self.restrike and isinstance(v, PianoVoice):
+                readout_options['_strike'] = v.strike
             if strings is not None:
                 readout_options['unison_strings'] = strings
             if 'hammer_speed' in v.params:

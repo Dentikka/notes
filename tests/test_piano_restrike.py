@@ -1,0 +1,157 @@
+from dataclasses import replace
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from notes import Note, Piano, Song, Track, place
+from notes.engine import RenderContext, build_instrument
+from notes.engine.dampers import graded_curves
+from notes.engine.grand import action
+from notes.engine.hammer import _felt_force, struck_string
+from notes.engine.mixer import _render_track
+from notes.engine.restrike import PianoVoice, Strike, strikes
+from notes.ir import Score
+
+RATE = 16000
+CLOCK = SimpleNamespace(seconds=float)
+SOURCE = Piano.grand(register_model="balanced", damper_model="graded", sustain=0.66)
+LIVE = replace(SOURCE, restrike=1.0, repetition_damping=1.0)
+
+
+def score(p, notes, marks=()):
+    return Song(
+        Track("p", p, sustain_pedal=marks)(place(notes)),
+        tempo=[(0, 60), (0.2, 120)],
+        loudness=None,
+        sample_rate=RATE,
+        seed=211,
+    ).compile()
+
+
+def stem(s):
+    return _render_track(s, "p")[1]
+
+
+def test_note_and_track_controls_preserve_midi_and_solo():
+    notes = [(0, Note(69, 0.13, 0.69)), (0.25, Note(69, 0.16, 0.64))]
+    ref = score(SOURCE, notes)
+    live = score(LIVE, notes)
+    assert "restrike" not in SOURCE.to_spec() and "repetition_damping" not in SOURCE.to_spec()
+    assert build_instrument(LIVE.to_spec()) == LIVE
+    assert ref.events == live.events
+    a, b = stem(ref), stem(live)
+    # First key release, first hammer influence and tempo change are distinct.
+    np.testing.assert_array_equal(a[:, :2080], b[:, :2080])
+    assert np.std(a[:, 2350:3420]) > np.std(b[:, 2350:3420])
+    np.testing.assert_array_equal(b, stem(Score.from_json(live.to_json())))
+    for events in [notes[:1], [notes[0], (0.25, Note(70, 0.16, 0.64))], [notes[0], (2, notes[1][1])]]:
+        np.testing.assert_array_equal(stem(score(SOURCE, events)), stem(score(LIVE, events)))
+
+
+def test_under_pedal_impact_alone_changes_second_attack():
+    notes = [(0, Note(55, 0.15, 0.87)), (0.3, Note(55, 0.2, 0.65))]
+    marks = [(0, 1.0), (0.7, 0.0)]
+    a = stem(score(SOURCE, notes, marks))
+    b = stem(score(LIVE, notes, marks))
+    np.testing.assert_array_equal(a, stem(score(replace(LIVE, restrike=0.0), notes, marks)))
+    np.testing.assert_array_equal(a[:, :4000], b[:, :4000])
+    assert np.std(a[:, 4000:] - b[:, 4000:]) > 1.0e-5
+    np.testing.assert_allclose(
+        b, stem(score(replace(LIVE, ring_method="direct"), notes, marks)), rtol=1.0e-5, atol=2.0e-8
+    )
+
+
+def test_no_bleed_between_tracks_or_silent_keys():
+    s = score(LIVE, [(0, Note(62, 0.12, 0.6)), (0.19, Note(62, 0.09, 0.0)), (0.22, Note(63, 0.11, 0.5))])
+    assert not strikes(s.events, s.tempo_map(), RATE, 1.0, 1.0)
+    one = stem(s)
+    stem(score(LIVE, [(0, Note(62, 0.12, 0.6)), (0.19, Note(62, 0.09, 0.75))]))
+    np.testing.assert_array_equal(one, stem(s))
+
+
+@pytest.mark.parametrize(
+    "gap,touch,active", [(0.0, 0.6, False), (0.07, 0.6, True), (0.07, 0.12, False), (0.35, 0.8, False)]
+)
+def test_preparation_range_and_pedal(gap, touch, active):
+    events = [SimpleNamespace(pitch=58, time=t, end=t + 0.2, vel=touch) for t in (0.0, 0.2 + gap)]
+    plan = strikes(events, CLOCK, RATE, 0.0, 1.0)
+    early = plan[0].preparation
+    assert bool(early) == active and 0 <= early <= 1 and not plan[1].preparation
+    curves = graded_curves(((0.0, 1.0), (0.12, 0.0)), 58, RATE, 0.5, 0.18, preparation=early)
+    normal = graded_curves(((0.0, 1.0), (0.12, 0.0)), 58, RATE, 0.5, 0.18)
+    np.testing.assert_array_equal(curves, normal)
+
+
+def test_propagation_rotates_and_attenuates_each_mode_once():
+    # 25 and 50 cycles per second over 10 ms give quarter and half turns.
+    times = np.array([0, 10, 20, 50])
+    slots = np.zeros((4, 64), complex)
+    strike = Strike(0, times, slots, 0.5)
+    omega = 2 * np.pi * np.array([25.0, 50.0])
+    loss = (15, np.full(25, 0.5), np.full(25, 0.1))
+    strike.transfer(omega, np.zeros(2), np.ones(2), np.ones(2), 1000, 40, 0.0, 0.0, 1, loss, None, 8.0)
+    np.testing.assert_allclose(slots[1, :2], np.array([1j, -1]) * 10 ** (-0.03), atol=1.0e-14)
+    np.testing.assert_allclose(slots[2, :2], np.array([-0.5, 0.1]) * 10 ** (-0.06), atol=1.0e-14)
+    assert not np.any(slots[[0, 3]])
+    vel, pos = replace(strike, index=1).incident(omega)
+    np.testing.assert_allclose(vel, [0.0, -0.5 * 10 ** (-0.03)], atol=1.0e-14)
+    np.testing.assert_allclose(pos, [0.5 * 10 ** (-0.03) / omega[0], 0.0], atol=1.0e-14)
+
+
+@pytest.mark.parametrize(
+    "a,b", [(-0.0001, -0.0002), (-0.00002, 0.00004), (0.00023, 0.00018), (0.000087, -0.000012), (0.0001, 0.0001)]
+)
+def test_felt_work_equals_change_in_elastic_energy(a, b):
+    coefficient = 2.1e9
+    step = 4.9e-8
+    force = _felt_force(a, b, step, coefficient, 2.3)
+    end = b - step * force
+    energy = coefficient * (max(0.0, end) ** 3.3 - max(0.0, a) ** 3.3) / 3.3
+    assert force >= 0 and force * (end - a) == pytest.approx(energy, abs=2.0e-12)
+
+
+@pytest.mark.parametrize("key", [30, 57, 76, 97])
+def test_contact_sweep_cannot_create_extra_energy(key):
+    times = np.rint(np.arange(9) * RATE / 12.0).astype(int)
+    states = np.zeros((len(times), 64), complex)
+    mass, felt = action(key)
+    for i in range(len(times)):
+        audit = {}
+        struck_string(
+            440.0 * np.exp2((key - 69) / 12.0),
+            RATE,
+            RATE,
+            [0.85, 0.88, 0.4, 0.25, 0.77, 0.71][i % 6],
+            stiffness=SOURCE.string_response(key)[0],
+            radiation=True,
+            grand_key=key,
+            balanced=True,
+            ring_method="blocks",
+            hammer_mass_scale=mass,
+            felt_stiffness_scale=felt,
+            _strike=Strike(i, times, states, 1.0),
+            _audit=audit,
+        )
+        if i:
+            assert audit["separated"]
+            assert audit["combined_energy"] + audit["hammer_energy"] <= 1.0001 * (
+                audit["initial_energy"] + audit["incoming_energy"]
+            )
+
+
+def test_a_zero_speed_hammer_cannot_restrike_a_ringing_key():
+    ctx = RenderContext(RATE, 60.0)
+    a = Strike(0, np.array([0, 1600]), np.full((2, 64), 0.25j), 1.0)
+    v = PianoVoice(220.0, 57, 0.1, 0.78, dict(hammer_speed=0.0), (), a)
+    state = a.states.copy()
+    assert not np.any(LIVE.voice(v, ctx, np.random.default_rng(7)))
+    np.testing.assert_array_equal(state, a.states)
+
+
+@pytest.mark.parametrize("field", ["restrike", "repetition_damping"])
+@pytest.mark.parametrize("bad", [True, "1", None, -0.1, 1.1, np.nan, np.inf])
+def test_invalid_coefficients(field, bad):
+    with pytest.raises(ValueError, match=field):
+        replace(SOURCE, **{field: bad})
+    with pytest.raises(ValueError, match="graded"):
+        Piano.grand(**{field: 0.5})

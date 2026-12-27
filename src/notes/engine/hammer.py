@@ -96,6 +96,34 @@ def _block_ring(output, sr, start, release, modes, detune, strings, controls, pr
         output += readout*main
 
 
+def _felt_force(before, free, compliance, felt, exponent):
+    """Mean contact force from the change in felt potential over one step.
+
+    The unknown compression at the end of the step is free - compliance*force.
+    The secant of the unilateral felt potential balances the work exchanged
+    with a moving string, even when contact begins or ends inside this step.
+    """
+    a = max(before, 0.)
+    if a == 0. and free <= 0.:
+        return 0.
+    order = exponent+1.
+    base = a**order
+    force = felt*a**exponent
+    for _ in range(6):
+        end = free-compliance*force
+        step = end-before
+        if abs(step) < 1.e-10:
+            return felt*max(0., .5*(end+before))**exponent
+        b = max(0., end)
+        mean = (felt/order)*(b**order-base)/step
+        slope = (felt*b**exponent-mean)/step
+        correction = (force-mean)/(1.+compliance*max(0., slope))
+        force = max(0., force-correction)
+        if abs(correction) < 1.e-10:
+            break
+    return force
+
+
 def struck_string(freq: float, n: int, sr: int, velocity: float, *,
                   brightness: float = 0.65, stiffness: float = 0.00012,
                   sustain: float = 8.0, detune: float = 1.4, radiation: bool = False,
@@ -110,6 +138,7 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
                   grand_key: float | None = None,
                   balanced: bool = False,
                   _damping: tuple[int, np.ndarray, np.ndarray] | None = None,
+                  _strike=None,
                   _modal_state: dict | None = None,
                   _audit: dict[str, float] | None = None) -> np.ndarray:
     """Return bridge-velocity-like output following one felt hammer impact.
@@ -238,15 +267,35 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
                 contact_gains[:, index] = np.interp(contact_time, controls[:, 0], controls[:, number])
     touched = False
     stop = contact_samples
+    incident = None if _strike is None or hammer_v == 0 else _strike.incident(omega)
+    if incident is not None:
+        old_speed, old_q = incident
+        # Set the contact origin at the instantaneous deflection of the key.
+        # Continue its free motion during the collision. Only the additional
+        # forced motion goes to the output, since older voices already ring.
+        hammer_x = float(coupling @ old_q)
+        compliance = .5*dt*dt/hammer_mass+float(coupling**2 @ ((1.-c)/omega**2))/mass
+        if _audit is not None:
+            _audit['incoming_energy'] = .5*mass*float(np.sum(old_speed**2+(omega*old_q)**2))
     for i in range(contact_samples):
-        compression = max(0.0, hammer_x - float(coupling @ q))
-        force = felt * compression ** exponent
+        if incident is None:
+            compression = max(0.0, hammer_x - float(coupling @ q))
+            force = felt * compression ** exponent
+        else:
+            compression = hammer_x - float(coupling @ (q+old_q))
+            free = hammer_x + dt*hammer_v - float(coupling @ (c*(q+old_q)+s*(speed+old_speed)/omega))
+            force = _felt_force(compression, free, compliance, felt, exponent)
+            old_q, old_speed = ((c*old_q+s*old_speed/omega)*damping,
+                                (c*old_speed-omega*s*old_q)*damping)
         acceleration = coupling * force / mass
         new_q = c * q + s * speed / omega + (1 - c) * acceleration / omega ** 2
         speed = (c * speed - omega * s * q + s * acceleration / omega) * damping
         q = new_q * damping
         hammer_v -= dt * force / hammer_mass
         hammer_x += dt * hammer_v
+        if incident is not None:
+            hammer_x += .5*dt*dt*force/hammer_mass
+            compression = hammer_x-float(coupling @ (q+old_q))
         readout = bridge * (1 + onset_lift * np.exp(-i * dt / 0.06))
         if contact_gains is not None:
             readout = readout*contact_gains[i]
@@ -255,6 +304,12 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
         if touched and compression <= 0:
             stop = i + 1
             break
+    if _strike is not None and touched:
+        length = n if _damping is None else _damping[0]+len(_damping[1])
+        _strike.transfer(omega, q, speed, t60, sr, length, stop/rate, detune, strings,
+                         _damping, prompt_loss, sustain)
+    if incident is not None and _audit is not None:
+        _audit['combined_energy'] = .5*mass*float(np.sum((speed+old_speed)**2+(omega*(q+old_q))**2))
     # Decimate only the integrated contact. Pad with free ringing to avoid an edge transient.
     compensation = 1.
     if (radiation_compensation or _audit is not None) and register:
