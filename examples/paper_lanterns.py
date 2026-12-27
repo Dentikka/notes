@@ -41,10 +41,10 @@ def phrase():
     pedal = []
     for bar, (bass, melody, strength) in enumerate(bars):
         start = 3*bar
-        # The pedal changes just after the next bass lands. The small
-        # overlap is intentional. The last chord has its own lift.
-        if bar:
-            pedal.append((start+.016, 0.))
+        # Clear the bass before the next downbeat. The last chord
+        # has its own lift. Bars 3, 7, 11 and 15 already lifted early.
+        if bar and pedal and pedal[-1][1]:
+            pedal.append((start-.24, 0.))
         if bar not in (3, 7):
             pedal.append((start+.096, 1.))
             if bar in (1, 5, 10, 13):
@@ -83,7 +83,7 @@ def study():
         for beat, key in ((0., 50), (.48, 57), (1., 66), (1.45, 74)):
             events.append((bar*3+beat, Note(key, .12, .64).param(source_gain_db=-12. if key < 60 else 0.)))
     marks = ((3., 1.), (5.45, 0.), (6., .62), (8.45, 0.), (9.21, 1.), (11.45, 0.))
-    return Song(Track('piano', Piano(model='hammer_damped', damper_model='felt'),
+    return Song(Track('piano', Piano(model='hammer_damped', damper_model='felt', ring_method='blocks'),
                       sustain_pedal=marks)(place(events, length=12)),
                 bpm=60, meter='3/4', title='Four pedal gestures', key='D major', sample_rate=44100,
                 seed=761, loudness=-23.)
@@ -101,6 +101,7 @@ def build(mode='played', profile=None):
             raise ValueError('expected a piano spec')
     if mode != 'dry':
         piano = replace(piano, damper_model='felt', undamped_from=89)
+    piano = replace(piano, ring_method='blocks')
     music, pedal = phrase()
     staff = Track('piano', piano, sustain_pedal=pedal if mode == 'played' else ())
     tempo = [(0, 86), (6, 90), (9, 83), (12, 91), (18, 88), (21, 80),

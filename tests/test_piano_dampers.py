@@ -7,6 +7,7 @@ import pytest
 from notes import CoupledPiano, Note, Piano, Song, Track, Violin, VoicedPiano
 from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.dampers import damper_motions, release_curve
+from notes.engine.hammer import struck_string
 from notes.engine.mixer import _render_track
 from notes.export.midi import write_midi
 from notes.ir import Score, TrackSpec
@@ -139,3 +140,26 @@ def test_invalid_damper_configuration_and_unsupported_instrument():
         replace(PIANO, undamped_from=True)
     with pytest.raises(ValueError, match='sustain_pedal'):
         render_score(score([(0., 1.)], Violin()))
+    with pytest.raises(ValueError, match='ring_method'):
+        Piano(ring_method='blocks')
+
+
+@pytest.mark.parametrize('rate, key', [(16000, 25), (22050, 61), (44100, 79), (48000, 97)])
+@pytest.mark.parametrize('strings', [None, 1, 2, 3])
+def test_block_ring_preserves_contact_and_modal_readout(rate, key, strings):
+    kwargs = dict(radiation=True, unison_strings=strings, detune=2., radiation_compensation=.7,
+                  attack_presence=.4, upper_db=3., upper_loss=.7, contact_oversample=2,
+                  partial_gain_points=((.02, .75, .85), (.5, .61, .8)))
+    args = (440.*2**((key-69)/12.), round(rate*.283)+19, rate, .72)
+    a = struck_string(*args, **kwargs)
+    b = struck_string(*args, **kwargs, ring_method='blocks')
+    np.testing.assert_array_equal(a[:16], b[:16])
+    assert np.linalg.norm(a-b) < 1.e-10*np.linalg.norm(a)
+
+
+def test_block_path_with_rapid_repedal_and_voicing():
+    g = VoicedPiano(sustain=1.5, damper_model='felt')
+    motion = [(.15, 1.), (.38, 0.), (.43, .9), (.70, 0.)]
+    ref = stem(score(motion, g))
+    alt = stem(score(motion, replace(g, ring_method='blocks')))
+    np.testing.assert_allclose(alt, ref, rtol=1.e-6, atol=1e-10)

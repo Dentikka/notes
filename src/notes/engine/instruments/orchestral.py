@@ -198,8 +198,12 @@ class Piano(Instrument):
     impact_delay: float = 0.0
     damper_model: str = 'legacy'
     undamped_from: int | None = None
+    ring_method: str = 'direct'
 
     def __post_init__(self) -> None:
+        if (self.ring_method not in ('direct', 'blocks')
+                or (self.ring_method == 'blocks' and self.model not in ('hammer', 'hammer_damped'))):
+            raise ValueError('ring_method must be direct, or blocks for a hammer piano')
         if self.damper_model not in ('legacy', 'felt'):
             raise ValueError('damper_model must be legacy or felt')
         if self.undamped_from is not None and (
@@ -366,6 +370,8 @@ class Piano(Instrument):
                 readout_options['upper_db'] = upper_db
             if upper_loss != 1.:
                 readout_options['upper_loss'] = upper_loss
+            if self.ring_method == 'blocks':
+                readout_options['ring_method'] = self.ring_method
             y = struck_string(v.freq, n, ctx.sr, v.vel, brightness=self.brightness,
                               stiffness=stiffness, sustain=self.sustain, detune=self.detune,
                               radiation=self.model == "hammer_damped", attack_presence=self.attack_presence,
