@@ -10,7 +10,7 @@ import numpy as np
 from notes.engine.articulation import _string_group, pitch_curve
 from notes.engine.base import Effect, Instrument, RenderContext, Voice
 from notes.engine.coil import OPEN, PICKUPS, STIFFNESS, mode_parameters
-from notes.engine.dsp import vel_gain
+from notes.engine.dsp import filt, vel_gain
 from notes.engine.effects.pedal import PedalDrive
 from notes.engine.instruments.strings import ElectricGuitar, _gate, _pick_click, fret_scale
 from notes.engine.registry import register_instrument
@@ -34,6 +34,19 @@ def _control(key, value, low, high):
     return float(value)
 
 
+def _wire_contact(index, frequency, signs, hardness):
+    """Short high-order motion excited by a pick catching the winding.
+
+    The steel modes carry this energy, so pitch bends move the ridges.
+    The contact itself cannot sustain them. Use a much faster loss than
+    the one governing the low, freely vibrating string.
+    """
+    strength = (0., 0., 0., .08, .235, .195)[index]
+    profile = np.exp(-.5*((frequency-3350.)/740.)**2)
+    norm = max(1., np.linalg.norm(profile))
+    return np.copysign(strength*(.22+1.12*hardness)*profile/norm, signs)
+
+
 @register_instrument('single_coil_guitar')
 @dataclass(frozen=True, kw_only=True)
 class SingleCoilGuitar(Instrument):
@@ -45,6 +58,7 @@ class SingleCoilGuitar(Instrument):
     the bridge. The default bridge coil is slanted. Positions are effective
     acoustic parameters. pick_hardness controls relative upper-mode strength.
     sustain scales the slow lifetimes, attack_colour scales the transient.
+    contact scales the brief high-mode scrape on the three wound strings.
     The existing steel waveguide handles palm mutes. The summed pickup path
     uses the same amplifier or PedalDrive and cabinet as ElectricGuitar.
     """
@@ -53,6 +67,7 @@ class SingleCoilGuitar(Instrument):
     pick_position: float | None = None
     pick_hardness: float = .7
     attack_colour: float = 1.
+    contact: float = 1.
     sustain: float = 1.
     polarization: float = .19
     pitch_attack: float = 5.
@@ -79,6 +94,7 @@ class SingleCoilGuitar(Instrument):
             if getattr(self, key) is not None:
                 object.__setattr__(self, key, _control(key, getattr(self, key), .01, .5))
         for key, lo, hi in (('pick_hardness', 0., 1.), ('attack_colour', 0., 2.), ('sustain', .1, 5.),
+                            ('contact', 0., 2.),
                             ('polarization', 0., .8), ('pitch_attack', 0., 60.), ('pick_noise', 0., 2.),
                             ('release', .001, 3.), ('level', 0., 4.), ('drive', 0., 1.), ('tone', 0., 1.)):
             object.__setattr__(self, key, _control(key, getattr(self, key), lo, hi))
@@ -110,6 +126,7 @@ class SingleCoilGuitar(Instrument):
         if 'pick_position' in params:
             pick = _control('pick_position', params['pick_position'], .01, .5)
         hardness = _control('pick_hardness', params.get('pick_hardness', self.pick_hardness), 0., 1.)
+        contact = _control('contact', params.get('contact', self.contact), 0., 2.)
         if params.get('palm_mute', False):
             # Preserve the calibrated palm contact controls on the waveguide.
             pos = self.pickup_position or (.06, .17, .27)[pickup]
@@ -138,7 +155,7 @@ class SingleCoilGuitar(Instrument):
         b = STIFFNESS[i]/scale**2
         if 'stiffness' in params:
             b = _control('stiffness', params['stiffness'], 0., .01)
-        h = np.arange(1., 41.)
+        h = np.arange(1., 57.)
         mode = h*np.sqrt((1.+b*h*h)/(1.+b))
         db, slope, lift, tau = mode_parameters(_PARAMS, i, pickup, 1./scale, h, v.freq,
                                                pick=pick, position=self.pickup_position)
@@ -151,13 +168,15 @@ class SingleCoilGuitar(Instrument):
         signs = np.sin(np.pi*h*min(.965, magnet/scale))*np.sin(np.pi*h*min(.92, point/scale**_PARAMS[6]))
         gain = np.copysign(10.**(db/20.), signs)
         gain /= np.linalg.norm(gain)
+        edge = _wire_contact(i, v.freq*mode, signs, hardness)*contact*(not legato)
+        edge_time = np.exp(-17.*t)
         lift *= self.attack_colour*(.23 if legato else 1.)
         slow = slope/self.sustain
         onset = np.exp(-t/tau)
         y = np.zeros(n)
         for k, m in enumerate(mode):
             freq = v.freq*m
-            if freq > 12500. or abs(gain[k]) < 1e-5:
+            if freq > 12500. or abs(gain[k])+abs(edge[k]) < 1e-5:
                 continue
             # Smoothly drop partials as a bend carries them near Nyquist.
             ceiling = np.clip((.47-freq*ratio/ctx.sr)/.07, 0., 1.)
@@ -167,8 +186,15 @@ class SingleCoilGuitar(Instrument):
                 detune = 2.**(rng.uniform(-1.6, 1.6)/1200.)
                 wave += self.polarization*np.sin(theta*detune+rng.uniform(-np.pi, np.pi))
             envelope = np.exp((np.log(10.)/20.)*(lift[k]*onset-slow[k]*t))
-            y += gain[k]*wave*envelope*ceiling
+            y += (gain[k]*envelope+edge[k]*edge_time)*wave*ceiling
         y *= 1.72*(.69 if legato else 1.)
         if not legato and self.pick_noise:
             y += self.pick_noise*_pick_click(n, ctx.sr, rng)
+            # Brief broadband friction ends with the stroke. No static
+            # background from the recording chain enters the note.
+            count = min(n, ctx.samples(.048))
+            if count:
+                scrape = filt(rng.normal(size=count), 'highpass', 1700., ctx.sr, .65)
+                strength = .68 if i < 4 else .35
+                y[:count] += self.pick_noise*strength*scrape*np.exp(-t[:count]/.008)
         return self.level*vel_gain(v.vel)*y*_gate(gate, n, ctx.sr, self.release)

@@ -85,6 +85,22 @@ def test_pick_contact_and_seed():
     assert not np.array_equal(pluck(g), pluck(g, bend=2., vibrato=.22))
 
 
+def test_wire_contact_tracks_wound_strings_and_dies_before_sustain():
+    g = SingleCoilGuitar(pitch_attack=0., pick_noise=0.)
+    def edge(pitch, string, contact, legato=False):
+        x = pluck(g, pitch, string=string, contact=contact, legato=legato)
+        return x
+
+    for pitch, index in [(40, 6), (45, 5)]:
+        x, y = edge(pitch, index, 1.), edge(pitch, index, 0.)
+        def band(z):
+            return np.linalg.norm(np.fft.rfft(z[:2400]*np.hanning(2400))[250:600])
+        assert band(x) > 2*band(y)
+        assert np.std((x-y)[12000:]) < np.std((x-y)[:2400])*.002
+        np.testing.assert_array_equal(edge(pitch, index, 1., True), edge(pitch, index, 0., True))
+    np.testing.assert_array_equal(edge(64, 1, 1.), edge(64, 1, 0.))
+
+
 def test_existing_palm_contact_waveform():
     g = SingleCoilGuitar()
     ref = ElectricGuitar(amplified=False, fretting=True, level=.30, pickup_position=.06, pickup_width=.04)
