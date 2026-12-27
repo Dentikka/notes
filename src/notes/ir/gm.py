@@ -23,6 +23,8 @@ GM_DRUMS: dict[str, int] = {
     "tom_hi": 50,
     "crash": 49,
     "ride": 51,
+    "china": 52,
+    "ride_bell": 53,
     "cowbell": 56,
 }
 
@@ -41,6 +43,7 @@ _ALIASES: dict[str, str] = {
     "ht": "tom_hi",
     "cr": "crash",
     "rd": "ride",
+    "rb": "ride_bell",
     "cb": "cowbell",
 }
 

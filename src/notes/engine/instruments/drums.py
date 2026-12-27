@@ -126,6 +126,8 @@ class DrumKit(Instrument):
             "open_hat": (lambda r: _hat(sr, r, k, 0.4 * d), 0.3),
             "crash": (lambda r: _cymbal(sr, r, k, 0.9 * d, 4500.0), 0.35),
             "ride": (lambda r: _cymbal(sr, r, k, 0.6 * d, 6000.0), 0.28),
+            "ride_bell": (lambda r: _cymbal(sr, r, k, 0.36 * d, 3200.0), 0.29),
+            "china": (lambda r: _cymbal(sr, r, k, 0.48 * d, 3000.0), 0.34),
             "tom_lo": (lambda r: _tom(sr, r, 90.0 * k, d), 0.7),
             "tom_mid": (lambda r: _tom(sr, r, 130.0 * k, d), 0.7),
             "tom_hi": (lambda r: _tom(sr, r, 180.0 * k, d), 0.7),
