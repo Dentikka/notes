@@ -8,13 +8,14 @@ from __future__ import annotations
 from collections import defaultdict
 
 import numpy as np
-from scipy.signal import butter, lfilter, sosfilt
+from scipy.signal import butter, lfilter, oaconvolve, sosfilt
 
 from notes.engine.dsp import stable_seed
 
 
 def validate_resonance(instrument):
-    for name, lo, hi in (('sympathetic', 0., 2.), ('resonance_time', .25, 2.)):
+    for name, lo, hi in (('sympathetic', 0., 2.), ('resonance_time', .25, 2.),
+                         ('resonance_diffusion', 0., 1.)):
         x = getattr(instrument, name)
         if (isinstance(x, (bool, np.bool_)) or not isinstance(x, (float, int, np.floating, np.integer))
                 or not lo <= x <= hi):
@@ -73,6 +74,40 @@ def _ring(drive, impulse, spans, sr, hz, lifetime, damping):
             y[start:stop] = ringing.imag
             state = ringing[-1]
     return y
+
+
+def _diffuse(sr, count, pedal, strokes, lifetime):
+    """Unresolved modes of the lifted bank, excited by the same bridge taps.
+
+    A common synthetic, band-limited decaying kernel gives different hammer
+    contacts the same body colour. Integrate extra loss over the *intervening*
+    pedal history so lifting again cannot restore previously dissipated energy.
+    """
+    out = np.zeros(count)
+    if not any(pedal.values()):
+        return out
+    length = max(1, round(4.*sr*lifetime))
+    t = np.arange(length)/sr
+    rng = np.random.default_rng(stable_seed('piano diffuse field', sr))
+    response = sosfilt(butter(2, (120., min(.32*sr, 1450.)), fs=sr, btype='bandpass', output='sos'),
+                       rng.standard_normal(length))
+    response *= 1./np.std(response)
+    response *= -np.expm1(-t/.014)*np.exp(-2.2*t/lifetime)
+    depth = np.zeros(count)
+    for start, stop, lift in _spans(count, pedal, (), False):
+        depth[start:stop] = lift
+    loss = np.cumsum((1.-depth)**2)*(45./sr)
+    for hits in strokes.values():
+        for _, _, start, tap in hits:
+            span = slice(start, start+len(tap))
+            if not np.any(depth[span]):
+                continue
+            # The positive exponent spans only the 7 ms excitation.
+            drive = tap*depth[span]*np.exp(loss[span]-loss[start])
+            wet = oaconvolve(response, drive)
+            end = min(count, start+len(wet))
+            out[start:end] += wet[:end-start]*np.exp(loss[start]-loss[start:end])
+    return out
 
 
 class StringBank:
@@ -158,6 +193,9 @@ class StringBank:
                 weight = (1./np.sqrt(1.+(140./hz)**6))/(1.+(hz/780.)**1.25)
                 response = _ring(force, pulse, spans, self.sr, hz, life, damping)
                 y += weight*response/h**1.15
+        if piano.resonance_diffusion:
+            field = _diffuse(self.sr, self.count, self.pedal, self.strokes, piano.resonance_time)
+            y += 8.*piano.resonance_diffusion*field
         up = np.zeros(self.n)
         up[::self.step] = self.step*y
         return piano.sympathetic*sosfilt(self.filter, up)

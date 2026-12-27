@@ -6,7 +6,7 @@ import pytest
 from notes import CoupledPiano, Note, Piano, Song, Track, VoicedPiano
 from notes.engine import RenderContext, Voice, build_instrument
 from notes.engine.mixer import _render_track
-from notes.engine.sympathetic import _ring, _spans
+from notes.engine.sympathetic import _diffuse, _ring, _spans
 from notes.export.midi import write_midi
 from notes.ir import Score
 from notes.performance import read_midi_performance
@@ -92,6 +92,29 @@ def test_control_ties_and_overlapping_keys():
     assert _spans(100, {}, [(40, 60)], True) == [(0, 100, 1.)]
 
 
+def test_diffuse_response_is_causal_and_does_not_restart():
+    n = 2*SR
+    x = np.hanning(42)
+    strokes = {69: [(0, np.zeros(42), 400, x)]}
+    wet = _diffuse(SR, n, {0: 1.}, strokes, 1.)
+    recovered = _diffuse(SR, n, {0: 1., 4000: 0., 8000: 1.}, strokes, 1.)
+    assert not wet[:400].any()
+    np.testing.assert_array_equal(wet[:4000], recovered[:4000])
+    assert np.std(recovered[8000:]) < np.std(wet[8000:])*1e-4
+    # Lifting after a completed hammer contact cannot recreate that tap.
+    assert not _diffuse(SR, n, {600: 1.}, strokes, 1.).any()
+
+
+def test_bank_adds_no_continuous_noise_and_diffusion_requires_pedal():
+    g = replace(PIANO, resonance_diffusion=.5)
+    part = HIT | Note(69, 1.2, 0.)
+    np.testing.assert_array_equal(stem(score(part)), stem(score(part, piano=g)))
+    assert not stem(score(Note(57, 1., 0.), pedal=[(0, 1.)], piano=g)).any()
+    held = score(HIT, pedal=[(0, 1.), (1., 0.)], piano=g)
+    assert np.std(difference(HIT, pedal=[(0, 1.), (1., 0.)], piano=g)) > 1e-7
+    np.testing.assert_array_equal(stem(held), stem(Score.from_json(held.to_json())))
+
+
 def test_note_gate_json_and_midi(tmp_path):
     s = score(HIT | Note(69, 1.8, 0.), pedal=[(Fraction(1, 3), 1.), (1., 0.)])
     restored = Score.from_json(s.to_json())
@@ -104,7 +127,8 @@ def test_note_gate_json_and_midi(tmp_path):
 
 
 @pytest.mark.parametrize('key, value', [('sympathetic', True), ('sympathetic', -1.), ('sympathetic', np.inf),
-                                        ('resonance_time', 0.), ('resonance_time', np.nan), ('resonance_time', 9.)])
+                                        ('resonance_time', 0.), ('resonance_time', np.nan), ('resonance_time', 9.),
+                                        ('resonance_diffusion', True), ('resonance_diffusion', 1.01)])
 @pytest.mark.parametrize('cls', [Piano, VoicedPiano, CoupledPiano])
 def test_bad_options(cls, key, value):
     with pytest.raises(ValueError):
