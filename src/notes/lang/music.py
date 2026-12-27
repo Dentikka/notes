@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
+from notes.ir.dynamics import bow_dynamics_points
 from notes.lang.theory import parse_pitch
 
 if TYPE_CHECKING:
@@ -251,6 +252,15 @@ class Music:
     def param(self, **params: Any) -> Music:
         """Attach per-note parameters for the instrument (e.g. palm_mute=True); inner values win."""
         return Modify(self, Params(_freeze_params(params)))
+
+    def bow_dynamics(self, points: Sequence[tuple[float, float]]) -> Music:
+        """Shape a violin or cello stroke with (relative position, gain in dB).
+
+        For example, [(0, -12), (.65, 3), (1, -6)] swells and recedes. The
+        curve spans one sustained note or a whole joined slur in elapsed
+        time. A rest starts a new stroke. MIDI note velocities are unchanged.
+        """
+        return self.param(bow_dynamics=bow_dynamics_points(points))
 
     def vibrato(self, depth: float = 0.25, rate: float = 5.5, delay: float = 0.2) -> Music:
         """Pitch vibrato of `depth` semitones (peak) at `rate` Hz, fading in after `delay` seconds."""
