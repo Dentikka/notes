@@ -38,7 +38,7 @@ def align(wave, *, threshold=.1):
     return y[i:i+SPAN], i
 
 
-def read(case, *, threshold=.1):
+def checked_wave(case):
     path = Path(case['path'])
     if hashlib.sha256(path.read_bytes()).hexdigest() != case['sha256']:
         raise ValueError('incorrect reference hash')
@@ -48,7 +48,11 @@ def read(case, *, threshold=.1):
     x, rate = read_wav(path)
     if rate != SR:
         raise ValueError('expected 44100 Hz')
-    return align(x.mean(0), threshold=threshold)
+    return x.mean(0)
+
+
+def read(case, *, threshold=.1):
+    return align(checked_wave(case), threshold=threshold)
 
 
 def tuning(x, prior):
