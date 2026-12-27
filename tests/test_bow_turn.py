@@ -122,3 +122,17 @@ def test_bad_position_or_speed(v):
         Cello.open_strings(bow_position=v)
     with pytest.raises(ValueError):
         Cello.open_strings(bow_speed=v)
+
+
+def test_stopped_body_is_resolved_and_works_through_tempo_and_reversals():
+    g = Cello.stopped(vibrato=.085)
+    assert build_instrument(g.to_spec()) == g
+    assert g.bow_response[0][0] == 36 and g.bow_response[-1][0] == 69
+    assert np.max(abs(np.asarray(g.bow_response)[:, 2:])) <= 18.
+    music = (Note(39, .5)+Note(52, .75).rebow()+Note(61, .65)).slur()
+    song = Song(Track('c', g)(music), tempo=[(0, 100.), (.5, 120.)], sample_rate=16000)
+    score = song.compile()
+    y = render_score(score).audio
+    assert np.std(y) > .005 and np.isfinite(y).all()
+    np.testing.assert_array_equal(y, render_score(Score.from_json(score.to_json())).audio)
+    assert Cello().bow_response == ()

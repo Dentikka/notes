@@ -722,6 +722,19 @@ class Cello(BowedString):
     vibrato_rate: float = 4.7
 
     @classmethod
+    def stopped(cls, **overrides):
+        """Shared body and harmonic-order shaping for stopped pitches.
+
+        Calibrated at mf, with vibrato off. The steady-level correction
+        is interpolated over C2 through A4, fading to zero over the next
+        four semitones. Pass vibrato explicitly for an expressive part.
+        """
+        from notes.engine.cello_contact import stopped_table
+
+        settings = dict(vibrato=0., bow_response=stopped_table())
+        return cls(**{**settings, **overrides})
+
+    @classmethod
     def open_strings(cls, *, bow_position=0., bow_speed=0., **overrides):
         """Calibrated open-string tone, with vibrato off by default.
 

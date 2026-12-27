@@ -225,3 +225,36 @@ def response_table(position, speed):
             values = np.interp(np.arange(1.0, 81.0), HARMONICS, curve)
             table.append((key, velocity, *map(float, np.round(np.clip(values + 4.0, -24.0, 24.0), 4))))
     return tuple(sorted(table))
+
+
+# Stopped notes: broad response in log Hz, plus a shared slope over
+# harmonic order. Good-sounds pack 22, excluding all open pitches.
+BODY_HZ = (63, 74, 89, 101, 119, 145, 170, 196, 224, 255, 293, 335, 385, 445, 515, 600, 700,
+           810, 940, 1100, 1300, 1500, 1770, 2080, 2450, 2900, 3500, 4200, 5100, 6400, 8000)
+ORDER = (1, 2, 3, 5, 8, 12, 18, 26, 40, 60, 80)
+STOPPED = (
+
+    -1.591, -2.941, 3.083, 1.496, 3.252, 3.762, 0.955, -1.457, 0.277, -4.207,
+    2.110, 2.103, 2.023, -0.966, -2.914, -0.990, -2.454, -1.314, -6.263, -9.834,
+    -5.026, 2.733, 1.802, 4.533, 2.527, 0.998, -0.273, 2.513, 1.229, 3.789,
+    1.046, -4.104, -0.132, -0.353, 1.094, 0.846, -0.460, 1.056, 1.381, 0.634,
+    0.038, 0.000,
+)
+
+
+def stopped_table():
+    """Apply the frequency response without altering nominal harmonic power."""
+    keys = np.arange(36., 70.)
+    h = np.arange(1., 81.)
+    f = 440.*np.exp2((keys[:, None]-69.)/12.)*h
+    shape = np.interp(np.log2(f), np.log2(BODY_HZ), STOPPED[:len(BODY_HZ)])
+    shape += np.interp(np.log2(h), np.log2(ORDER), STOPPED[len(BODY_HZ):])
+    shape = np.clip(shape, -14., 14.)
+    # Normalize at the fitted mf setting of BowedString. The common
+    # pressure and expression controls are still applied during synthesis.
+    body = .35+sum(g/(1.+((f-f0/2.2)/(w/2.2))**2)
+                   for f0,w,g in ((460,100,.9),(550,90,.7),(2400,700,1.8)))
+    power = (body*np.exp(-(h-1.)/(8+30*.55*.65))/h)**2
+    change = 10.*np.log10((power*10.**(shape/10.)).sum(1)/power.sum(1))
+    adjustment = np.clip(shape-change[:,None], -18., 18.)
+    return tuple((float(key), .65, *map(float, row)) for key,row in zip(keys, adjustment, strict=True))
