@@ -271,9 +271,9 @@ def comp():
         cymbal_model="bronze",
     )
     steel = SteelGuitar(attack="prepared", pick_hardness=0.38, sympathetic=0.31)
-    low = Track("bass", BassGuitar.articulated(tone=0.43), gain=-5.4)(place(bass, length=LENGTH))
-    pulse = Track("kit", drum_model, gain=-1.85)(place(kit, length=LENGTH))
-    low = low | Track("steel", steel, pan=-0.3, gain=-4.25, fx=(Room(decay=0.71, mix=0.114),))(
+    low = Track("bass", BassGuitar.articulated(tone=0.43), gain=-4.5)(place(bass, length=LENGTH))
+    pulse = Track("kit", drum_model, gain=-0.7)(place(kit, length=LENGTH))
+    low = low | Track("steel", steel, pan=-0.3, gain=-1.55, fx=(Room(decay=0.71, mix=0.114),))(
         place(acoustic, length=LENGTH)
     )
     return low | pulse
@@ -290,9 +290,9 @@ def build(take):
         sympathetic=2.0 if improved else 1.0,
         pick_return=0.36,
     )
-    pedal = TwoStageDrive.rodent(input_db=-31.0)
+    pedal = TwoStageDrive.rodent(input_db=-35.0)
     if take in ("old", "bridge"):
-        pedal = PedalDrive.rodent(input_db=-31.0)
+        pedal = PedalDrive.rodent(input_db=-35.0)
     if take in ("soft", "tense"):
         pedal = TwoStageDrive.drop_kick(take, input_db=-33.0)
     if take == "hot":
@@ -328,7 +328,7 @@ def build(take):
             Delay(time=0.75, mix=0.082, feedback=0.235, tone=2200.0),
             Room(size=0.63, decay=1.38, damp=0.56, mix=0.153),
         )
-    high = Track("lead", model, fx=fx, pan=0.105 if take == "band" else 0.0, gain=1.65 if take == "band" else 0.0)(
+    high = Track("lead", model, fx=fx, pan=0.105 if take == "band" else 0.0, gain=1.25 if take == "band" else 0.0)(
         theme()
     )
     return Song(
