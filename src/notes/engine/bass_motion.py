@@ -112,6 +112,8 @@ def motion(n, sr, rng, bass, v, mode, ratio, stiffness, pickup, contact, losses,
         slow = (4.0 + 2.0 * edge) + np.minimum(45.0, f * 0.006)
         fast = np.minimum(10.0, 0.4 + 5.0 * edge + f * 0.001)
     db += (bass.brightness - 0.5) * 5.0 * np.log2(h) + strength * 2.0 * np.log2(h)
+    if bass.bass_profile:
+        db[:10] += bass.bass_profile[m][: min(10, len(h))]
     db += rng.normal(0.0, 1.15, len(h))
     gain = np.exp(_DB * db)
     gain /= max(np.linalg.norm(gain), 1.0e-10)

@@ -13,6 +13,7 @@ from notes.engine.articulation import _partial_gains, _string_group, pitch_curve
 from notes.engine.base import Effect, Instrument, RenderContext, Voice
 from notes.engine.bass import STYLES, contact_tone, excitation, length_ratio, technique
 from notes.engine.bass import attack as bass_attack
+from notes.engine.bass_profile import apply_profile, validate_profile
 from notes.engine.dsp import adsr, delay, filt, karplus_strong, vel_gain
 from notes.engine.effects.pedal import PedalDrive
 from notes.engine.effects.spectral_guide import SpectralGuide
@@ -556,6 +557,7 @@ class BassGuitar(Instrument):
     level: float = 0.19
     sympathetic: float = 0.
     bass_model: str = 'waveguide'
+    bass_profile: tuple[tuple[float, ...], ...] = ()
 
     @classmethod
     def studio(cls, **overrides):
@@ -580,6 +582,9 @@ class BassGuitar(Instrument):
         validate_sympathetic(self)
         if self.bass_model not in ('waveguide', 'studio', 'roundwound'):
             raise ValueError('bass_model must be waveguide, studio or roundwound')
+        object.__setattr__(self, 'bass_profile', validate_profile(self.bass_profile))
+        if self.bass_profile and self.bass_model != 'studio':
+            raise ValueError('bass_profile requires bass_model=studio')
         if self.bass_model != 'waveguide':
             for name in ('sustain', 'treble_decay'):
                 value = getattr(self, name)
@@ -600,6 +605,8 @@ class BassGuitar(Instrument):
         spec = super().to_spec()
         if self.bass_model == 'waveguide':
             spec.pop('bass_model')
+        if not self.bass_profile:
+            spec.pop('bass_profile')
         if not self.sympathetic:
             spec.pop('sympathetic')
         return spec
@@ -704,6 +711,8 @@ class BassGuitar(Instrument):
                     rattle(y, sr, rng, v, clank)
             if not legato:
                 collision(y, sr, rng, v, mode, clank)
+            if self.bass_profile:
+                y = apply_profile(y, sr, self.bass_profile[tuple(STYLES).index(mode)], legato)
         elif style and not legato:
             y = bass_attack(y, sr, rng, v.freq, v.vel, style, clank)
         elif clank and not legato:

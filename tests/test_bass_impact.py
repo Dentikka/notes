@@ -100,3 +100,45 @@ def test_identification_ignores_true_label_and_reuses_nominal_candidates(monkeyp
     assert rows[0]["studio"]["distances_db"] == rows[1]["studio"]["distances_db"]
     with pytest.raises(ValueError, match="duplicate"):
         compare(cases[:1] * 2)
+
+
+@pytest.mark.parametrize(
+    "param", [None, [[0.0] * 17], [[0.0] * 18] * 5, [[np.nan] * 17] * 5, [[True] * 17] * 5, [[11.0] * 17] * 5]
+)
+def test_bad_bass_profiles(param):
+    with pytest.raises(ValueError, match="bass_profile"):
+        BassGuitar.studio(bass_profile=param)
+
+
+def test_bass_profile_is_frozen_per_gesture_and_survives_ir():
+    assert "bass_profile" not in STUDIO.to_spec()
+    table = [[0.0] * 17 for _ in STYLES]
+    table[1][2] = 4.0
+    table[1][10:] = [2.0, 3.0, 1.0, 2.0, 0.5, 0.4, -1.0]
+    bass = BassGuitar.studio(bass_profile=table)
+    table[1][2] = 1.0
+    assert bass.bass_profile[1][2] == 4.0
+    np.testing.assert_array_equal(play(bass, technique="finger"), play(technique="finger"))
+    assert not np.array_equal(play(bass, technique="pick"), play(technique="pick"))
+    phrase = Note(35, 0.5, 0.7).param(string=4, technique="pick")
+    score = Song(Track("bass", bass)(phrase), bpm=99, sample_rate=16000).compile()
+    np.testing.assert_array_equal(render_score(score).audio, render_score(Score.from_json(score.to_json())).audio)
+
+
+def test_profiles_require_separate_calibration_notes(monkeypatch):
+    functions = runpy.run_path(str(Path(__file__).parents[1] / "tools" / "bass_technique_audit.py"))
+    fit = functions["fit_profiles"]
+    cases = [dict(pitch=33 + i, fret=i, string=3, bass=3, mode="pick", split="fit", sha256=str(i)) for i in range(3)]
+
+    def locate(case, **kw):
+        f = 440 * 2 ** ((case["pitch"] - 69) / 12)
+        return functions["render"](case, "studio", f, 17), 0, f, None
+
+    monkeypatch.setitem(fit.__globals__, "locate", locate)
+    p = fit(cases, steps=1)
+    assert np.shape(p["profiles"]["3"]) == (5, 17)
+    assert not any(p["profiles"]["3"][0])
+    with pytest.raises(ValueError, match="reused"):
+        functions["compare_studio"](cases, profiles=p)
+    with pytest.raises(ValueError, match="three positions"):
+        fit(cases[:2])
