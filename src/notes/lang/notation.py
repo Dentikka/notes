@@ -13,14 +13,44 @@ Bar lines '|' are ignored everywhere and can be used freely for readability.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from fractions import Fraction
 
 from notes.ir.gm import drum_number
 from notes.lang.music import BeatsLike, E, Music, Note, Rest, S, W, beats, cat, place, stack
 from notes.lang.theory import chord_pitches, parse_pitch, voice_lead
 
-__all__ = ["chord", "chords", "euclid", "hit", "melody", "parse_hits", "steps"]
+__all__ = ["chord", "chords", "euclid", "hit", "melody", "parse_hits", "steps", "strum"]
+
+
+def strum(frets: Sequence[int | None], dur: BeatsLike = 1, *, vel: float = .75,
+          spread: BeatsLike = Fraction(1, 16), direction: str = 'down') -> Music:
+    """Sweep a standard guitar shape in low-to-high string notation.
+
+    strum((None, 3, 2, 0, 1, 0)) plays an open C downstroke. None skips
+    a string. spread is the time in beats between the first and last
+    sounded strings. Internal skips still take time. All notes end at dur.
+    """
+    if len(frets) != 6 or any(f is not None and (type(f) is not int or not 0 <= f <= 24) for f in frets):
+        raise ValueError('frets must contain six integers 0..24 or None')
+    if direction not in ('down', 'up'):
+        raise ValueError('direction must be down or up')
+    length, width = beats(dur), beats(spread)
+    if not 0 <= width < length:
+        raise ValueError('spread must be nonnegative and smaller than dur')
+    tuning = (40, 45, 50, 55, 59, 64)
+    indices = [i for i, fret in enumerate(frets) if fret is not None]
+    if not indices:
+        raise ValueError('at least one string must sound')
+    if direction == 'up':
+        indices.reverse()
+    span = max(1, abs(indices[-1]-indices[0]))
+    notes = []
+    for i in indices:
+        start = width*abs(i-indices[0])/span
+        note = Note(tuning[i]+frets[i], length-start, vel).param(string=6-i)
+        notes.append((start, note))
+    return place(notes, length=length)
 
 _HIT_VELOCITY = {"x": 0.8, "X": 1.0, "o": 0.5}
 _RESTS = frozenset(".-~")

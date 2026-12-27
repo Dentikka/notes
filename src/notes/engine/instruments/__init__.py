@@ -12,6 +12,7 @@ from notes.engine.instruments.rock_drums import RockKit
 from notes.engine.instruments.single_coil import SingleCoilGuitar
 from notes.engine.instruments.spectral import SpectralTone
 from notes.engine.instruments.spectral_bank import SpectralBank
+from notes.engine.instruments.steel import SteelGuitar
 from notes.engine.instruments.strings import BassGuitar, ElectricGuitar, Pluck
 from notes.engine.instruments.synth import Bass, Lead, Pad, Synth
 from notes.engine.instruments.synth_guitar import SynthGuitar
@@ -42,6 +43,7 @@ __all__ = [
     "Pluck",
     "RockKit",
     "SingleCoilGuitar",
+    "SteelGuitar",
     "SpectralBank",
     "SpectralTone",
     "Synth",

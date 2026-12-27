@@ -1,0 +1,159 @@
+"""Procedural steel-string acoustic guitar with touch-dependent radiation."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from notes.engine.articulation import _string_group, pitch_curve
+from notes.engine.base import Instrument, RenderContext, Voice
+from notes.engine.dsp import filt
+from notes.engine.hammer import _block_mode
+from notes.engine.instruments.strings import _STANDARD_TUNING, _gate
+from notes.engine.registry import register_instrument
+from notes.engine.steel import modes
+
+
+def _check(name, x, low, high):
+    if (isinstance(x, (bool, np.bool_)) or not isinstance(x, (float, int, np.integer, np.floating))
+            or not low <= x <= high):
+        raise ValueError(f'{name} must be finite in [{low}, {high}]')
+    return float(x)
+
+
+def _contact(n, sr, velocity, pitch, rng):
+    """Friction at release plus air and soundboard motion from the hand.
+
+    The low thud is an absolute excitation. Scaling it by string pressure
+    loses the body almost completely on soft, high-fret notes.
+    """
+    out = np.zeros(n)
+    m = min(n, int(.4*sr))
+    if m < 2:
+        return out
+    t = np.arange(m)/sr
+    soft = np.clip((.63-velocity)/.28, 0., 1.)
+    hard = np.clip((velocity-.63)/.27, 0., 1.)
+    treble = np.clip((pitch-48.)/24., 0., 1.)
+    # Pressure amplitude, e-fold time and frequency, all analytic.
+    air = .008+.015*soft+.008*hard
+    top = .026+.009*soft+.022*hard
+    delay = (.001+.009*(1.-soft)*(1.-.52*hard))*rng.uniform(.85, 1.15)
+    u = np.maximum(0., t-delay)
+    for f, gain, tau in ((104., air*1.23, .078), (190., top*1.21, .033), (278., .22*top, .016),
+                         (351., .16*top, .012), (532., .13*top, .013)):
+        phase = rng.uniform(-np.pi, np.pi)
+        out[:m] += gain*rng.uniform(.75, 1.15)*np.exp(-u/tau)*np.sin(2*np.pi*f*u+phase)
+    out[:m] *= 1.-np.exp(-u/.0013)
+    scrape = filt(rng.normal(size=m), 'highpass', 1300., sr, .7)
+    scrape = filt(scrape, 'lowpass', 3200.+5300.*velocity, sr, .7)
+    strength = (.0012+.0017*(1.-soft)+.025*hard**2)*(.25+treble)
+    # A light pre-contact precedes the much shorter release burst.
+    rustle = .15*np.exp(-t/.008)+1.2*(1.-np.exp(-u/.0007))*np.exp(-u/.028)
+    out[:m] += strength*scrape*(1.-np.exp(-t/.0007))*rustle
+    return out*min(1., velocity/.35)
+
+
+@register_instrument('steel_guitar')
+@dataclass(frozen=True, kw_only=True)
+class SteelGuitar(Instrument):
+    """Six-string acoustic, standard tuning, string=1 is high E, 6 is low E.
+
+    Velocity continuously changes modal balance and damping. pick_position
+    measures distance from the bridge as a fraction of open string length.
+    pick_hardness changes the upper partials independently of velocity.
+    Both can be set per note. legato suppresses pick contact. Explicit
+    string assignments damp the previous note on that string by default.
+    Fitted range E2-C6, frets 0-20. The radiation curve is evaluated at
+    the target note, so large slides do not track moving body resonances.
+    """
+    program: int | None = 25
+    pick_position: float = .185
+    pick_hardness: float = .5
+    contact: float = 1.
+    sustain: float = 1.
+    polarization: float = .29
+    release: float = .09
+    damp_replucks: bool = True
+    level: float = 1.
+
+    def __post_init__(self):
+        if not isinstance(self.damp_replucks, bool):
+            raise ValueError('damp_replucks must be boolean')
+        for key, lo, hi in (('pick_position', .01, .5), ('pick_hardness', 0., 1.), ('contact', 0., 3.),
+                            ('sustain', .1, 5.), ('polarization', 0., .8), ('release', .001, 3.),
+                            ('level', 0., 4.)):
+            object.__setattr__(self, key, _check(key, getattr(self, key), lo, hi))
+
+    def release_time(self):
+        return self.release
+
+    def choke_group_for(self, pitch, params):
+        return _string_group(params.get('string')) if self.damp_replucks else None
+
+    def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
+        p = v.params
+        auto = next((6-j for j in range(5, -1, -1) if _STANDARD_TUNING[j] <= v.pitch), 6)
+        string = p.get('string', auto)
+        if type(string) is not int or not 1 <= string <= 6:
+            raise ValueError('string must be an integer from 1 to 6')
+        fret = np.clip(v.pitch-_STANDARD_TUNING[6-string], 0., 20.)
+        pick = _check('pick_position', p.get('pick_position', self.pick_position), .01, .5)
+        hardness = _check('pick_hardness', p.get('pick_hardness', self.pick_hardness), 0., 1.)
+        legato = bool(p.get('legato', False))
+        sr = ctx.sr
+        gate = ctx.samples(v.dur)
+        n = gate+ctx.samples(self.release)
+        if not v.vel or not n:
+            return np.zeros(n)
+        t = np.arange(n)/sr
+        curve = pitch_curve(p, n, sr, vibrato_shape='push', rng=rng)
+        if curve is not None:
+            ratio = np.exp2(curve/12.)
+            if not np.isfinite(ratio).all() or np.any(ratio <= 0):
+                raise ValueError('invalid pitch curve')
+            clock = (np.cumsum(ratio)-ratio)/sr
+        h, freq, db, rate, lift = modes(string-1, fret, v.freq, v.vel, sr)
+        # A finite-width stroke rounds the comb zeros. Small differences
+        # of angle and mode coupling keep repeated plucks distinct.
+        point = np.clip(pick*2.**(fret/16.)+rng.normal(0., .006), .01, .88)
+        comb = np.sin(np.pi*h*point)
+        db += 10.*np.log10(.28+1.44*comb**2)
+        db += (hardness-.5-.32*legato)*4.3*np.minimum(4., np.log2(h))
+        db += rng.normal(0., 1.65, len(h))
+        # The short release is brightest on hard strokes near the treble end.
+        treble = np.clip((v.pitch-48.)/24., 0., 1.)
+        hard = np.clip((v.vel-.63)/.27, 0., 1.)
+        db += hard*np.minimum(1., freq/2600.)*(3.+treble)
+        db -= np.minimum(1., freq/2800.)*np.clip((.63-v.vel)/.28, 0., 1.)*3.
+        rate = rate*rng.uniform(.85, 1.15, len(h))/self.sustain
+        rate *= np.interp(v.vel, [.35, .63, .90], [1.09, 1., .87])
+        gain = np.copysign(10.**(db/20.), comb)
+        fast = np.exp(-t/.16)-np.exp(-.055/.16)
+        y = np.zeros(n)
+        for k, f in enumerate(freq):
+            angle = rng.normal(0., .75)
+            delta = 2.**(rng.uniform(-1.9, 1.9)/1200.)
+            cross = angle+rng.uniform(-np.pi, np.pi)
+            state = np.exp(1j*angle)
+            other = self.polarization*np.exp(1j*cross)
+            w = 2*np.pi*f
+            if curve is None:
+                wave = _block_mode(n, sr, 0., w, state, 60./rate[k])
+                if self.polarization:
+                    wave += _block_mode(n, sr, 0., w*delta, other, 76./rate[k])
+                wave *= min(1., (.47-f/sr)/.07)
+            else:
+                wave = np.cos(w*clock+angle)*np.exp(-np.log(10.)/20.*rate[k]*t)
+                if self.polarization:
+                    wave += self.polarization*np.cos(w*delta*clock+cross)*np.exp(-np.log(1000.)/76.*rate[k]*t)
+                wave *= np.clip((.47-f*ratio/sr)/.07, 0., 1.)
+            y += gain[k]*wave*np.exp(np.log(10.)/20.*(.055*rate[k]+lift[k]*fast))
+        if legato:
+            y *= .65*(1.-np.exp(-t/.008))
+        else:
+            delay = .009*min(1., max(0., (v.vel-.35)/.28))*(1.-.47*hard)
+            y *= 1.-np.exp(-np.maximum(t-delay, 0.)/.003)
+            if self.contact:
+                y += self.contact*_contact(n, sr, v.vel, v.pitch, rng)
+        return self.level*y*_gate(gate, n, sr, self.release)
