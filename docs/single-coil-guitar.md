@@ -37,6 +37,51 @@ notes on the same string. `damp_replucks=False` disables the damping.
    path uses GuitarAmp and Cabinet. Instrument `level` changes the amplifier
    input. Track gain acts downstream.
 
+## Controlling the ring of a picked note
+
+```python
+from notes import CoilResponse, SingleCoilGuitar
+
+long_ring = SingleCoilGuitar(
+    amplified=False, fret_damping=1.,
+    response=CoilResponse.preset("fsbs", secondary=1.),
+)
+upper_ring = SingleCoilGuitar(
+    amplified=False, fret_damping=1.,
+    response=CoilResponse(secondary=1.75, secondary_corner=1800.),
+)
+```
+
+`response=None` keeps the original waveform. On ringing notes,
+`lifetime` scales both decay times. `register`, `fret`, `touch` and
+`treble` vary them with note pitch, vibrating length, velocity and
+partial frequency. `colour` and `touch_colour` change the initial
+balance of partials. `secondary` sets the lifetime of the weaker
+vibration plane relative to the main one. With a positive
+`secondary_corner` the fundamental keeps its original lifetime on both
+planes. The ratio tends toward `secondary` at high frequencies. This
+control has no effect when `polarization=0`. Palm mutes retain the
+existing waveguide. A longer decay needs a sufficiently long note gate.
+
+The `fsbs` and `egfx` presets store independently fitted scalar
+controls. Their second-plane lifetime ratios are effective fit
+parameters. They do not establish how the original strings move.
+The `fsbs` version with `secondary=1.` is the sound of
+`examples/long_exposure.py`. That choice followed a comparison of
+five variants on 60 additional [FreePats FSBS Direct](https://github.com/freepats/electric-guitar-FSBS-direct)
+takes (CC0). It gave the smallest mean late-level error there. On
+30 different EGFxSet plucks the same settings worsened late levels.
+Keep the profile specific to the sound being modelled.
+
+`tools/coil_decay_fit.py` estimates the controls from isolated clean
+notes. `tools/coil_tail_audit.py` compares the original sound, global
+sustain, an independent fit with shared lifetimes, the two-plane fit
+with its lifetime ratio reset to one, and that fit as trained. Besides
+full-band metrics it follows narrow peaks across four windows and
+rejects lines shared by a majority of calibration recordings. This
+diagnostic can miss a moving partial or a note coinciding with a
+persistent line.
+
 ## Evaluation
 
 Scalar parameters were fitted on 54 clean notes from

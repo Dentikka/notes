@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 import numpy as np
@@ -10,6 +10,7 @@ import numpy as np
 from notes.engine.articulation import _string_group, pitch_curve
 from notes.engine.base import Effect, Instrument, RenderContext, Voice
 from notes.engine.coil import OPEN, PICKUPS, STIFFNESS, mode_parameters
+from notes.engine.coil_response import CoilResponse
 from notes.engine.dsp import filt, vel_gain
 from notes.engine.effects.pedal import PedalDrive
 from notes.engine.instruments.strings import ElectricGuitar, _gate, _pick_click, fret_scale
@@ -75,6 +76,8 @@ class SingleCoilGuitar(Instrument):
     contact scales the brief high-mode scrape on the three wound strings.
     fret_damping=1 applies the estimated correction to the late decay rate
     based on fret number and plain versus wound construction.
+    response optionally varies each mode's two lifetimes independently
+    and adjusts release colour with velocity on ringing notes.
     The existing steel waveguide handles palm mutes. The summed pickup path
     uses the same amplifier or PedalDrive and cabinet as ElectricGuitar.
     """
@@ -86,6 +89,7 @@ class SingleCoilGuitar(Instrument):
     contact: float = 1.
     fret_damping: float = 0.
     sustain: float = 1.
+    response: CoilResponse | Mapping[str, float] | None = None
     polarization: float = .19
     pitch_attack: float = 5.
     pick_noise: float = .38
@@ -107,6 +111,13 @@ class SingleCoilGuitar(Instrument):
         if not isinstance(self.amplified, bool):
             raise ValueError('amplified must be boolean')
         object.__setattr__(self, 'drive_stage', self._chain().drive_stage)
+        if isinstance(self.response, Mapping):
+            try:
+                object.__setattr__(self, 'response', CoilResponse(**self.response))
+            except TypeError as exc:
+                raise ValueError('invalid CoilResponse fields') from exc
+        if self.response is not None and not isinstance(self.response, CoilResponse):
+            raise ValueError('response must be a CoilResponse')
         for key in ('pickup_position', 'pick_position'):
             if getattr(self, key) is not None:
                 object.__setattr__(self, key, _control(key, getattr(self, key), .01, .5))
@@ -120,6 +131,10 @@ class SingleCoilGuitar(Instrument):
         spec = super().to_spec()
         if self.drive_stage is not None:
             spec['drive_stage'] = self.drive_stage.to_spec()
+        if self.response is not None:
+            spec['response'] = asdict(self.response)
+        else:
+            spec.pop('response')
         return spec
 
     def release_time(self):
@@ -178,6 +193,13 @@ class SingleCoilGuitar(Instrument):
                                                pick=pick, position=self.pickup_position)
         touch = hardness-.7+.32*(v.vel-.75)-.28*legato
         db += 5.5*touch*np.log2(h)
+        profile = self.response
+        if profile == CoilResponse():
+            profile = None
+        if profile is not None:
+            colour, primary, secondary = profile.factors(v.freq, 1./scale, v.vel, h, v.freq*mode)
+            db += colour
+            late = self.fret_damping*_late_loss(t, i, scale)/self.sustain
         # Signs follow the two geometric combs. The small random release phase
         # and a second vibration plane vary with the note seed.
         magnet = self.pickup_position or (_PARAMS[pickup]+_PARAMS[3]*(i-2.5)*(pickup == 0))
@@ -201,10 +223,24 @@ class SingleCoilGuitar(Instrument):
             wave = np.sin(theta)
             if self.polarization:
                 detune = 2.**(rng.uniform(-1.6, 1.6)/1200.)
-                wave += self.polarization*np.sin(theta*detune+rng.uniform(-np.pi, np.pi))
-            envelope = np.exp((np.log(10.)/20.)*(lift[k]*onset-slow[k]*t))
-            y += (gain[k]*envelope+edge[k]*edge_time)*wave*ceiling
-        if self.fret_damping:
+                other = self.polarization*np.sin(theta*detune+rng.uniform(-np.pi, np.pi))
+            if profile is None:
+                if self.polarization:
+                    wave += other
+                envelope = np.exp((np.log(10.)/20.)*(lift[k]*onset-slow[k]*t))
+                y += (gain[k]*envelope+edge[k]*edge_time)*wave*ceiling
+            else:
+                # Scale integrated losses, including the fret correction.
+                # The short wire contact keeps its own time constant.
+                loss = slow[k]*t+late
+                attack = lift[k]*onset
+                unit = np.log(10.)/20.
+                body = wave*np.exp(unit*(attack-loss/primary[k]))
+                if self.polarization:
+                    body += other*np.exp(unit*(attack-loss/secondary[k]))
+                    wave += other
+                y += (gain[k]*body+edge[k]*edge_time*wave)*ceiling
+        if self.fret_damping and profile is None:
             y *= 10.**(-self.fret_damping*_late_loss(t, i, scale)/(20.*self.sustain))
         y *= 1.72*(.69 if legato else 1.)
         if not legato and self.pick_noise:
