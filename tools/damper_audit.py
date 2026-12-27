@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import argparse
 import json
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
 from damper_fit import SR, TIME, anchor, band, curve, read
 from notes import Note, Piano, Song, Track
-from notes.ears import MertEar
+from notes.ears import MertEar, check_note_onset
 from notes.engine.mixer import _render_track
 from notes.ir import Score
 from scipy.signal import stft
@@ -112,6 +113,7 @@ def evaluate(folder, output, ear):
         hz = 440.*2**((note.pitch-69)/12.)
         ref = features(x, round(note.onset*SR), hz, ear)
         row = dict(id=c['id'], pitch=note.pitch, velocity=note.velocity, pedal=c['state'],
+                   timing=asdict(check_note_onset(x, SR, hz, note.onset)),
                    key=note.key_offset-note.onset, off=note.offset-note.onset, noise=ref['noise'],
                    t95=ref['t95'], env=ref['env'].tolist())
         for mode in MODES:
