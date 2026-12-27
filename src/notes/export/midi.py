@@ -46,7 +46,11 @@ def _program(spec: TrackSpec) -> int:
     inst = spec.instrument
     if inst.get("program") is not None:
         return int(inst["program"])
-    if inst.get("type") == "electric_guitar":
+    if inst.get("type") in ("electric_guitar", "single_coil_guitar"):
+        if not inst.get("amplified", True):
+            return 27
+        if pedal := inst.get("drive_stage"):
+            return 30 if pedal.get("compression", 0.) == 1. else 29
         drive = float(inst.get("drive", 0.5))
         return 30 if drive > 0.7 else 29 if drive > 0.35 else 27
     return 0
@@ -68,7 +72,7 @@ def write_midi(score: Score, path: str | Path, ppq: int = 480) -> Path:
         events = score.events_of(spec.name)
         if not events:
             continue
-        drums = spec.instrument.get("type") == "drums"
+        drums = spec.instrument.get("type") in ("drums", "rock_drums")
         ch = _DRUM_CHANNEL if drums else next(channels, 0)
         msgs = [(0, 0, _meta(0x03, spec.name.encode("utf-8")))]
         if not drums:
