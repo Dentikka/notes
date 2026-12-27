@@ -223,7 +223,7 @@ def _render_track(score: Score, name: str) -> tuple[int, np.ndarray, dict[str, A
     """
     spec = score.track(name)
     tempo = score.tempo_map()
-    ctx = RenderContext(sr=score.sample_rate, bpm=tempo.bpm_at(0), a4=score.a4, seed=score.seed)
+    ctx = RenderContext(sr=score.sample_rate, bpm=tempo.bpm_at(0), a4=score.a4, seed=score.seed, tempo=score.tempo)
     events = score.events_of(name)
     instrument = build_instrument(spec.instrument)
     inserts = instrument.inserts()
