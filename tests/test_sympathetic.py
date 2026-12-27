@@ -115,6 +115,19 @@ def test_bank_adds_no_continuous_noise_and_diffusion_requires_pedal():
     np.testing.assert_array_equal(stem(held), stem(Score.from_json(held.to_json())))
 
 
+def test_isolated_wet_track_is_additive_before_master_gain():
+    g = replace(PIANO, resonance_diffusion=.5)
+    held = [(0., 1.), (.7, .55), (1., 0.)]
+    study = HIT | Note(64, .37, .5).shift(.19)
+    combined = stem(score(study, piano=g, pedal=held))
+    plain = stem(score(study, piano=replace(g, sympathetic=0.), pedal=held))
+    wet = stem(score(study, piano=replace(g, resonance_only=True), pedal=held))
+    np.testing.assert_allclose(plain+wet, combined, atol=1e-8)
+    assert 0 < np.linalg.norm(wet) < .5*np.linalg.norm(plain)
+    with pytest.raises(ValueError):
+        Piano(resonance_only=True)
+
+
 def test_note_gate_json_and_midi(tmp_path):
     s = score(HIT | Note(69, 1.8, 0.), pedal=[(Fraction(1, 3), 1.), (1., 0.)])
     restored = Score.from_json(s.to_json())

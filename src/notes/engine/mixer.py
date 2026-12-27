@@ -154,6 +154,8 @@ def _render_voices(
             if bank is not None:
                 bank.excite(start, round(e.pitch), wave[:end-start], seed)
     if bank is not None:
+        if instrument.resonance_only:
+            return bank.render()
         out += bank.render()
     return out
 

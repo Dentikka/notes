@@ -21,6 +21,8 @@ def validate_resonance(instrument):
                 or not lo <= x <= hi):
             raise ValueError(f'{name} must be finite in [{lo}, {hi}]')
         object.__setattr__(instrument, name, float(x))
+    if not isinstance(instrument.resonance_only, bool) or (instrument.resonance_only and not instrument.sympathetic):
+        raise ValueError('resonance_only is boolean and requires positive sympathetic gain')
 
 
 def _spans(n, pedal, holds, undamped):

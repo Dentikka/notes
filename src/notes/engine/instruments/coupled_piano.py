@@ -76,6 +76,7 @@ class CoupledPiano(Instrument):
     sympathetic: float = 0.
     resonance_time: float = 1.
     resonance_diffusion: float = 0.
+    resonance_only: bool = False
 
     def __post_init__(self) -> None:
         validate_resonance(self)
