@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 from scipy.signal import lfilter
 
+from notes.engine import violin_bridge
 from notes.engine.articulation import _partial_gain_points, _unison_strings, pitch_curve
 from notes.engine.base import Instrument, RenderContext, Voice
 from notes.engine.bow_phrase import (
@@ -680,6 +681,15 @@ class BowedString(Instrument):
             offsets, touch = bow_curves(v.params['bow_points'], t)
             curve = offsets if curve is None else curve+offsets
         freq = np.full(n, v.freq) if curve is None else v.freq * 2 ** (curve / 12)
+        attack = 0.025 if v.params.get("legato", False) else self.attack
+        bridge = None
+        if isinstance(self, Violin) and self.violin_model == 'concert' and n:
+            if not np.isfinite(freq).all() or np.any(freq <= 0):
+                raise ValueError('invalid frequency on violin')
+            grain = bow_sensitivity('bow_grain', v.params.get('bow_grain', self.bow_grain))
+            bridge = violin_bridge.bridge(v, self.violin_string, t, ctx.sr, freq, touch, grain, attack, rng,
+                                           self.violin_color)
+            freq *= np.exp2(np.interp(t, bridge.t, bridge.drift) / 1200.)
         rows = bow_response(v.params['bow_response']) if 'bow_response' in v.params else self.bow_response
         if rows and n:
             # Interpolate controls at 1 ms intervals, leaving audio phase at full rate.
@@ -695,12 +705,15 @@ class BowedString(Instrument):
             bound = float(np.min(freq, initial=v.freq))
         else:
             bound = max(v.freq, float(np.max(freq, initial=v.freq)))
-        for k in range(1, min(81, int(ctx.sr * 0.47 / bound) + 1)):
-            hz = (freq if moving else v.freq) * k
+        count = bridge.gain.shape[1] if bridge is not None else min(80, int(ctx.sr * 0.47 / bound))
+        for k in range(1, count + 1):
+            hz = (freq if moving or bridge is not None else v.freq) * k
             body = 0.35 + sum(g / (1 + ((hz - f / self.body_size) / (w / self.body_size)) ** 2)
                               for f, w, g in ((460, 100, 0.9), (550, 90, 0.7), (2400, 700, 1.8)))
             amp = body * np.exp(-(k - 1) / (8 + 30 * controls['pressure'] * touch)) / k
-            if moving:
+            if bridge is not None:
+                amp *= np.interp(t, bridge.t, bridge.gain[:, k-1])
+            elif moving:
                 amp *= np.clip((.47*ctx.sr-hz)/(.04*ctx.sr), 0., 1.)
             partial = amp * np.sin(2 * np.pi * k * phase)
             if turns:
@@ -735,9 +748,15 @@ class BowedString(Instrument):
         if noise_seed is not None:
             excitation = np.random.default_rng(noise_seed).normal(size=n)
         highpass = corners['bow_noise_highpass']
-        if highpass is None:
-            highpass = min(1000 / self.body_size, ctx.sr * 0.3)
-        noise = filt(excitation, "highpass", highpass, ctx.sr, 0.7)
+        if bridge is not None:
+            y = violin_bridge.disperse(y,ctx.sr)
+            noise = violin_bridge.friction(excitation,t,bridge,ctx.sr)/.025
+            if highpass is not None:
+                noise = filt(noise, "highpass", highpass, ctx.sr, 0.7)
+        else:
+            if highpass is None:
+                highpass = min(1000 / self.body_size, ctx.sr * 0.3)
+            noise = filt(excitation, "highpass", highpass, ctx.sr, 0.7)
         if corners['bow_noise_lowpass'] is not None:
             noise = filt(noise, 'lowpass', corners['bow_noise_lowpass'], ctx.sr, 0.7)
         if db is not None and friction:
@@ -748,12 +767,17 @@ class BowedString(Instrument):
         if not moving:
             modulation_phase = rng.uniform(0, 2 * np.pi)
         y *= 1 + 0.025 * np.sin(2 * np.pi * 1.4 * t + modulation_phase)
-        attack = 0.025 if v.params.get("legato", False) else self.attack
-        env = adsr(ctx.samples(v.dur), n, ctx.sr, attack, 0.3, 0.88, self.release)
+        if bridge is None:
+            env = adsr(ctx.samples(v.dur), n, ctx.sr, attack, 0.3, 0.88, self.release)
+        else:
+            env = violin_bridge.envelope(t, ctx.samples(v.dur)/ctx.sr, attack, self.release,
+                                         v.vel, touch[-1] if moving else v.vel)
         if n:
             count = min(n, max(2, ctx.samples(0.002)))
             env[-count:] *= np.linspace(1, 0, count)
         gain = touch**1.5 if moving else vel_gain(v.vel)
+        if bridge is not None:
+            gain = gain*np.interp(t, bridge.t, bridge.amplitude)
         if db is not None:
             gain = gain*10.**(db/20.)
         if moving and '_bow_dips' in v.params:
@@ -765,6 +789,36 @@ class BowedString(Instrument):
 @dataclass(frozen=True, kw_only=True)
 class Violin(BowedString):
     """Solo violin body and bow preset."""
+
+    violin_model: str = "classic"
+    violin_string: str = "auto"
+    violin_color: float = 0.
+    bow_grain: float = 1.
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.violin_model not in ('classic', 'concert'):
+            raise ValueError('violin_model needs classic or concert')
+        violin_bridge.check_string(self.violin_string)
+        bow_sensitivity('violin_color', self.violin_color)
+        if self.violin_model != 'concert' and self.violin_color:
+            raise ValueError('violin_color requires the concert model')
+        bow_sensitivity('bow_grain', self.bow_grain)
+        if self.violin_model != 'concert' and self.violin_string != 'auto':
+            raise ValueError('violin_string requires the concert model')
+
+    @classmethod
+    def concert(cls, **overrides):
+        """Enable string-aware radiation, friction and pitch microvariation.
+
+        Choose violin_string per note, including within a slur. Auto selects
+        the highest available string. Explicit G, D, A accept 0..17 semitones
+        above open, E accepts 0..29. bow_grain (0..1) scales the slow drift
+        and harmonic flutter independently of bow_noise and vibrato.
+        violin_color blends two radiation profiles in dB. 0 is the DPA
+        response and 1 is the brighter, more even Neumann variant.
+        """
+        return cls(violin_model="concert", **{"release": .50, "level": .21, **overrides})
 
 
 @register_instrument("cello")

@@ -1,0 +1,203 @@
+"""Fingering, radiation and friction for Violin.concert()."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import lru_cache
+
+import numpy as np
+from scipy.signal import firwin2, lfilter, oaconvolve
+
+from notes.engine import violin_response as vr
+
+NAMES = ("G", "D", "A", "E")
+OPEN = np.array([55.0, 62.0, 69.0, 76.0])
+HARMONICS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 22, 32, 48)
+ORDER = (1, 2, 3, 5, 8, 14, 24, 48)
+REGISTER = (55, 61, 65, 69, 76, 82, 88, 96, 105)
+DYNAMICS = (0.35, 0.50, 0.65, 0.90)
+BANDS = np.array([160.0, 400.0, 800.0, 1400.0, 2200.0, 3300.0, 4700.0, 6600.0, 9200.0])
+
+
+def check_string(name):
+    if not isinstance(name, str) or name not in ("auto", *NAMES):
+        raise ValueError("violin_string needs auto, G, D, A or E")
+    return name
+
+
+def _index(name, key):
+    if check_string(name) == "auto":
+        return max(0, int(np.searchsorted(OPEN, key, side="right")) - 1)
+    i = NAMES.index(name)
+    if not OPEN[i] <= key <= OPEN[i] + (29 if i == 3 else 17):
+        raise ValueError(f"{key} outside the calibrated range of violin_string {name}")
+    return i
+
+
+def _weights(voice, default, axis):
+    """Choose from written notes, never from vibrato crossing an open string."""
+    path = voice.params.get("bow_points")
+    if not path:
+        idx = _index(voice.params.get("violin_string", default), voice.pitch)
+        return np.broadcast_to(np.eye(4)[idx], (len(axis), 4))
+    choices = voice.params.get("_violin_strings", (voice.params.get("violin_string"),) * len(path))
+    indices = [
+        _index(default if name is None else name, voice.pitch + point[1])
+        for name, point in zip(choices, path, strict=True)
+    ]
+    knots = np.array([p[0] for p in path])
+    k = np.clip(np.searchsorted(knots, axis), 1, len(path) - 1)
+    u = np.clip((axis - knots[k - 1]) / (knots[k] - knots[k - 1]), 0.0, 1.0)
+    w = (u * u * (3.0 - 2.0 * u))[:, None]
+    basis = np.eye(4)[indices]
+    return (1.0 - w) * basis[k - 1] + w * basis[k]
+
+
+def _interp(x, knots, values):
+    return np.column_stack([np.interp(x, knots, v) for v in np.asarray(values).T])
+
+
+def irregularity(t, rng):
+    """Band-limited by interpolation. No persistent detuning or free-running partials."""
+    knots = np.arange(0.0, t[-1] + 0.15, 0.068)
+    motion = rng.normal(size=(len(knots), 2))
+    return _interp(t, knots, np.clip(motion, -2.5, 2.5))
+
+
+@dataclass
+class Bridge:
+    t: np.ndarray
+    gain: np.ndarray
+    levels: np.ndarray
+    drift: np.ndarray
+    amplitude: np.ndarray
+
+
+def onset_scale(gate, attack):
+    return max(0.001, attack) / 0.12 * np.clip(gate / 0.95, 0.06, 1.0)
+
+
+def envelope(t, gate, attack, release, initial, final):
+    """Relative dB for a sustained bow. Compress the gesture for short gates."""
+    if gate <= 0:
+        return np.zeros_like(t)
+    rise = _interp(
+        [initial],
+        DYNAMICS,
+        [
+            (-22, -17.5, -16.2, -14.7, -14.0, -11.6, -9.2, -6.7, -3.4, 0.0),
+            (-22, -17.5, -15.6, -12.4, -10.9, -8.3, -7.1, -4.4, -2.7, 0.0),
+            (-22, -16.2, -13.3, -9.0, -7.2, -5.7, -4.0, -2.7, -1.6, 0.0),
+            (-22, -14.0, -8.6, -5.9, -4.2, -3.1, -2.9, -1.9, -1.2, 0.0),
+        ],
+    )[0]
+    scale = onset_scale(gate, attack)
+    time = np.minimum(t, gate) / scale
+    up = np.interp(time, (0.0, 0.016, 0.036, 0.061, 0.091, 0.136, 0.206, 0.306, 0.466, 0.72), rise)
+    fall = _interp(
+        [final],
+        DYNAMICS,
+        [
+            (0.0, -4.8, -8.8, -10.8, -17.9, -25.0, -60.0),
+            (0.0, -5.4, -9.9, -13.6, -19.0, -28.0, -60.0),
+            (0.0, -5.1, -10.8, -16.4, -26.8, -36.0, -60.0),
+            (0.0, -3.0, -9.7, -18.3, -29.0, -40.0, -60.0),
+        ],
+    )[0]
+    tail = release * np.clip(0.17 + 0.6 * gate, 0.2, 1.0)
+    down = np.interp(
+        t - gate, (-min(0.21, 0.21 * gate), 0.0, 0.1 * tail, 0.2 * tail, 0.44 * tail, 0.7 * tail, tail), fall
+    )
+    fade = np.clip(time / 0.006, 0.0, 1.0) * np.clip((gate + tail - t) / 0.003, 0.0, 1.0)
+    return 0.88 * fade * 10.0 ** ((up + down) / 20.0)
+
+
+def bridge(v, default, t, sr, hz, vel, amount, attack, rng, color):
+    """Evaluate absolute frequency, harmonic order and stop distance every millisecond."""
+    i = np.unique(np.r_[np.arange(0, len(t), max(1, round(sr * 0.001))), len(t) - 1])
+    axis = t[i]
+    wire = _weights(v, default, axis)
+    key = v.pitch + 12.0 * np.log2(hz[i] / v.freq)
+    velocity = np.broadcast_to(vel, t.shape)[i]
+    force = (np.interp(velocity, DYNAMICS, np.arange(4)) - 1.6) / 1.6
+    pos = np.clip(key - wire @ OPEN, 0.0, 29.0)
+    stop = np.clip(1.0 - pos / 0.6, 0.0, 1.0)
+    level = (
+        np.array(vr.OFFSET)
+        + _interp(key, REGISTER, vr.REGISTER)
+        + wire @ vr.WIRE
+        + _interp(velocity, DYNAMICS, vr.DYNAMIC)
+        + stop[:, None] * vr.OPEN
+    )
+    # Velocity will also be applied in the common gain stage. Use the same
+    # law outside the measured interval, with no division by a silent key.
+    reference = np.clip(velocity, DYNAMICS[0], DYNAMICS[-1])
+    trim = np.clip(level[:, 0] + 26.0 - 30.0 * np.log10(reference), -10.0, 7.0)
+    if color:
+        # A second, more even register. Retain the stroke-dependent component
+        # and a fraction of the original string and position contrasts.
+        neutral = np.asarray(vr.DYNAMIC)[2]
+        adjustment = _interp(velocity, DYNAMICS, vr.DYNAMIC) - neutral
+        flat = adjustment[:, 0] - 30.0 * np.log10(reference / 0.65)
+        trim += 0.8 * color * (flat - trim)
+        friction_db = _interp(key, (65.0, 73.0), (vr.BRIGHT_LOW, vr.BRIGHT_HIGH))
+        level[:, 1:] += 0.9 * color * (friction_db + adjustment[:, 1:] - level[:, 1:])
+    level[:, 1:] = np.clip(level[:, 1:], -62.0, -23.0)
+    h = np.arange(1.0, min(80, int(0.47 * sr / np.min(hz))) + 1)
+    f = hz[i, None] * h
+    pitch = 69.0 + 12 * np.log2(f / 440.0)
+    shape = np.interp(pitch, np.arange(55.0, 124.0, 0.5), vr.BODY)
+    shape += np.interp(h, HARMONICS, vr.ORDER)
+    shape += force[:, None] * (
+        np.interp(h, ORDER, vr.FORCE) + np.interp(pitch, np.arange(55.0, 123.0, 3.0), vr.BRIGHTNESS)
+    )
+    shape += wire @ _interp(h, HARMONICS, np.asarray(vr.STRING).T).T
+    shape += ((pos - 7.0) / 9.0)[:, None] * (wire @ _interp(h, ORDER, np.asarray(vr.POSITION).T).T)
+    shape += force[:, None] * (wire @ _interp(h, ORDER, np.asarray(vr.TOUCH).T).T)
+    if color:
+        bright = np.interp(pitch, np.arange(55.0, 125.0, 2.5), vr.BRIGHT_BODY)
+        bright += np.interp(h, (1, 2, 3, 4, 6, 9, 13, 20, 36), vr.BRIGHT_ORDER)
+        shape += 0.85 * color * (bright - shape)
+    shape = np.clip(shape, -24.0, 20.0) - np.clip((f - 9000.0) * 0.0017, 0.0, 17.0)
+    # High partials build up after the low ones, especially on quiet bows.
+    lag = np.interp(velocity[0], DYNAMICS, (8.0, 7.0, 5.0, 1.0))
+    decay = np.exp(-axis / (0.078 * onset_scale(v.dur, attack)))
+    shape -= lag * decay[:, None] * np.clip((f - 950.0) / 2500.0, 0.0, 1.0)
+    # Normalize relative to a nominal pressure, so expressive overrides still act.
+    base = 0.35 + sum(g / (1 + ((f - f0) / w) ** 2) for f0, w, g in [(460, 100, 0.9), (550, 90, 0.7), (2400, 700, 1.8)])
+    base *= np.exp(-(h - 1) / (8 + 30 * 0.55 * velocity[:, None])) / h
+    roll = np.clip((0.47 * sr - f) / (0.04 * sr), 0.0, 1.0)
+    rms = np.sqrt(0.5 * np.sum((base * roll) ** 2 * 10.0 ** (shape / 10.0), axis=1))
+    noise = irregularity(axis, rng) * amount
+    drift = noise[:, 0] * np.interp(velocity, DYNAMICS, (2.75, 1.65, 1.65, 1.7))
+    flutter = noise[:, 1, None] * np.minimum(1.6, 0.19 + 0.22 * np.log2(h))
+    gain = 10.0 ** ((shape + flutter) / 20.0) * roll / np.maximum(rms[:, None], 0.1)
+    return Bridge(axis, gain, 10.0 ** (level[:, 1:] / 20.0), drift, 10.0 ** (trim / 20.0))
+
+
+@lru_cache(maxsize=12)
+def _friction_filters(sr):
+    """Overlapping linear-phase bands. Their amplitudes add through the crossovers."""
+    centers = np.sqrt(BANDS[1:] * BANDS[:-1])
+    knots = np.r_[0.0, 95.0, centers, 11200.0]
+    axis = np.unique(np.r_[knots[knots < sr / 2], sr / 2])
+    height = np.sqrt(0.5 * sr / np.diff(BANDS))
+    curves = _interp(axis, knots, np.pad(np.diag(height), ((2, 1), (0, 0))))
+    return tuple(firwin2(2 * max(8, round(0.008 * sr)) + 1, axis, row, fs=sr) for row in curves.T)
+
+
+def friction(white, t, profile, sr):
+    result = np.zeros_like(white)
+    for kernel, levels in zip(_friction_filters(sr), profile.levels.T, strict=True):
+        result += oaconvolve(white, kernel, mode="same") * np.interp(t, profile.t, levels)
+    return result
+
+
+def disperse(wave, sr):
+    """Short stable all-pass sections change the phase of a saw-like stack."""
+    for hz, decay in ((465.0, 0.0022), (1170.0, 0.0018), (2620.0, 0.0011), (4150.0, 0.0009)):
+        if hz < 0.43 * sr:
+            r = np.exp(-1 / (decay * sr))
+            a = [1.0, -2 * r * np.cos(2 * np.pi * hz / sr), r * r]
+            wave = lfilter(a[::-1], a, wave)
+    return wave
