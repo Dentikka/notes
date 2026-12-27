@@ -106,6 +106,17 @@ class Room(Effect):
     damp: float = 0.5
     mix: float = 0.3
 
+    @classmethod
+    def combo_mic(cls) -> Room:
+        """Quiet, diffuse decay after a close guitar combo, for use as a track insert.
+
+        Effective decay and wet fraction fit to the P1 isolated palm strokes in
+        Guitar-TECHS (https://zenodo.org/records/14963133, CC BY 4.0).
+        The decay represents the recorded chain, not a measured room RT60.
+        No recorded samples or impulse responses are loaded.
+        """
+        return cls(size=.35, decay=5.4, damp=.56, mix=10.**(-21./10.))
+
     def process(self, x: np.ndarray, ctx: RenderContext) -> np.ndarray:
         dry = np.atleast_2d(x)
         dry = np.repeat(dry, 2, axis=0) if dry.shape[0] == 1 else dry

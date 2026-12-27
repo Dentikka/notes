@@ -130,3 +130,25 @@ def test_score_repluck_and_drive():
     np.testing.assert_array_equal(render_score(score).audio, render_score(other).audio)
     assert guitar.inserts()[1] == stage
     assert guitar.choke_group_for(49, {"string": 5}) == guitar.choke_group_for(52, {"string": 5})
+
+
+def test_combo_mic_has_a_quiet_stereo_return_and_round_trips():
+    from notes import Cabinet, Room
+
+    room = Room.combo_mic()
+    ctx = RenderContext(24000, 84)
+    silence = np.zeros(24000)
+    assert not room.process(silence, ctx).any()
+    impulse = silence.copy()
+    impulse[0] = 1.
+    result = room.process(impulse, ctx)
+    assert result.shape == (2, 24000)
+    np.testing.assert_allclose(result[:, 0], 1., atol=1e-6)
+    assert not np.array_equal(result[0], result[1])
+    assert 0.001 < np.linalg.norm(result[:, 4800:]) < .16
+    assert room.tail(ctx) >= 1.2*room.decay
+    fx = (Cabinet(model="combo", room=0.), room)
+    track = Track("electric", replace(CONTACT, amplified=False), fx=fx)
+    score = Song(track(Note(52, .12, .68).param(string=5, palm_mute=True)), sample_rate=24000).compile()
+    copy = Score.from_json(score.to_json())
+    np.testing.assert_array_equal(render_score(score).audio, render_score(copy).audio)
