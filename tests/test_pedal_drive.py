@@ -152,3 +152,15 @@ def test_integration_improves_high_gain_guitar_against_high_rate_control():
     gold = effect._clip(x, 64)
     rms = lambda y: np.linalg.norm((y-gold)[500:-500])  # noqa: E731
     assert rms(replace(effect, integrated=True)._clip(x)) < .4*rms(effect._clip(x))
+
+
+@pytest.mark.parametrize('name', ['overdrive', 'crunch', 'distortion'])
+def test_preset_gain_and_tracking(name):
+    stage = PedalDrive.preset(name)
+    assert stage.integrated and stage == build_effect(stage.to_spec())
+    assert PedalDrive.preset(name, gain_db=28.) == replace(stage, gain_db=28.)
+    x = np.random.default_rng(42).standard_normal((2, 17041))
+    ctx = RenderContext(44100, 60)
+    np.testing.assert_array_equal(stage.process(x, ctx), stage._process(x, ctx, factor=4))
+    with pytest.raises(ValueError):
+        PedalDrive.preset('unknown')

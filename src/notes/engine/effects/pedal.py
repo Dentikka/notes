@@ -90,6 +90,31 @@ class PedalDrive(Effect):
     trim_db: float = -20.
     integrated: bool = False
 
+    @classmethod
+    def preset(cls, name: str, **overrides) -> PedalDrive:
+        """Scalar voicings fitted to isolated EGFxSet strokes (CC BY 4.0).
+
+        These reproduce the response at one recorded setting per device.
+        The files have individual gain normalization. gain_db therefore
+        describes model drive and trim_db matches the stock guitar's mix
+        level, not an absolute voltage or a manufacturer knob position.
+        """
+        if name == 'overdrive':
+            options = dict(gain_db=58.9477, tight_hz=801.8, bass_db=-36., bandwidth_hz=6872.4,
+                           compression=.7434, bias=-.1077, direct=9.385, presence_hz=100.,
+                           presence_db=-3.5331, cutoff_hz=1106.94, trim_db=-24.5214)
+        elif name == 'crunch':
+            options = dict(gain_db=59.4163, tight_hz=270.51, bass_db=-4.5332, bandwidth_hz=7966.8,
+                           compression=.9913, bias=.3783, direct=.2209, presence_hz=597.63,
+                           presence_db=-6.3764, cutoff_hz=15836.17, trim_db=-18.8616)
+        elif name == 'distortion':
+            options = dict(gain_db=74.4113, tight_hz=586.4, bass_db=-10.9291, bandwidth_hz=6123.38,
+                           compression=1., bias=.5905, direct=1.0825, presence_hz=135.,
+                           presence_db=-6.0664, cutoff_hz=3020.92, trim_db=-16.0716)
+        else:
+            raise ValueError('unknown pedal preset, use overdrive, crunch or distortion')
+        return cls(**{**options, 'integrated': True, **overrides})
+
     def __post_init__(self):
         if not isinstance(self.integrated, bool):
             raise ValueError('integrated must be boolean')
@@ -122,12 +147,16 @@ class PedalDrive(Effect):
         return resample_poly(wet, 1, factor, axis=-1)[..., :x.shape[-1]]
 
     def process(self, x: np.ndarray, ctx: RenderContext) -> np.ndarray:
+        return self._process(x, ctx, factor=4)
+
+    def _process(self, x: np.ndarray, ctx: RenderContext, *, factor: int) -> np.ndarray:
+        """Same path at alternate clip rates for convergence checks."""
         if not x.size:
             return x.copy()
         sr = ctx.sr
         direct = x-_pole(x, sr, 22.)
         pre = direct+(db_to_gain(self.bass_db)-1.)*_pole(direct, sr, self.tight_hz)
-        wet = self._clip(_pole(pre, sr, self.bandwidth_hz))
+        wet = self._clip(_pole(pre, sr, self.bandwidth_hz), factor)
         y = wet+self.direct*direct
         y -= _pole(y, sr, 28.)
         high = y-_pole(y, sr, self.presence_hz)
