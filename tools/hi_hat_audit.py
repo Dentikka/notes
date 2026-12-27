@@ -44,10 +44,11 @@ def closure(x):
     return .01*peak+.005
 
 
-def synth(art, velocity, kit, mode, seed, cue, *, opening=None):
-    plates = mode in ('neutral', 'plates')
+def synth(art, velocity, kit, mode, seed, cue, *, opening=None, full_tail=False):
+    plates = mode in ('neutral', 'plates', 'long_ring')
     color = .5 if mode == 'neutral' else float(kit == 'colomboADK')
-    source = RockKit(hat_model='plates', hat_color=color) if plates else RockKit()
+    model = 'long_ring' if mode == 'long_ring' else 'plates'
+    source = RockKit(hat_model=model, hat_color=color) if plates else RockKit()
     gap = {'closed': 0., 'foot': 0., 'half': .5}.get(art, 1.) if opening is None else opening
     # Use the old open voice with a shorter ring for half-open, and also
     # compare an old-voice control with approximate matched durations.
@@ -72,6 +73,8 @@ def synth(art, velocity, kit, mode, seed, cue, *, opening=None):
     score = Song(Track('hat', source)(place(events)), seed=seed, sample_rate=SR, bpm=60).compile()
     ctx = RenderContext(SR, 60, seed=seed)
     duration = cue+.3 if cue is not None else WINDOW[art]+.1
+    if full_tail:
+        duration = max(duration, *(float(e.time)+source.release_time_for(dict(e.params)) for e in score.events))
     return _render_voices(source, score.events, score.tempo_map(), ctx, round(duration*SR), 'hat')
 
 
@@ -90,7 +93,12 @@ def features(x, ear):
     return db, levels, float(centroid), float(q95), vector
 
 
-def measure(case, raw, ear=None):
+def tail_times(x):
+    energy = np.cumsum(x*x)
+    return np.searchsorted(energy, np.array([.50, .95, .99])*energy[-1])*1000./SR
+
+
+def measure(case, raw, ear=None, *, full_tail=False):
     ref, start = align(raw)
     art = case['art']
     cue = closure(ref) if art == 'close' else None
@@ -104,12 +112,14 @@ def measure(case, raw, ear=None):
     transfer = case['kit'] == 'salamander'
     gap = case['opening'] if transfer else None
     row.update(opening=case.get('opening'), file=Path(case.get('path', '')).name)
-    for mode in MODES:
+    if full_tail:
+        row['full_ms'] = tail_times(ref).tolist()
+    for mode in (*MODES, 'long_ring') if full_tail else MODES:
         if transfer and mode == 'plates':
             continue  # The independent kit has no fitted color.
         row[mode] = []
         for seed in SEEDS:
-            y, _ = align(synth(art, row['velocity'], row['kit'], mode, seed, cue, opening=gap))
+            y, _ = align(synth(art, row['velocity'], row['kit'], mode, seed, cue, opening=gap, full_tail=full_tail))
             if len(y) < n:
                 raise ValueError('short render buffer')
             db, env, center, duration, vector = features(y[:n], ear if seed == SEEDS[0] else None)
@@ -118,6 +128,11 @@ def measure(case, raw, ear=None):
             score = dict(seed=seed, spectrum_db=float(abs(db-spectrum).mean()),
                          envelope_db=float(errors[supported].mean()), centroid_hz=abs(center-centroid),
                          q95_ms=abs(duration-q95), mert=float(vector@target) if vector is not None else None)
+            if full_tail:
+                times = tail_times(y)
+                score['full_ms'] = times.tolist()
+                for percent, error in zip((50, 95, 99), abs(times-row['full_ms']), strict=True):
+                    score[f'full{percent}_ms'] = float(error)
             if cue is not None:
                 # The 10 ms frame containing the cue and twelve subsequent frames.
                 i = int(cue*100)
@@ -126,7 +141,7 @@ def measure(case, raw, ear=None):
     return row
 
 
-def audit(cases, output, ear=None):
+def audit(cases, output, ear=None, *, full_tail=False):
     seen = set()
     rows = []
     for case in cases:
@@ -139,7 +154,7 @@ def audit(cases, output, ear=None):
         if digest in seen:
             raise ValueError(f'duplicate decoded hit {path.name}')
         seen.add(digest)
-        row = measure(case, raw, ear if case['role'] == 'check' else None)
+        row = measure(case, raw, ear if case['role'] == 'check' else None, full_tail=full_tail)
         rows.append(row)
         print(path.name, row['cue'], round(row['seconds'], 3), flush=True)
         output.write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
@@ -150,6 +165,7 @@ if __name__ == '__main__':
     parser.add_argument('manifest', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--checkpoint', type=Path)
+    parser.add_argument('--full-tail', action='store_true', help='measure full energy times and long-ring hats')
     args = parser.parse_args()
     ear = None
     if args.checkpoint:
@@ -157,4 +173,4 @@ if __name__ == '__main__':
 
         torch.set_num_threads(2)
         ear = MertEar(args.checkpoint)
-    audit(json.loads(args.manifest.read_text()), args.output, ear)
+    audit(json.loads(args.manifest.read_text()), args.output, ear, full_tail=args.full_tail)

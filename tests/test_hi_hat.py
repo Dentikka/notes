@@ -120,3 +120,28 @@ def test_independent_kit_uses_unfitted_color_and_handles_foot():
     for mode in ('legacy', 'timed', 'neutral'):
         low, high = [synth('half', .5, 'salamander', mode, 17, None, opening=g) for g in (.125, .875)]
         assert np.linalg.norm(low[10000:]) < np.linalg.norm(high[10000:])
+
+
+@pytest.mark.parametrize('rate', [8000, 22050, 44100, 48000])
+def test_slow_free_plate_modes_and_foot_release(rate):
+    kit = replace(KIT, hat_model='long_ring')
+    y = hit(46, kit, sr=rate)
+    assert 8*rate < len(y) <= kit.release_time()*rate and np.isfinite(y).all()
+    assert np.linalg.norm(y[rate:2*rate])/np.linalg.norm(y) > .05
+    energy = np.cumsum(y*y)
+    assert 1.4 < np.searchsorted(energy, .95*energy[-1])/rate < 2.2
+    assert len(hit(46, kit, sr=rate, decay=1.5)) <= rate*kit.release_time_for({'decay': 1.5})
+    assert len(hit(44, kit, sr=rate)) == round(.38*rate)
+    np.testing.assert_array_equal(hit(42, kit, sr=rate, hat_openness=1.), y)
+
+
+def test_long_ring_is_continuous_across_nearby_gaps_and_can_be_choked():
+    kit = replace(KIT, hat_model='long_ring')
+    a = hit(46, kit, sr=16000, hat_openness=.75)
+    b = hit(46, kit, sr=16000, hat_openness=.75001)
+    assert np.linalg.norm(a-b[:len(a)])/np.linalg.norm(a) < .001
+    part = Note(46, .05).param(hat_openness=.9) | Note(44, .1).shift(.4)
+    score = Song(Track('kit', kit)(part), sample_rate=16000, bpm=60, loudness=None).compile()
+    y = render_score(score).audio
+    assert y.shape[1] < 16000
+    np.testing.assert_array_equal(y, render_score(Score.from_json(score.to_json())).audio)

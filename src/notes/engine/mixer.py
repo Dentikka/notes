@@ -87,7 +87,7 @@ def _render_voices(
     if isinstance(instrument, BowedString) and any(e.param('bow_group') is not None for e in events):
         events = bow_phrases(events, tempo)
     choke = instrument if choke_source is None else choke_source
-    plates = isinstance(instrument, RockKit) and instrument.hat_model == 'plates'
+    plates = isinstance(instrument, RockKit) and instrument.hat_model != 'legacy'
     pedal = pedal_motion(events, tempo, ctx) if plates else ()
     cuts = _choke_cuts(choke.choke_groups(), events,
                        group_for=lambda event: choke.choke_group_for(event.pitch, dict(event.params)))
