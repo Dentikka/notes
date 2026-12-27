@@ -13,6 +13,7 @@ from notes.engine.articulation import _partial_gains, _string_group, pitch_curve
 from notes.engine.base import Effect, Instrument, RenderContext, Voice
 from notes.engine.bass import STYLES, contact_tone, excitation, length_ratio, technique
 from notes.engine.bass import attack as bass_attack
+from notes.engine.bass_profile import apply_profile, validate_profile
 from notes.engine.dsp import adsr, delay, filt, karplus_strong, vel_gain
 from notes.engine.effects.pedal import PedalDrive
 from notes.engine.effects.spectral_guide import SpectralGuide
@@ -528,6 +529,8 @@ class BassGuitar(Instrument):
     Explicit string=1..4 corresponds to G,D,A,E. Without an assignment the
     lowest fret is used. palm_mute selects mute and legato omits impacts.
     damp_replucks fades the previous sound on the same assigned string.
+    BassGuitar.studio() selects a modal string and delayed fret impacts.
+    The waveguide remains the default. A legacy note always uses it.
     In a track, sympathetic (0..3) excites idle strings via the bridge.
     Use damp_strings=(4, 3) on a note to stop the low E and A as well.
     """
@@ -553,6 +556,18 @@ class BassGuitar(Instrument):
     release: float = 0.08
     level: float = 0.19
     sympathetic: float = 0.
+    bass_model: str = 'waveguide'
+    bass_profile: tuple[tuple[float, ...], ...] = ()
+
+    @classmethod
+    def studio(cls, **overrides):
+        """A dual-pickup bass with two vibration planes and per-technique losses."""
+        return cls.articulated(**{'bass_model': 'studio', 'drive': 0., 'pitch_attack': 7., **overrides})
+
+    @classmethod
+    def roundwound(cls, **overrides):
+        """Bright low-action setup. Velocity controls fret buzz and note decay."""
+        return cls.studio(**{'bass_model': 'roundwound', 'technique': 'pick', 'tone': 1., **overrides})
 
     @classmethod
     def articulated(cls, **overrides):
@@ -565,6 +580,16 @@ class BassGuitar(Instrument):
     def __post_init__(self) -> None:
         technique(self.technique)
         validate_sympathetic(self)
+        if self.bass_model not in ('waveguide', 'studio', 'roundwound'):
+            raise ValueError('bass_model must be waveguide, studio or roundwound')
+        object.__setattr__(self, 'bass_profile', validate_profile(self.bass_profile))
+        if self.bass_profile and self.bass_model != 'studio':
+            raise ValueError('bass_profile requires bass_model=studio')
+        if self.bass_model != 'waveguide':
+            for name in ('sustain', 'treble_decay'):
+                value = getattr(self, name)
+                if not np.isfinite(value) or value <= 0:
+                    raise ValueError(f'{name} must be finite and positive')
         if not isinstance(self.damp_replucks, bool):
             raise ValueError('damp_replucks must be boolean')
         object.__setattr__(self, 'partial_t60_scales', decay_scales(self.partial_t60_scales))
@@ -578,6 +603,10 @@ class BassGuitar(Instrument):
 
     def to_spec(self):
         spec = super().to_spec()
+        if self.bass_model == 'waveguide':
+            spec.pop('bass_model')
+        if not self.bass_profile:
+            spec.pop('bass_profile')
         if not self.sympathetic:
             spec.pop('sympathetic')
         return spec
@@ -612,7 +641,10 @@ class BassGuitar(Instrument):
         position = _bass_pickup_position(v.params.get('pickup_position', self.pickup_position))
         secondary = decay_scales(v.params.get('secondary_t60_scales', self.secondary_t60_scales))
         mode = technique(v.params.get('technique', self.technique))
-        style = STYLES.get('mute' if muted and mode != 'legacy' else mode)
+        if muted and mode != 'legacy':
+            mode = 'mute'
+        style = STYLES.get(mode)
+        studio = style is not None and self.bass_model != 'waveguide'
         if not style and 'pick_position' in v.params:
             raise ValueError('per-note bass pick_position requires an articulated technique')
         clank = self.clank
@@ -634,6 +666,10 @@ class BassGuitar(Instrument):
         lag = int(round(position * sr / v.freq))
 
         def string(m: int) -> np.ndarray:
+            if studio:
+                from notes.engine.bass_motion import motion
+
+                return motion(m, sr, rng, self, v, mode, ratio, stiffness, position, contact, losses, secondary)
             if style:
                 from notes.engine.pickup import spatial_pickup
 
@@ -665,12 +701,24 @@ class BassGuitar(Instrument):
             curve = glide if curve is None else curve + glide
         y = string(n) if curve is None else variable_rate_read(
             string, curve, interpolation=v.params.get("pitch_interpolation", "linear"))
-        if style and not legato:
+        gain = vel_gain(v.vel)
+        if studio:
+            from notes.engine.bass_motion import collision, compressed_touch, rattle
+
+            if self.bass_model == 'roundwound':
+                gain = compressed_touch(v.vel)
+                if not legato and mode != 'mute':
+                    rattle(y, sr, rng, v, clank)
+            if not legato:
+                collision(y, sr, rng, v, mode, clank)
+            if self.bass_profile:
+                y = apply_profile(y, sr, self.bass_profile[tuple(STYLES).index(mode)], legato)
+        elif style and not legato:
             y = bass_attack(y, sr, rng, v.freq, v.vel, style, clank)
         elif clank and not legato:
             k = min(n, int(0.03 * sr))
             burst = filt(rng.uniform(-1.0, 1.0, k), "bandpass", 3000.0, sr, 0.9) * np.exp(-np.arange(k) / (0.005 * sr))
             y[:k] += clank * v.vel * burst / max(float(np.max(np.abs(burst))), 1e-9) * float(np.max(np.abs(y)))
-        if style:
+        if style and not studio:
             y = contact_tone(y, sr, style, v.vel)
-        return self.level * vel_gain(v.vel) * y * _gate(gate, n, sr, self.release)
+        return self.level * gain * y * _gate(gate, n, sr, self.release)

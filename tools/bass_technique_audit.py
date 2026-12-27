@@ -18,7 +18,8 @@ from notes import BassGuitar
 from notes.ears import MertEar
 from notes.engine import RenderContext, Voice, read_wav
 from notes.engine.bass import OPEN, STYLES
-from scipy.signal import butter, sosfiltfilt, stft, welch
+from notes.engine.bass_profile import LIMITS, SIZE, validate_profile
+from scipy.signal import butter, sosfilt, sosfiltfilt, stft, welch
 
 SR = 44100
 SPAN = round(1.35*SR)
@@ -68,7 +69,7 @@ def tuning(x, prior):
     return float(np.median(estimates)) if len(estimates) >= 3 else None
 
 
-def render(case, variant, frequency, seed):
+def render(case, variant, frequency, seed, *, profile=()):
     mode = case['mode']
     params = {'string': case['string']}
     if variant == 'legacy':
@@ -77,8 +78,8 @@ def render(case, variant, frequency, seed):
         slap = mode in ('thumb', 'pop')
         bass = BassGuitar(brightness=.8 if slap or mode == 'pick' else .4, clank=1. if slap else .3)
         params['palm_mute'] = mode == 'mute'
-    elif variant in ('common', 'articulated', 'neck_strike', 'round'):
-        bass = BassGuitar.articulated()
+    elif variant in ('common', 'articulated', 'neck_strike', 'round', 'studio'):
+        bass = BassGuitar.studio(bass_profile=profile) if variant == 'studio' else BassGuitar.articulated()
         params['technique'] = 'finger' if variant == 'common' else mode
         if variant == 'neck_strike' and mode == 'thumb':
             params['pick_position'] = bass.pick_position*2.98
@@ -173,6 +174,118 @@ def locate(case, *, retry_onset=False):
     return x, start, hz, None
 
 
+def impact(y, frequency):
+    """Early and late levels, ten harmonics, and time of the high-frequency peak."""
+    y = normalized(y)
+    high = sosfilt(butter(3, (2750., 8000.), fs=SR, btype='bandpass', output='sos'), y[:round(.082*SR)])
+    window = np.ones(round(.003*SR))
+    peak_ms = float(np.argmax(np.convolve(high**2, window, mode='same')[:round(.07*SR)])*1000./SR)
+    return signature(y, frequency), peak_ms
+
+
+def fit_profiles(cases, seed=919, *, retry_onset=False, steps=2):
+    """Estimate per-instrument medians across positions, independent of note order."""
+    if steps<1:
+        raise ValueError('at least one fit step is required')
+    banks={}
+    seen=set()
+    rejected=[]
+    for case in cases:
+        key=case['bass'],case['string'],case['fret'],case['mode']
+        if key in seen or case['sha256'] in seen:
+            raise ValueError('duplicate reference or position')
+        seen.update((key,case['sha256']))
+        x,_,hz,_=locate(case,retry_onset=retry_onset)
+        if hz is None:
+            rejected.append(case['member'])
+            continue
+        banks.setdefault(str(case['bass']),[]).append((case,signature(x,hz)))
+    if not banks:
+        raise ValueError('no usable references')
+    result={'seed':seed,'steps':steps,'rejected':rejected,'profiles':{},
+            'sources':[case['sha256'] for case in cases], 'styles':list(STYLES)}
+    for label,entries in banks.items():
+        rows=np.zeros((len(STYLES),SIZE))
+        for step in range(steps):
+            for i,mode in enumerate(STYLES):
+                diffs=[]
+                for case,target in entries:
+                    if case['mode']!=mode:
+                        continue
+                    freq=440.*2**((case['pitch']-69)/12)
+                    noise=seed+25*case['string']+case['fret']
+                    y=render(case,'studio',freq,noise,profile=rows.tolist())
+                    diffs.append(target-signature(y,freq))
+                if not diffs:
+                    continue
+                if len(diffs)<3:
+                    raise ValueError('provide at least three positions per observed technique')
+                delta=np.median(diffs,axis=0)
+                # Reduce double correction between harmonic and broadband controls.
+                # A floored partial on both sides supplies a zero update.
+                move=np.r_[.60*delta[10:], .41*(delta[1:3]+delta[4:6]),
+                           .56*delta[7:9], .71*delta[0],.78*delta[3],.86*delta[9]]
+                rows[i]=np.clip(rows[i]+move,-np.asarray(LIMITS),LIMITS)
+            print(label,step+1,len(entries),flush=True)
+        result['profiles'][label]=rows.round(4).tolist()
+    return result
+
+
+def compare_studio(cases, seed=919, *, retry_onset=False, profiles=None):
+    """Identify isolated gestures given the fret and string, without the label.
+
+    The competing takes share nominal pitch, velocity and random seed. Cache
+    only analysis vectors. Each distinct key has exactly five candidates per
+    instrument, independent of manifest order or which recordings were present.
+    """
+    cache = {}
+    if profiles is not None:
+        if profiles['styles'] != list(STYLES):
+            raise ValueError('unexpected gesture order')
+        if set(profiles['sources']).intersection(case['sha256'] for case in cases):
+            raise ValueError('calibration recording reused in the audit')
+    seen = set()
+    rows = []
+    for case in cases:
+        row = {k: case[k] for k in ('mode', 'string', 'fret', 'pitch', 'bass', 'split')}
+        if case['sha256'] in seen:
+            raise ValueError('duplicate reference')
+        seen.add(case['sha256'])
+        rows.append(row)
+        x, start, hz, earlier = locate(case, retry_onset=retry_onset)
+        row.update(onset=start/SR, hz=hz, retried=earlier is not None)
+        if hz is None:
+            row['rejected'] = 'short window' if len(x) != SPAN else 'pitch unsupported'
+            continue
+        target, peak = impact(x, hz)
+        row.update(signature=target.tolist(), peak_ms=peak)
+        key = case['string'], case['fret']
+        prior = 440.*2**((case['pitch']-69)/12)
+        variants = {'articulated': (), 'studio': ()}
+        if profiles is not None:
+            variants['matched'] = validate_profile(profiles['profiles'][str(case['bass'])])
+        for name, profile in variants.items():
+            if (key, name, profile) not in cache:
+                noise = seed + 25*key[0] + key[1]
+                source = 'studio' if name == 'matched' else name
+                cache[key, name, profile] = {
+                    mode: impact(render(dict(case, mode=mode), source, prior, noise, profile=profile), prior)
+                    for mode in STYLES
+                }
+            bank = cache[key, name, profile]
+            distances = {mode: float(abs(target-vector).mean()) for mode, (vector, _) in bank.items()}
+            predicted = min(distances, key=distances.get)
+            vector, timing = bank[case['mode']]
+            delta = vector-target
+            row[name] = dict(predicted=predicted, distances_db=distances, delta_db=delta.tolist(),
+                             peak_delta_ms=timing-peak, attack_db=float(abs(delta[:6]).mean()),
+                             harmonics_db=float(abs(delta[10:]).mean()), tail_db=float(abs(delta[9])),
+                             error_db=float(abs(delta).mean()))
+        if len(rows) % 50 == 0:
+            print(len(rows), case['member'], flush=True)
+    return dict(seed=seed, notes=rows)
+
+
 def audit(cases, output, ear=None, *, seed=271, controls=False, retry_onset=False):
     rows, seen = [], set()
     for case in cases:
@@ -221,10 +334,29 @@ if __name__ == '__main__':
     parser.add_argument('manifest', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--seed', type=int, default=271)
+    parser.add_argument('--compare-studio', action='store_true',
+                        help='compare studio and articulated at nominal pitch and infer playing technique')
+    parser.add_argument('--fit-studio', action='store_true', help='estimate one bass profile per instrument')
+    parser.add_argument('--profiles', type=Path, help='include fitted profiles in the studio audit')
     parser.add_argument('--checkpoint', type=Path)
     parser.add_argument('--controls', action='store_true', help='also test a neck-side slap and a darker Warwick DI')
     parser.add_argument('--retry-onset', action='store_true', help='retry at 30%% only after a failed pitch check')
     args = parser.parse_args()
+    if args.profiles and not args.compare_studio:
+        parser.error('--profiles requires --compare-studio')
+    if args.fit_studio and args.compare_studio:
+        parser.error('use disjoint calibration and evaluation manifests')
+    if args.compare_studio or args.fit_studio:
+        if args.checkpoint or args.controls:
+            parser.error('the studio audit uses nominal pitch without checkpoint or controls')
+        cases = json.loads(args.manifest.read_text())
+        if args.fit_studio:
+            result = fit_profiles(cases, args.seed, retry_onset=args.retry_onset)
+        else:
+            profiles = json.loads(args.profiles.read_text()) if args.profiles else None
+            result = compare_studio(cases, args.seed, retry_onset=args.retry_onset, profiles=profiles)
+        args.output.write_text(json.dumps(result, indent=2, allow_nan=False)+'\n')
+        raise SystemExit
     ear = None
     if args.checkpoint:
         import torch

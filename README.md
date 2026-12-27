@@ -312,6 +312,14 @@ The [bow texture and reversal controls](docs/bow-texture.md) add irregular
 motion to both instruments. [Tide Lines](examples/tide_lines.py) pairs
 `Cello.chamber()` and `Violin.concert(bow_texture=1.)`.
 
+[`BassGuitar.studio()` and `BassGuitar.roundwound()`](docs/bass-impact.md)
+add a modal bass, delayed fret impacts and velocity-sensitive buzz. Fit
+compact profiles for five playing techniques using separate calibration
+notes. [After Three](examples/after_three.py) features the bass with electric
+piano and drums. [Whitecaps](examples/whitecaps.py) pairs it with an overdriven
+guitar in 6/8. [Airmail](examples/airmail.py) is a chamber waltz with steel
+guitar, violin, cello and grand piano.
+
 `Piano(model="hammer_damped")` and `Piano(model="hammer")` also accept optional
 `partial_gain_points` on the instrument or note. Rows contain seconds and linear
 gains for successive dispersive mode groups, including each mode's detuned partner.
