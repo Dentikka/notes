@@ -1,6 +1,6 @@
 """Brake Lights, a bass and cymbal feature. No external sound sources.
 
-Set NOTES_BEAT to legacy or bronze for the same short ride and crash
+Set NOTES_BEAT to legacy, bronze or focused for the same short ride and crash
 passage. The default band arrangement uses bell, bow, hand grabs and
 china. NOTES_BEAT=drums removes the bass from the full arrangement.
 """
@@ -77,7 +77,9 @@ def kit_part(short):
             if (i == 0 and bar in (2, 10)) or (bar in (5, 13) and i >= 5):
                 continue
             bell = i in ((0, 3, 6) if bar%2 else (1, 4))
-            if bell and bar >= 10:
+            if bar == 13 and i == 4:
+                hit(bar, t, 'ride', weight*vel, .42, cymbal_choke=True)
+            elif bell and bar >= 10:
                 hit(bar, t, 'ride_bell', min(.93, vel*1.12))
             else:
                 hit(bar, t, 'ride', weight*vel, ride_position=.68 if bell else 1.)
@@ -131,10 +133,11 @@ def bass_part():
 
 
 def build(mode='band'):
-    if mode not in ('legacy', 'bronze', 'drums', 'band'):
+    if mode not in ('legacy', 'bronze', 'focused', 'drums', 'band'):
         raise ValueError('unknown NOTES_BEAT')
-    short = mode in ('legacy', 'bronze')
+    short = mode in ('legacy', 'bronze', 'focused')
     kit = RockKit(cymbal_model='legacy' if mode == 'legacy' else 'bronze', hat_model='plates',
+                  cymbal_focus=float(mode == 'focused'),
                   hat_color=.38, resonant_snare=True, wire_brightness=.51, rimshot=.17, wire_tau=.085)
     part = Track('kit', kit)(kit_part(short))
     if mode == 'band':

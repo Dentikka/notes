@@ -236,6 +236,8 @@ class RockKit(Instrument):
     the spectral balance of the cymbal pair. All controls are procedural.
     With cymbal_model="bronze" the ride and crash use fixed resonance families.
     Ride notes accept ride_position from 0 (bell) to 1 (bow) in this mode.
+    cymbal_focus (0..1) emphasizes the upper bands on the kit or a single
+    bronze cymbal strike. It leaves heads and hi-hat unchanged.
     The new ride_bell and china sounds also work on the legacy kit, with a
     shorter maximum tail. cymbal_choke=True grabs the struck cymbal at note
     end and damps all preceding strokes on that plate, including bell and bow.
@@ -280,10 +282,14 @@ class RockKit(Instrument):
     hat_color: float = 0.
     hat_diffusion: float = 0.
     cymbal_model: str = "legacy"
+    cymbal_focus: float = 0.
 
     def __post_init__(self) -> None:
         if self.cymbal_model not in ('legacy', 'bronze'):
             raise ValueError('cymbal_model must be legacy or bronze')
+        object.__setattr__(self, 'cymbal_focus', unit(self.cymbal_focus, 'cymbal_focus'))
+        if self.cymbal_focus and self.cymbal_model != 'bronze':
+            raise ValueError('cymbal_focus requires bronze')
         if self.hat_model not in ('legacy', 'plates', 'long_ring'):
             raise ValueError('hat_model must be legacy, plates or long_ring')
         object.__setattr__(self, 'hat_color', unit(self.hat_color, 'hat_color'))
@@ -353,6 +359,8 @@ class RockKit(Instrument):
     def release_time_for(self, params: Mapping[str, object]) -> float:
         controls = self._note_controls(params)
         cymbal_controls(params)
+        if 'cymbal_focus' in params and self.cymbal_model != 'bronze':
+            raise ValueError('cymbal_focus requires bronze')
         if 'ride_position' in params and self.cymbal_model != 'bronze':
             raise ValueError('ride_position requires the bronze model')
         if 'hat_openness' in params:
@@ -396,6 +404,8 @@ class RockKit(Instrument):
     def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
         name = v.params.get("sound") or GM_DRUM_NAMES.get(int(round(v.pitch)))
         cymbal_controls(v.params, name)
+        if 'cymbal_focus' in v.params and self.cymbal_model != 'bronze':
+            raise ValueError('cymbal_focus requires bronze')
         if 'ride_position' in v.params and self.cymbal_model != 'bronze':
             raise ValueError('ride_position requires the bronze model')
         controls = self._note_controls(v.params)
@@ -424,7 +434,7 @@ class RockKit(Instrument):
             peak = .22 if name == 'pedal_hat' else .28+.02*gap
         elif name in CYMBALS and (kit.cymbal_model == 'bronze' or name in ('ride_bell', 'china')):
             y = bronze(ctx.sr, rng, name, float(np.clip(v.vel, 0., 1.)), 2.**(kit.tune/12.),
-                       kit.decay, v.params.get('ride_position'))
+                       kit.decay, v.params.get('ride_position'), focus=v.params.get('cymbal_focus', kit.cymbal_focus))
             if kit.cymbal_model == 'legacy':
                 y = fade(y[:max(2, ctx.samples(4.5*kit.decay))], ctx.sr, fade_out=.25*kit.decay)
             peak = {'ride': .30, 'ride_bell': .30, 'crash': .42, 'china': .39}[name]

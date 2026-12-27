@@ -103,9 +103,24 @@ def test_other_kit_pieces_unchanged():
         np.testing.assert_array_equal(hit(name), hit(name, kit=RockKit()))
 
 
+@pytest.mark.parametrize('name', ['ride', 'ride_bell', 'china', 'crash'])
+def test_focus_redistributes_power_but_does_not_change_hit_velocity(name):
+    a = hit(name, sr=24000, decay=.35)
+    b = hit(name, sr=24000, decay=.35, cymbal_focus=1.)
+    np.testing.assert_array_equal(b, hit(name, sr=24000, kit=replace(KIT, cymbal_focus=1.), decay=.35))
+    assert abs(a).max() == pytest.approx(abs(b).max())
+    def ratio(x):
+        y = abs(np.fft.rfft(x[:12000]))**2
+        return y[2600:5250].sum()/y[75:900].sum()
+    assert ratio(b) > 10.*ratio(a)
+    for other in ('hat', 'kick'):
+        np.testing.assert_array_equal(hit(other), hit(other, kit=replace(KIT, cymbal_focus=1.)))
+
+
 @pytest.mark.parametrize('name,params', [
     ('ride', {'ride_position': True}), ('ride', {'ride_position': np.nan}), ('ride', {'ride_position': -.5}),
     ('crash', {'ride_position': .3}), ('snare', {'cymbal_choke': True}), ('china', {'cymbal_choke': 1}),
+    ('hat', {'cymbal_focus': .4}), ('ride', {'cymbal_focus': 1.01}),
 ])
 def test_bad_event_controls(name, params):
     with pytest.raises(ValueError):
@@ -119,3 +134,5 @@ def test_invalid_kit_and_legacy_position():
         RockKit(cymbal_model='other')
     with pytest.raises(ValueError):
         hit('ride', kit=RockKit(), ride_position=0.)
+    with pytest.raises(ValueError):
+        RockKit(cymbal_focus=.5)

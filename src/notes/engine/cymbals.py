@@ -13,6 +13,9 @@ from notes.ir.gm import GM_DRUM_NAMES
 NAMES = ('ride', 'ride_bell', 'crash', 'china')
 RING_SECONDS = 8.
 _EDGES = (135, 220, 430, 800, 1400, 2400, 4000, 6800, 11000, 16500, 20500)
+# Broad relative shifts in dB. The bright end approximates the balance
+# of a processed 16-inch crash played with the tip or shoulder of the stick.
+_FOCUS = np.array([-22., -18., -22., -19., -17., -8., 0., 4.5, 6.5, 0.])
 # Stick lifetime, diffuse rise and resonance rise, seconds.
 _STAGES = {'ride': (.022, .006, .06), 'ride_bell': (.024, .004, .032),
            'crash': (.034, .065, .11), 'china': (.028, .023, .06)}
@@ -85,6 +88,10 @@ _CENTRES = {
 def controls(params, name=None):
     """Validate per-stroke controls, including when only estimating a tail."""
     sound = params.get('sound') or name
+    if 'cymbal_focus' in params:
+        if sound is not None and sound not in NAMES:
+            raise ValueError('cymbal_focus requires a ride, crash or china')
+        unit(params['cymbal_focus'], 'cymbal_focus')
     if 'ride_position' in params:
         if sound is not None and sound not in ('ride', 'ride_bell'):
             raise ValueError('ride_position requires ride or ride_bell')
@@ -187,7 +194,7 @@ def _field(n, sr, rng, art, band, tune, stage):
     return irfft(spectrum, n=size)[:n]*(size*np.sqrt(.5*fraction)/norm)
 
 
-def _strike(sr, rng, art, vel, tune, decay):
+def _strike(sr, rng, art, vel, tune, decay, focus):
     attack, bloom, late = _STAGES[art]
     # Compensate for the broad-band envelope peaking after the local
     # modal rise on edge strokes. Keep the fitted slow losses unchanged.
@@ -198,6 +205,9 @@ def _strike(sr, rng, art, vel, tune, decay):
     amount = np.clip((vel-.06)/.77, 0., 1.)
     table = np.asarray(_TABLE[art])
     gains = 10.**(((1.-amount)*table[:, :3]+amount*table[:, 3:6])/20.)
+    # Keep the same random draws, mode grid and decay rates when sweeping
+    # the colour. Attenuate the low bands before final peak normalization.
+    colour = 10.**(focus*_FOCUS/20.)
     n = max(2, round(sr*RING_SECONDS*decay))
     y = np.zeros(n)
     for i, (stick, wash, ring) in enumerate(gains):
@@ -214,25 +224,27 @@ def _strike(sr, rng, art, vel, tune, decay):
             if rise:
                 env *= -np.expm1(-t/rise)
             field = _field(length, sr, rng, art, i, tune, stage)
-            y[:length] += env*field
+            y[:length] += (env*field)*colour[i]
     return fade(y, sr, fade_in=.00035, fade_out=min(.45*decay, .45))
 
 
-def bronze(sr, rng, art, vel, tune, decay, position=None):
+def bronze(sr, rng, art, vel, tune, decay, position=None, *, focus=0.):
     """0 strikes the ride bell, 1 the bow. Intermediate hits mix excitation power."""
     if art not in NAMES or not np.isfinite(tune) or tune <= 0. or not np.isfinite(decay) or decay <= 0.:
         raise ValueError('invalid cymbal or tuning')
+    focus = unit(focus, 'cymbal_focus')
     if art not in ('ride', 'ride_bell'):
         if position is not None:
             raise ValueError('ride_position requires ride or ride_bell')
-        return _strike(sr, rng, art, vel, tune, decay)
+        return _strike(sr, rng, art, vel, tune, decay, focus)
     if position is None:
         position = float(art == 'ride')
     position = unit(position, 'ride_position')
     # Keep both end points phase-continuous when sweeping the strike position.
     bell_rng, bow_rng = (np.random.default_rng(s) for s in rng.integers(0, 2**63, size=2, dtype=np.uint64))
     if position in (0., 1.):
-        return _strike(sr, bow_rng if position else bell_rng, 'ride' if position else 'ride_bell', vel, tune, decay)
-    bell = _strike(sr, bell_rng, 'ride_bell', vel, tune, decay)
-    bow = _strike(sr, bow_rng, 'ride', vel, tune, decay)
+        return _strike(sr, bow_rng if position else bell_rng, 'ride' if position else 'ride_bell',
+                       vel, tune, decay, focus)
+    bell = _strike(sr, bell_rng, 'ride_bell', vel, tune, decay, focus)
+    bow = _strike(sr, bow_rng, 'ride', vel, tune, decay, focus)
     return np.sqrt(1.-position)*bell+np.sqrt(position)*bow
