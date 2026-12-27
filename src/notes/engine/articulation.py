@@ -31,6 +31,15 @@ _VIBRATO_FADE_S = 0.3
 _RATE_WANDER = 0.08
 
 
+def _string_group(string: object) -> str | None:
+    """Only explicit assignments can silence an already ringing guitar string."""
+    if string is None:
+        return None
+    if type(string) is not int or not 1 <= string <= 6:
+        raise ValueError("string must be an integer from 1 to 6")
+    return f"string-{string}"
+
+
 def _partial_gains(value: object, *, name: str = 'partial_gains') -> tuple[float, ...]:
     """Bounded static modal gains shared by readout and force controls."""
     if not isinstance(value, (tuple, list)) or len(value) > 80:
