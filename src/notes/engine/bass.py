@@ -28,11 +28,11 @@ class Pluck:
 
 # Empirical controls, not measured finger widths or fret positions.
 STYLES = {
-    'finger': Pluck(1., .037, .025, .75, .85, .007, .60, .065, 1100., .0035, .0),
-    'pick': Pluck(.73, .026, .18, 1.65, 1.5, .0025, .80, .33, 2600., .0025, .07),
-    'mute': Pluck(1.35, .074, .008, .62, .70, .004, .40, .045, 850., .004, 0.),
-    'thumb': Pluck(1.75, .018, .34, 1.5, 1.7, .001, 1.35, .98, 2700., .002, .32),
-    'pop': Pluck(2.12, .016, .52, 1.8, 2.2, .002, 1.7, 1.15, 3500., .003, .50),
+    'finger': Pluck(1., .047, .007, .75, .85, .005, .60, .04, 1100., .0035, .0),
+    'pick': Pluck(.73, .026, .18, 1.65, 1.5, .0025, .80, .36, 3800., .005, .18),
+    'mute': Pluck(1.35, .115, .002, .62, .70, .003, .40, .023, 850., .004, 0.),
+    'thumb': Pluck(2.98, .019, .27, 1.5, 1.7, .001, 1.35, 2.6, 3700., .005, .48),
+    'pop': Pluck(2.08, .016, .42, 1.8, 2.2, .002, 1.7, 3.4, 4200., .009, .65),
 }
 
 
@@ -55,6 +55,23 @@ def length_ratio(pitch, string):
     return 2.**(-np.clip(pitch-opened, 0., 24.)/12.)
 
 
+def excitation(style, ratio):
+    """A brighter initial deflection for a pick or a strike against a fret.
+
+    Smoothly suppress the lowest spatial modes while preserving the upper
+    string response. The turnover follows the vibrating length.
+    """
+    if style is STYLES['pick']:
+        return (.76, .93)
+    if style is STYLES['thumb'] or style is STYLES['pop']:
+        h = np.arange(1., 25.)/ratio
+        knee, floor = (3.4, .11) if style is STYLES['thumb'] else (3., .25)
+        amount = h**2/(h**2+knee**2)
+        weight = np.clip((24.-np.arange(1., 25.))/8., 0., 1.)
+        return tuple(1.+weight*(1.65*(floor+(1.-floor)*amount)-1.))
+    return ()
+
+
 def attack(y, sr, rng, freq, vel, style, clank):
     """Shape the release, then excite a short series of decreasing collisions.
 
@@ -66,9 +83,11 @@ def attack(y, sr, rng, freq, vel, style, clank):
     if not clank or not len(t):
         return y
     strength = style.impact*(clank/.3)*vel
+    # A pulled string travels back toward the fret before first contact.
+    lag = .006 if style is STYLES['pop'] else .0007
     for i in range(4 if style.rebound else 1):
-        start = round(sr*(.0007+i/(2.*freq)))
-        n = min(len(y)-start, round(.026*sr))
+        start = round(sr*(lag+i/(2.*freq)))
+        n = min(len(y)-start, round(max(.026, 6.*style.contact)*sr))
         if n < 2:
             break
         burst = filt(rng.standard_normal(n), 'bandpass', min(style.center, .39*sr), sr, .85)
@@ -77,6 +96,10 @@ def attack(y, sr, rng, freq, vel, style, clank):
         # A low knock accompanies the thumb. Its short duration avoids a
         # second pitched note competing with the vibrating string.
         if style is STYLES['thumb']:
-            pulse += .6*np.sin(2*np.pi*310.*u)*np.exp(-u/.0035)
+            pulse += 1.55*np.sin(2*np.pi*245.*u)*np.exp(-u/.006)
+        if style is STYLES['pop']:
+            pulse += .85*np.sin(2*np.pi*175.*u)*np.exp(-u/.005)
+        m = min(n, max(2, round(.002*sr)))
+        pulse[-m:] *= np.linspace(1., 0., m)
         y[start:start+n] += strength*style.rebound**i*pulse
     return y

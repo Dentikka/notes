@@ -11,7 +11,7 @@ import numpy as np
 
 from notes.engine.articulation import _partial_gains, _string_group, pitch_curve, variable_rate_read
 from notes.engine.base import Effect, Instrument, RenderContext, Voice
-from notes.engine.bass import STYLES, length_ratio, technique
+from notes.engine.bass import STYLES, excitation, length_ratio, technique
 from notes.engine.bass import attack as bass_attack
 from notes.engine.dsp import adsr, delay, filt, karplus_strong, vel_gain
 from notes.engine.effects.spectral_guide import SpectralGuide
@@ -590,7 +590,7 @@ class BassGuitar(Instrument):
             if 'stiffness' not in v.params:
                 stiffness /= ratio**2
             if mode == 'mute' or muted:
-                t60 = .53*_t60(self.sustain, v.freq)
+                t60 = .44*_t60(self.sustain, v.freq)
         lag = int(round(position * sr / v.freq))
 
         def string(m: int) -> np.ndarray:
@@ -602,6 +602,7 @@ class BassGuitar(Instrument):
                                  hardness=self.brightness*style.hardness, noise=.026,
                                  stiffness=stiffness, second=self.polarization, dispersion_fit=self.dispersion_fit,
                                  partial_t60_scales=losses, secondary_t60_scales=secondary,
+                                 excitation_gains=excitation(style, ratio),
                                  contact_width=style.width/ratio, contact_edge=style.edge,
                                  loss_tilt=.17 if style is STYLES['mute'] else 0., pluck_sampling='spectral')
                 center = _along(position, ratio)
