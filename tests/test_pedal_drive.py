@@ -1,4 +1,6 @@
+import runpy
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -77,3 +79,17 @@ def test_bad_controls_rejected(kwargs):
         PedalDrive(**kwargs)
     with pytest.raises(ValueError, match='drive_stage'):
         ElectricGuitar(drive_stage=GuitarAmp().to_spec())
+
+
+def test_pedal_fit_preserves_relative_levels_and_prevents_reuse(tmp_path):
+    tools = runpy.run_path(str(Path(__file__).parents[1]/'tools'/'pedal_audit.py'))
+    x = np.random.default_rng(42).standard_normal(5*tools['SR'])
+    data = tools['segments'](x)[None]
+    ref = tools['descriptor'](data)
+    np.testing.assert_allclose(tools['descriptor'](.04*data), ref, atol=1e-10)
+    data[:, -1] *= .1
+    modified = tools['descriptor'](data)
+    assert modified[0, -1, -1]-ref[0, -1, -1] == pytest.approx(-45.)
+    with pytest.raises(ValueError, match='training'):
+        tools['evaluate']([{'Clean': {'sha256': 'seen'}}],
+                          {'effect': 'RAT', 'wet_hashes': [], 'dry_hashes': ['seen']}, tmp_path/'scores.json')
