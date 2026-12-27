@@ -47,6 +47,29 @@ def _load_rational(x: int | float | str) -> Fraction:
     return Fraction(x).limit_denominator(1 << 20) if isinstance(x, float) else Fraction(x)
 
 
+def sustain_points(value: object) -> tuple[tuple[Fraction, float], ...]:
+    """Track-local control values on the score's absolute beat clock."""
+    if not isinstance(value, (tuple, list)):
+        raise ValueError('sustain_pedal expects (beat, lift) pairs')
+    points = []
+    for pair in value:
+        if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+            raise ValueError('sustain_pedal expects (beat, lift) pairs')
+        time, lift = pair
+        if isinstance(time, bool) or not isinstance(time, (int, float, str, Fraction)):
+            raise ValueError('sustain_pedal needs rational beat positions')
+        try:
+            beat = _load_rational(time)
+        except (ValueError, ZeroDivisionError, OverflowError) as error:
+            raise ValueError('invalid sustain_pedal beat position') from error
+        if beat < 0 or (points and beat <= points[-1][0]):
+            raise ValueError('sustain_pedal beats must increase from nonnegative positions')
+        if not isinstance(lift, (float, int)) or not 0 <= lift <= 1:
+            raise ValueError('sustain_pedal lift must be in [0, 1]')
+        points.append((beat, float(lift)))
+    return tuple(points)
+
+
 def _dump_pitch(p: float) -> int | float:
     return int(p) if float(p).is_integer() else p
 
@@ -131,10 +154,12 @@ class TrackSpec:
     fx: tuple[Spec, ...] = ()
     gain_db: float = 0.0
     pan: float = 0.0
+    sustain_pedal: tuple[tuple[Fraction, float], ...] = ()
 
     def __post_init__(self):
         object.__setattr__(self, 'instrument', _parameter_value(self.instrument))
         object.__setattr__(self, 'fx', _parameter_value(self.fx))
+        object.__setattr__(self, 'sustain_pedal', sustain_points(self.sustain_pedal))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -143,6 +168,8 @@ class TrackSpec:
             "fx": [dict(f) for f in self.fx],
             "gain_db": self.gain_db,
             "pan": self.pan,
+            **({"sustain_pedal": [[_dump_rational(t), lift] for t, lift in self.sustain_pedal]}
+               if self.sustain_pedal else {}),
         }
 
     @classmethod
@@ -153,6 +180,7 @@ class TrackSpec:
             fx=tuple(dict(f) for f in d.get("fx", ())),
             gain_db=float(d.get("gain_db", 0.0)),
             pan=float(d.get("pan", 0.0)),
+            sustain_pedal=d.get('sustain_pedal', ()),
         )
 
 

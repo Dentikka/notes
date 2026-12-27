@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from notes.engine.base import Effect, Instrument
-from notes.ir.score import Marker, NoteEvent, Score, TrackSpec
+from notes.ir.score import Marker, NoteEvent, Score, TrackSpec, sustain_points
 from notes.lang.music import BeatsLike, Music, beats, cat, parse_meter, stack
 from notes.lang.perform import perform
 
@@ -25,6 +25,9 @@ __all__ = ["Song", "Track"]
 class Track:
     """An instrument plus its mixer strip; calling the track on music binds the music to it.
 
+    sustain_pedal contains (absolute score beat, lift) steps. 0 closes
+    dampers, 1 lifts them. Events stay on the same clock through repeats.
+
         guitar = Track("guitar", ElectricGuitar(drive=0.7), fx=[Reverb(mix=0.2)], gain=-6, pan=0.3)
         riff = guitar(melody("E2 G2 A2 _"))
     """
@@ -34,9 +37,11 @@ class Track:
     fx: tuple[Effect, ...] = ()
     gain: float = 0.0
     pan: float = 0.0
+    sustain_pedal: tuple[tuple[BeatsLike, float], ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "fx", tuple(self.fx))
+        object.__setattr__(self, 'sustain_pedal', sustain_points(self.sustain_pedal))
         if not self.name:
             raise ValueError("A track needs a name")
         if not -1.0 <= self.pan <= 1.0:
@@ -65,6 +70,7 @@ class Track:
             fx=tuple(f.to_spec() for f in self.fx),
             gain_db=float(self.gain),
             pan=float(self.pan),
+            sustain_pedal=self.sustain_pedal,
         )
 
 

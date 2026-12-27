@@ -87,6 +87,10 @@ calibrated to equal loudness, so a track's `gain` is dB relative to the others.
 ride bow, bell, crash and china responses. Change the strike position
 and catch a ringing plate by hand as in `examples/brake_lights.py`.
 
+Use [piano pedal steps](docs/piano-pedal.md) on a track to change the
+damper lift independently of the key gates. `examples/paper_lanterns.py`
+includes a four-gesture study and a waltz. Both export pedal motion as MIDI CC64.
+
 **Effects**: `Reverb` (Freeverb), `Delay` (tempo-synced), `Chorus`, `Compressor`, `EQ`,
 `Filter`, `Drive`, `GuitarAmp`, `Cabinet`.
 

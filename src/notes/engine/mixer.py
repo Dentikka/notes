@@ -25,10 +25,12 @@ from notes.engine.audio import write_wav
 from notes.engine.base import Instrument, RenderContext, Voice
 from notes.engine.bow_phrase import bow_phrases
 from notes.engine.cymbals import choke_times, earlier_grab
+from notes.engine.dampers import damper_motions
 from notes.engine.dsp import db_to_gain, stable_seed
 from notes.engine.effects.spectral_guide import SpectralGuide
 from notes.engine.hi_hat import damp_plate, opening, pedal_motion
-from notes.engine.instruments.orchestral import BowedString
+from notes.engine.instruments.coupled_piano import CoupledPiano
+from notes.engine.instruments.orchestral import BowedString, Piano
 from notes.engine.instruments.rock_drums import RockKit
 from notes.engine.instruments.strings import ElectricGuitar
 from notes.engine.loudness import limit, lufs, peak_db
@@ -82,6 +84,7 @@ def _render_voices(
     *,
     choke_source: Instrument | None = None,
     palm_mute: bool | None = None,
+    sustain_pedal: tuple[tuple[Fraction, float], ...] = (),
 ) -> np.ndarray:
     """Sum of all voices into a buffer of `n` samples that starts `offset` samples into the song."""
     out = np.zeros(n)
@@ -91,6 +94,12 @@ def _render_voices(
     plates = isinstance(instrument, RockKit) and instrument.hat_model != 'legacy'
     pedal = pedal_motion(events, tempo, ctx) if plates else ()
     grabs = choke_times(events) if isinstance(instrument, RockKit) else {}
+    dampers = {}
+    if sustain_pedal:
+        if not isinstance(instrument, (Piano, CoupledPiano)):
+            raise ValueError('sustain_pedal requires Piano, VoicedPiano or CoupledPiano')
+        horizon = max((instrument.release_time_for(dict(e.params)) for e in events), default=0.)
+        dampers = damper_motions(events, sustain_pedal, tempo, horizon)
     cuts = _choke_cuts(choke.choke_groups(), events,
                        group_for=lambda event: choke.choke_group_for(event.pitch, dict(event.params)))
     seen: dict[tuple[Fraction, float], int] = {}
@@ -108,6 +117,7 @@ def _render_voices(
             dur=tempo.seconds(e.end) - start_s,
             vel=e.vel,
             params=dict(e.params),
+            damper_motion=dampers.get(i, ()),
         )
         wave = instrument.voice(voice, ctx, rng)
         if grabs:
@@ -190,7 +200,8 @@ def _render_track(score: Score, name: str) -> tuple[int, np.ndarray, dict[str, A
     split = (isinstance(instrument, ElectricGuitar) and not instrument.guide_muted
              and instrument.pickup_guide is not None and instrument.pickup_guide.active
              and any(e.param('palm_mute') for e in events))
-    x = _render_voices(instrument, events, tempo, ctx, n, name, offset, palm_mute=False if split else None)[None, :]
+    x = _render_voices(instrument, events, tempo, ctx, n, name, offset, palm_mute=False if split else None,
+                       sustain_pedal=spec.sustain_pedal)[None, :]
     muted = _render_voices(instrument, events, tempo, ctx, n, name, offset, palm_mute=True)[None, :] if split else None
     for fx in inserts:
         if muted is not None and fx is instrument.pickup_guide:

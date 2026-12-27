@@ -1,0 +1,165 @@
+import json
+from dataclasses import replace
+from fractions import Fraction
+
+import numpy as np
+import pytest
+from notes import CoupledPiano, Note, Piano, Song, Track, Violin, VoicedPiano
+from notes.engine import RenderContext, Voice, build_instrument, render_score
+from notes.engine.dampers import damper_motions, release_curve
+from notes.engine.hammer import struck_string
+from notes.engine.mixer import _render_track
+from notes.export.midi import write_midi
+from notes.ir import Score, TrackSpec
+from notes.performance import read_midi_performance
+
+SR = 16000
+PIANO = Piano(model='hammer_damped')
+
+
+def score(points, source=PIANO, phrase=None):
+    if phrase is None:
+        phrase = Note(69, .25, .75)
+    return Song(Track('p', source, sustain_pedal=points)(phrase), tempo=[(0, 60), (1, 120)],
+                loudness=None, sample_rate=SR, seed=41).compile()
+
+
+def stem(s):
+    return _render_track(s, 'p')[1][0]
+
+
+def test_score_midi_and_dsp_use_the_same_gate_and_tempo(tmp_path):
+    a = score([('1/4', 1), ('3/2', 0)])
+    assert a.events[0].dur == Fraction(1, 4)
+    assert a.track('p').sustain_pedal == ((Fraction(1, 4), 1.), (Fraction(3, 2), 0.))
+    assert json.loads(a.to_json())['tracks'][0]['sustain_pedal'] == [['1/4', 1.], ['3/2', 0.]]
+    assert Score.from_json(a.to_json()) == a
+    assert 'sustain_pedal' not in score(()).track('p').to_dict()
+    p = read_midi_performance(write_midi(a, tmp_path/'pedal.mid'))
+    assert [(e.time, e.value) for e in p.controls if e.number == 64] == [(.25, 127), (1.25, 0)]
+    assert p.notes[0].key_offset == .25 and p.notes[0].offset == 1.25
+    y = stem(a)
+    held = stem(score((), phrase=Note(69, 1.5, .75)))
+    np.testing.assert_array_equal(y, stem(Score.from_json(a.to_json())))
+    np.testing.assert_allclose(y[:SR*2], held[:SR*2], rtol=2e-6, atol=1e-8)
+    assert np.std(y[SR:SR+4000]) > 1.e-6 and np.max(abs(y[SR*2:])) == 0.
+
+
+def test_independent_channels_and_offset_in_score(tmp_path):
+    a = Track('left', PIANO, sustain_pedal=[(0, True), (2, False)])
+    b = Track('right', PIANO, sustain_pedal=[])
+    song = Song(a(Note(69, .25).shift(.75)) | b(Note(71, .25).shift(.75)), bpm=60, sample_rate=SR)
+    s = song.compile()
+    perf = read_midi_performance(write_midi(s, tmp_path/'layers.mid'))
+    assert sorted((e.channel, e.key_offset, e.offset) for e in perf.notes) == [(0, 1., 2.), (1, 1., 1.)]
+    for name in ('left', 'right'):
+        offset, audio, _ = _render_track(s, name)
+        assert offset == round(.75*SR)
+        assert bool(np.std(audio[:, SR:SR+1000]) > 0) == (name == 'left')
+
+
+def test_pedal_up_does_not_close_a_repeated_key_still_down():
+    p = Note(60, .2) | Note(60, .7).shift(.5) | Note(63, .3)
+    s = score([(0., 1.), (.8, 0.)], phrase=p)
+    curves = damper_motions(s.events, s.track('p').sustain_pedal, s.tempo_map(), 8.)
+    releases = {}
+    for i, e in enumerate(s.events):
+        if e.time == 0:
+            end = s.tempo_map().seconds(e.end)
+            releases[e.pitch] = end+curves[i][-1][0]
+    assert releases[60] == pytest.approx(1.1)
+    assert releases[63] == pytest.approx(.8)
+
+
+@pytest.mark.parametrize('felt', [False, True])
+def test_catch_and_half_lift_are_passive(felt):
+    def curve(points):
+        return release_curve(points, 54, SR, 2., .18, felt)
+    down = curve([(0., 1.), (.5, 0.)])
+    half = curve([(0., .5), (.5, 0.)])
+    off = curve([])
+    held = curve([(0., 0.), (.085, 1.), (.5, 0.)])
+    for x in (down, half, off, held):
+        assert np.all(np.diff(x) <= 1.e-12) and x[0] == 1.
+    np.testing.assert_allclose(held[int(.1*SR):int(.5*SR)], held[int(.1*SR)], atol=1.e-12)
+    np.testing.assert_allclose(held[:int(.085*SR)], off[:int(.085*SR)], atol=1.e-12)
+    assert 0 < held[int(.12*SR)] < 1.
+    assert off[int(.15*SR)] < half[int(.15*SR)] < down[int(.15*SR)]
+    late = curve([(0., 0.), (1.9, 1.)])
+    np.testing.assert_array_equal(late, off)
+
+
+@pytest.mark.parametrize('instrument', [Piano(), PIANO, Piano(model='hammer'), Piano(model='soundboard'),
+                                        VoicedPiano(), CoupledPiano(modes=8, ring_time=1.5)])
+def test_held_carrier_keeps_the_same_first_attack(instrument):
+    source = score((), instrument)
+    target = score([(0., 1.), (1.25, 0.)], instrument)
+    x = stem(source)
+    y = stem(target)
+    np.testing.assert_allclose(x[:3800], y[:3800], atol=1.e-8)
+    assert np.std(y[SR//2:SR]) > 1.e-8 and np.std(x[SR//2:SR]) == 0.
+    assert build_instrument(target.track('p').instrument) == instrument
+
+
+def test_felt_contact_and_undamped_key_boundary():
+    g = replace(PIANO, damper_model='felt', undamped_from=93, sustain=2.)
+    def note(midi, **params):
+        v = Voice(440*2**((midi-69)/12), midi, .025, .81, params)
+        return g.voice(v, RenderContext(SR, 60), np.random.default_rng(42))
+    a = note(93)
+    b = note(93, undamped=False)
+    assert len(a) > len(b) and len(note(92)) == len(b)
+    np.testing.assert_array_equal(a[:int(.075*SR)], b[:int(.075*SR)])
+    assert np.std(a[2400:4200]) > 2*np.std(b[2400:4200])
+    assert len(note(92, undamped=True)) == len(a)
+    assert len(note(92, pedal=True)) == len(a)
+
+
+def test_track_release_cannot_cut_another_note_or_extend_a_dead_one():
+    event = Note(69, .25)
+    old = score((), phrase=event)
+    new = score([(.8, 1.), (1., 0.)], phrase=event)
+    np.testing.assert_allclose(stem(old), stem(new), atol=1.e-8)
+    s = score([(0, 1.), (3., 0.)], phrase=event | Note(72, .12).shift(.4))
+    assert render_score(s).duration > 2.
+
+
+@pytest.mark.parametrize('points', [[(-.1, 1)], [(1, 1), (1, 0)], [('1/0', 0.)], [(True, .4)], [(0, np.nan)],
+                                    [(1, 1.01)], [(0, -1)], [(1,)], 'bad', [(0, 1), ('.1', 0), (0, 1)]])
+def test_bad_points_rejected_by_dsl_and_ir(points):
+    with pytest.raises(ValueError):
+        score(points)
+    with pytest.raises(ValueError):
+        TrackSpec.from_dict({'name': 'bad', 'instrument': PIANO.to_spec(), 'sustain_pedal': points})
+
+
+def test_invalid_damper_configuration_and_unsupported_instrument():
+    with pytest.raises(ValueError):
+        replace(PIANO, damper_model='unverified')
+    with pytest.raises(ValueError):
+        replace(PIANO, undamped_from=True)
+    with pytest.raises(ValueError, match='sustain_pedal'):
+        render_score(score([(0., 1.)], Violin()))
+    with pytest.raises(ValueError, match='ring_method'):
+        Piano(ring_method='blocks')
+
+
+@pytest.mark.parametrize('rate, key', [(16000, 25), (22050, 61), (44100, 79), (48000, 97)])
+@pytest.mark.parametrize('strings', [None, 1, 2, 3])
+def test_block_ring_preserves_contact_and_modal_readout(rate, key, strings):
+    kwargs = dict(radiation=True, unison_strings=strings, detune=2., radiation_compensation=.7,
+                  attack_presence=.4, upper_db=3., upper_loss=.7, contact_oversample=2,
+                  partial_gain_points=((.02, .75, .85), (.5, .61, .8)))
+    args = (440.*2**((key-69)/12.), round(rate*.283)+19, rate, .72)
+    a = struck_string(*args, **kwargs)
+    b = struck_string(*args, **kwargs, ring_method='blocks')
+    np.testing.assert_array_equal(a[:16], b[:16])
+    assert np.linalg.norm(a-b) < 1.e-10*np.linalg.norm(a)
+
+
+def test_block_path_with_rapid_repedal_and_voicing():
+    g = VoicedPiano(sustain=1.5, damper_model='felt')
+    motion = [(.15, 1.), (.38, 0.), (.43, .9), (.70, 0.)]
+    ref = stem(score(motion, g))
+    alt = stem(score(motion, replace(g, ring_method='blocks')))
+    np.testing.assert_allclose(alt, ref, rtol=1.e-6, atol=1e-10)

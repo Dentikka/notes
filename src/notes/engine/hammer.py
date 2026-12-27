@@ -33,6 +33,52 @@ def _upper_weight(frequencies, k):
     return np.where(k > 1, t*t*(3.-2.*t), 0.)
 
 
+def _block_mode(n, sr, start, frequency, state, decay):
+    """Evaluate the same damped exponential on a product grid.
+
+    Compute phase and decay at the start of each block and the 256 offsets
+    once per mode. Re-anchoring phase every block bounds accumulated error
+    without changing the oscillator or truncating the tail.
+    """
+    size = 256
+    exponent = 1j*frequency-np.log(1000.)/decay
+    origins = state*np.exp(exponent*(start+np.arange(0, n, size)/sr))
+    offsets = np.exp(exponent*(np.arange(size)/sr))
+    return (origins[:, None]*offsets[None, :]).real.reshape(-1)[:n]
+
+
+def _block_ring(output, sr, start, release, modes, detune, strings, controls):
+    """Accumulate free, damped unisons after the unchanged contact head."""
+    n = len(output)
+    if not n:
+        return
+    times = start+np.arange(n)/sr
+    onset = np.exp(-times/.06)
+    blend = (1.-onset)*(.23 if strings is None else 1.)
+    absolute = release+times
+    accent = np.exp(-absolute/.06)
+    offsets = np.linspace(-detune, detune, strings) if strings and strings > 1 else ()
+    for number, w, qi, vi, b, decay, lift in modes:
+        state = complex(vi, w*qi)
+        main = _block_mode(n, sr, start, w, state, decay)
+        if strings is None:
+            partner = _block_mode(n, sr, start, w*2**(detune/1200.), state, decay)
+            main = main*(1.-blend)+partner*blend
+        elif strings > 1:
+            total = np.zeros(n)
+            for cents in offsets:
+                if cents == 0:
+                    total += main
+                else:
+                    unison_w = w*2**(cents/1200.)
+                    total += _block_mode(n, sr, start, unison_w, complex(vi, unison_w*qi), decay)
+            main = main*(1.-blend)+total*blend/strings
+        readout = b*(1.+lift*accent)
+        if controls is not None and number < controls.shape[1]:
+            readout *= np.interp(absolute, controls[:, 0], controls[:, number])
+        output += readout*main
+
+
 def struck_string(freq: float, n: int, sr: int, velocity: float, *,
                   brightness: float = 0.65, stiffness: float = 0.00012,
                   sustain: float = 8.0, detune: float = 1.4, radiation: bool = False,
@@ -43,6 +89,7 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
                   radiation_compensation: float = 0.0,
                   radiation_loss_scale: float = 1.0,
                   upper_db: float = 0., upper_loss: float = 1.,
+                  ring_method: str = 'direct',
                   _audit: dict[str, float] | None = None) -> np.ndarray:
     """Return bridge-velocity-like output following one felt hammer impact.
 
@@ -69,6 +116,8 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
     excluding the fundamental. Gain affects the modal readout only. Loss
     multiplies the extra damping, never the intrinsic decay of the string.
     """
+    if ring_method not in ('direct', 'blocks'):
+        raise ValueError('ring_method must be direct or blocks')
     if not np.isfinite(hammer_mass_scale) or not 0.25 <= hammer_mass_scale <= 4:
         raise ValueError("hammer_mass_scale must be between 0.25 and 4")
     if not np.isfinite(felt_stiffness_scale) or not .25 <= felt_stiffness_scale <= 16:
@@ -213,6 +262,11 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
     y = np.zeros(n)
     count = min(n, int(np.ceil(stop / factor)) + 16)
     y[:count] = head[:count]
+    if ring_method == 'blocks':
+        modes = zip(k.astype(int), omega, q, speed, bridge, t60, onset_lift, strict=True)
+        _block_ring(y[count:], sr, count/sr-stop/rate, stop/rate, modes, detune, strings, controls)
+        output = y*.11
+        return output*compensation if compensation != 1. else output
     times = np.arange(count, n) / sr - stop / rate
     for number, w, qi, vi, b, decay, lift in zip(k.astype(int), omega, q, speed, bridge, t60, onset_lift, strict=True):
         phase = w * times
