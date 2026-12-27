@@ -38,8 +38,9 @@ the initial T60. `palm_pressure` scales the losses in either mode.
 
 ## Bridge coupling
 
-Set `sympathetic` between 0 and 3 on `SingleCoilGuitar`, `SteelGuitar` or
-`BassGuitar`. Zero is the default. Start at 1 for a quiet response. The
+Set `sympathetic` between 0 and 3 on `SingleCoilGuitar`, `SteelGuitar`,
+[`ClassicalGuitar`](classical-guitar.md) or `BassGuitar`.
+Zero is the default. Start at 1 for a quiet response. The
 mixer drives the first three modes of each free string from pluck impulses
 and ongoing string motion before amplification. The modes use the score's
 A4 tuning. Render a track to hear them. Calling `instrument.voice()` alone
