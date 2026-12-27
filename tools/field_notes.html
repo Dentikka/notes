@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Field Notes · Четыре пьесы</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#131819;color:#f8f2e7;font:15px/1.45 system-ui,sans-serif}
+main{width:min(1120px,93%);margin:0 auto;padding:32px 0}
+header,.spread,.transport,.actions,.channel,.row{display:flex;align-items:center;gap:12px}
+header,.spread{justify-content:space-between}
+header{margin-bottom:26px;border-bottom:1px solid #455050;padding-bottom:16px}
+.brand,b,output,.index,.mono{font:600 13px ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums}
+.brand{font-size:19px;letter-spacing:1.5px}.brand i{font-style:normal;color:var(--ink)}
+small,.muted,.index{color:#afbdba}header small{letter-spacing:2px}.muted{font-size:13px}
+button,input{cursor:pointer;accent-color:var(--ink)}button{font:inherit;border:1px solid #435050;padding:.55em .9em;
+ background:transparent;border-radius:6px;color:inherit;transition:background .12s}
+button:hover{background:#324040}button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:3px}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+nav button{text-align:left;padding:14px 16px;border-color:#374141;background:#1f2728;position:relative}
+nav strong{display:block;font-size:19px;letter-spacing:-.6px;margin-top:8px}nav button[aria-current=true]{border-color:var(--ink)}
+nav button[aria-current=true] .index{color:var(--ink)}
+h1{font:normal clamp(40px,6.6vw,78px)/1.08 Georgia,serif;letter-spacing:-.04em;margin:24px 0 8px}
+h1+span{color:var(--ink)}.summary{margin-bottom:24px}.transport{background:#222b2c;padding:12px;border-radius:10px}
+#play{background:var(--ink);border:0;width:58px;height:53px;color:#121818;font:23px Arial}
+#play:hover{filter:brightness(1.13)}#play:disabled{opacity:.6}
+#next,#prev{padding:8px;border-color:transparent;font-size:19px}#seek{flex:1;min-width:0}output{min-width:42px}
+#chapters{display:flex;flex-wrap:wrap;gap:6px;margin:13px 0 28px}
+#chapters button,.channel button,#reset{font-size:13px;padding:6px 10px}
+#chapters button{border:0;background:#222b2c}#chapters button:hover,#chapters button[aria-current=true]{color:var(--ink);background:#304040}
+.channel{padding:13px 0;border-top:1px solid #354142;gap:20px;--part:#fff}
+.channel strong{color:var(--part);display:block;margin-bottom:8px}
+.actions{gap:5px}.channel button[aria-pressed=true]{background:var(--part);color:#152022}
+.name{width:181px;flex-shrink:0}.wave{position:relative;flex:1;min-width:0;cursor:crosshair;height:66px}
+.wave svg{height:100%;width:100%;display:block;opacity:.84}
+.silent .wave svg{opacity:.19}
+.wave:before{content:'';position:absolute;inset:0 auto 0 0;width:var(--pos);background:#ffffff0b}
+.wave:after{content:'';position:absolute;top:0;bottom:0;left:var(--pos);width:2px;background:#fff}
+.channel input{accent-color:var(--part);min-width:0;width:125px}
+.channel output{font-weight:400;text-align:right;font-size:12px;color:#cbd5d3}
+.row{gap:8px}footer{margin-top:22px;border-top:1px solid #354142;padding-top:16px}
+#error{color:#f89c8c}
+@media(max-width:720px){
+ main{padding:16px 0}.brand{font-size:15px}header{margin-bottom:15px}header small{font-size:10px}
+ nav{grid-template-columns:1fr 1fr;gap:6px}nav button{padding:10px}nav strong{font-size:16px;margin-top:4px}
+ .channel{display:grid;grid-template-columns:158px 1fr;gap:4px 12px}
+ .wave{grid-column:2;grid-row:1/3}.channel input{width:105px}.transport{gap:4px;padding:6px}
+ .channel .actions button{font-size:12px;padding:5px 8px}.channel .row{grid-column:1;gap:0}
+ #play{width:42px;height:46px}.summary{margin-bottom:16px}#chapters{margin-bottom:15px}
+ #next,#prev{font-size:14px;padding:4px}output{font-size:12px;min-width:35px}
+}
+</style>
+<main>
+<header><div class="brand">FIELD <i>NOTES</i></div><small>04 ПЬЕСЫ · СТЕРЕО</small></header>
+<nav id="playlist" aria-label="Композиции"></nav>
+<section class="summary"><h1 id="title"></h1><span id="info"></span></section>
+<div class="transport">
+<button id="prev" aria-label="Предыдущая пьеса">◀◀</button>
+<button id="play" aria-label="Воспроизвести">▶</button>
+<button id="next" aria-label="Следующая пьеса">▶▶</button>
+<output id="time">0:00</output><input id="seek" type="range" min="0" step=".01" value="0" aria-label="Позиция">
+<output id="end"></output>
+</div>
+<div id="chapters" aria-label="Части пьесы"></div>
+<div class="spread"><b>ИНСТРУМЕНТЫ</b><button id="reset">Вернуть исходный микс</button></div>
+<div id="strips"></div>
+<div id="error" role="alert"></div>
+<footer class="muted spread"><span>Пробел — пуск и пауза. Щелчок по волне переносит все партии в одну точку.</span><span class="mono">FLAC · 44.1 kHz</span></footer>
+</main>
+<script>
+'use strict';
+const album=/*RECORDS*/[];
+const $=id=>document.getElementById(id);
+const colors=['#ffc478','#a0dcc2','#accbff','#ff9979'];
+const labels={bass:'Бас-гитара',kit:'Барабаны',electric:'Электрогитара',tines:'Электропиано',
+  steel:'Акустика',fiddle:'Скрипка',cello:'Виолончель',piano:'Рояль'};
+const format=n=>Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0');
+let ctx, index=0, record, strips, generation=0, active=false, loading=false, offset=0, started=0;
+function make(tag,parent,cls,text){
+  const node=document.createElement(tag); if(cls)node.className=cls;
+  if(text!=null)node.textContent=text; parent.appendChild(node); return node;
+}
+function button(parent,label,fn){
+  const b=make('button',parent,'',label); b.onclick=fn; return b;
+}
+function time(){return active?Math.max(0,ctx.currentTime-started):offset}
+function frame(){
+  const t=Math.min(time(),record.seconds);
+  $('time').textContent=format(t); $('seek').value=t;
+  $('strips').style.setProperty('--pos',(t/record.seconds*100)+'%');
+  const current=record.times.slice(0,-1).findLastIndex(n=>n<=t+.001);
+  Array.from($('chapters').children).forEach((el,i)=>el.setAttribute('aria-current',i===current));
+}
+function sync(){
+  $('play').textContent=loading?'···':active?'Ⅱ':'▶';
+  $('play').setAttribute('aria-label',active?'Пауза':'Воспроизвести');
+  $('play').disabled=loading; frame();
+}
+function adjust(){
+  const solo=strips.some(c=>c.solo);
+  for(const c of strips){
+    const value=c.mute || (solo&&!c.solo)?0:c.level/100;
+    c.target=value;
+    c.s.setAttribute('aria-pressed',c.solo); c.m.setAttribute('aria-pressed',c.mute);
+    c.row.classList.toggle('silent',value===0); c.slider.value=c.level; c.read.textContent=c.level+'%';
+    if(c.node)c.node.gain.setTargetAtTime(value,ctx.currentTime,.007);
+  }
+}
+function stop(){
+  generation++; offset=time(); active=false; loading=false;
+  for(const c of strips||[]){
+    if(c.source){
+      c.source.onended=null;
+      c.node.gain.cancelScheduledValues(ctx.currentTime);
+      c.node.gain.setTargetAtTime(0,ctx.currentTime,.003);
+      c.source.stop(ctx.currentTime+.019); c.source=null; c.node=null;
+    }
+  }
+  if(record)sync();
+}
+function decode(s){
+  const a=atob(s), bytes=new Uint8Array(a.length);
+  for(let i=0;i<a.length;i++) bytes[i]=a.charCodeAt(i);
+  return ctx.decodeAudioData(bytes.buffer);
+}
+async function start(){
+  if(loading||active)return;
+  const mine=++generation;
+  $('error').textContent=''; loading=true; sync();
+  try{
+    ctx ||= new AudioContext({sampleRate:44100});
+    await ctx.resume();
+    if(mine!==generation)return;
+    const tracks=strips;
+    await Promise.all(tracks.map(async c=>{c.buffer ||= await decode(c.part.data)}));
+    if(mine!==generation)return;
+    if(offset>=record.seconds-.015)offset=0;
+    for(const c of tracks){
+      c.source=ctx.createBufferSource(); c.source.buffer=c.buffer;
+      c.node=ctx.createGain(); c.source.connect(c.node); c.node.connect(ctx.destination);
+    }
+    const now=ctx.currentTime+.045;
+    started=now-offset;
+    for(const c of tracks){
+      c.node.gain.setValueAtTime(0,now);
+      c.node.gain.linearRampToValueAtTime(c.target,now+.004);
+      c.source.start(now,offset);
+    }
+    tracks[0].source.onended=()=>{
+      if(mine!==generation)return;
+      stop(); offset=0;
+      if(index+1<album.length)choose(index+1,true); else sync();
+    };
+    active=true; loading=false; sync();
+  }catch(err){
+    if(mine!==generation)return;
+    stop(); $('error').textContent='Не удалось открыть FLAC. Попробуйте актуальную версию Edge или Chrome.';
+  }
+}
+function jump(t){
+  const again=active||loading; stop(); offset=Math.max(0,Math.min(record.seconds-.02,t)); sync();
+  if(again)start();
+}
+function channel(key,i){
+  const part=record.parts[key], row=make('div',$('strips'),'channel');
+  row.style.setProperty('--part',colors[(i+index)%4]);
+  const name=make('div',row,'name'); make('strong',name,'',labels[key]);
+  const controls=make('div',name,'actions');
+  const c={row,part,level:100,mute:false,solo:false};
+  c.s=button(controls,'Соло',()=>{c.solo=!c.solo;if(c.solo)c.mute=false;adjust()});
+  c.m=button(controls,'Выкл.',()=>{c.mute=!c.mute;if(c.mute)c.solo=false;adjust()});
+  c.s.setAttribute('aria-label',labels[key]+' соло');c.m.setAttribute('aria-label',labels[key]+' выключить');
+  const wave=make('div',row,'wave');
+  const paths=part.peaks.map((h,n)=>'M'+(n+.5)+' '+(256-h)+'v'+2*h).join('');
+  wave.innerHTML='<svg viewBox="0 0 400 512" aria-hidden="true" preserveAspectRatio="none"><path fill="none" stroke="var(--part)" stroke-width=".79" d="'+paths+'"/></svg>';
+  wave.onclick=e=>{const box=wave.getBoundingClientRect();jump((e.clientX-box.left)/box.width*record.seconds)};
+  const level=make('div',row,'row');
+  c.slider=make('input',level); c.slider.type='range'; c.slider.min=0; c.slider.max=100;
+  c.slider.setAttribute('aria-label','Громкость · '+labels[key]);
+  c.read=make('output',level);
+  c.slider.oninput=()=>{c.level=+c.slider.value;adjust()};
+  return c;
+}
+function choose(next,play){
+  stop(); index=(next+album.length)%album.length; record=album[index];offset=0;
+  document.documentElement.style.setProperty('--ink',colors[index]);
+  $('title').textContent=record.title;
+  $('info').textContent=[record.genre,record.meter,Object.keys(record.parts).map(k=>labels[k]).join(' · ')].join('   /   ');
+  $('error').textContent='';$('end').textContent=format(record.seconds); $('seek').max=record.seconds;
+  $('strips').replaceChildren();$('chapters').replaceChildren();
+  Array.from($('playlist').children).forEach((el,i)=>el.setAttribute('aria-current',index===i));
+  record.sections.forEach((v,i)=>button($('chapters'),v,()=>jump(record.times[i])));
+  strips=Object.keys(record.parts).map(channel); adjust();sync(); if(play)start();
+}
+album.forEach((r,i)=>{
+  const b=button($('playlist'),'',()=>choose(i,true));
+  make('div',b,'index','0'+(i+1)+'  /  '+format(r.seconds));
+  make('strong',b,'',r.title); make('small',b,'',r.genre+' · '+r.meter);
+});
+$('play').onclick=()=>active?stop():start();
+$('prev').onclick=()=>choose(index-1,true);$('next').onclick=()=>choose(index+1,true);
+$('seek').oninput=e=>jump(+e.target.value);
+$('reset').onclick=()=>{strips.forEach(c=>{c.mute=c.solo=false;c.level=100});adjust()};
+document.addEventListener('keydown',e=>{
+  if(e.code==='Space'&&!e.repeat&&!['BUTTON','INPUT'].includes(e.target.tagName)){
+    e.preventDefault();$('play').click();
+  }
+});
+choose(0,false);
+setInterval(()=>{if(active)frame()},40);
+</script>
+</html>
