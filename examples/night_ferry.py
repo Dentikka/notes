@@ -1,7 +1,8 @@
 """Night Ferry, a solo electric guitar miniature in 6/8.
 
 NOTES_COIL=0 selects the spatial waveguide. NOTES_ROOM=0 leaves the dry
-pickup output. The score and tempo changes stay identical in all versions.
+pickup output. NOTES_FRET_DAMPING=1 enables the late loss correction.
+The score and tempo changes stay identical in all versions.
 """
 from __future__ import annotations
 
@@ -76,10 +77,10 @@ def part():
     return place(line, length=54)
 
 
-def build(coil=True, room=True):
+def build(coil=True, room=True, *, fret_damping=0.):
     pickup = 'neck'
     if coil:
-        guitar = SingleCoilGuitar(pickup=pickup, amplified=False)
+        guitar = SingleCoilGuitar(pickup=pickup, amplified=False, fret_damping=fret_damping)
     else:
         guitar = ElectricGuitar(amplified=False, pickup=pickup, fretting=True, damp_replucks=True,
                                 pickup_position=.27, pickup_width=.04, pickup_q=.7, level=.3)
@@ -90,4 +91,5 @@ def build(coil=True, room=True):
                 title='Night Ferry', loudness=-21.)
 
 
-song = build(os.environ.get('NOTES_COIL') != '0', os.environ.get('NOTES_ROOM') != '0')
+song = build(os.environ.get('NOTES_COIL') != '0', os.environ.get('NOTES_ROOM') != '0',
+             fret_damping=float(os.environ.get('NOTES_FRET_DAMPING', '0')))
