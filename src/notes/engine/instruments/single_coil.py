@@ -96,6 +96,8 @@ class SingleCoilGuitar(Instrument):
     gives the time in seconds until the palm closes on the string.
     mute_decay then refers to the fundamental before closure. The two
     techniques have different nominal levels, as in the two P2 takes.
+    treble_sustain blends the slower late loss of the upper partials
+    on the three plain strings. It applies to free nickel notes only.
     """
     pickup: str = 'bridge'
     pickup_position: float | None = None
@@ -120,11 +122,12 @@ class SingleCoilGuitar(Instrument):
     voicing: str = 'standard'
     palm_model: str = 'waveguide'
     palm_pressure: float = 1.
+    treble_sustain: float = 0.
 
     @classmethod
     def nickel_neck(cls, **overrides):
         """P2 nickel strings, neck pickup, with a timed palm stop on muted notes."""
-        options = dict(voicing='nickel', pickup='neck', palm_model='contact')
+        options = dict(voicing='nickel', pickup='neck', palm_model='contact', treble_sustain=1.)
         return cls(**{**options, **overrides})
 
     @classmethod
@@ -140,6 +143,9 @@ class SingleCoilGuitar(Instrument):
                               damp_replucks=self.damp_replucks)
 
     def __post_init__(self):
+        object.__setattr__(self, 'treble_sustain', _control('treble_sustain', self.treble_sustain, 0., 1.))
+        if self.treble_sustain and self.voicing != 'nickel':
+            raise ValueError('treble_sustain requires nickel voicing')
         if self.palm_model not in ('waveguide', 'contact'):
             raise ValueError('palm_model must be waveguide or contact')
         object.__setattr__(self, 'palm_pressure', _control('palm_pressure', self.palm_pressure, .2, 4.))
@@ -175,6 +181,8 @@ class SingleCoilGuitar(Instrument):
 
     def to_spec(self):
         spec = super().to_spec()
+        if self.treble_sustain == 0.:
+            spec.pop('treble_sustain')
         if self.palm_model == 'waveguide':
             spec.pop('palm_model')
         if self.palm_pressure == 1.:

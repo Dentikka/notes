@@ -44,6 +44,8 @@ MUTE.flags.writeable = False
 # Fitted roll-off before the shared electrical filter, high e to low E.
 RING_CORNERS = (1450.0, 1850.0, 2100.0, 1850.0, 2100.0, 1650.0)
 MUTE_CORNERS = (3000.0, 2100.0, 2100.0, 1850.0, 1850.0, 1450.0)
+TREBLE_RATES = (6.41, 6.81, 13.68)  # additional dB/s per kHz
+TRANSITION = .034
 
 
 def excitation(par, i, h, r, position, pluck):
@@ -69,6 +71,15 @@ def rates(par, i, h, r, hz, muted):
         return loss * r**k * h**order + air * (hz * h / 1500.0) ** 1.5
     k, tension, order, air = par[-4:]
     return loss * r**k + par[18:24][i] * (h - 1.0) ** order * r**tension + air * (hz * h / 1500.0) ** 1.5
+
+
+def late_rates(i, frequency, loss, amount):
+    """Keep the original prompt loss and bound the late rate above 1.2 kHz."""
+    if i >= len(TREBLE_RATES) or not amount:
+        return loss
+    ceiling = 4. + TREBLE_RATES[i]*frequency/1000.
+    mix = amount*np.clip((frequency-1200.)/500., 0., 1.)
+    return loss + mix*np.minimum(0., ceiling-loss)
 
 
 def closure(par, i, r, t, close=None):
@@ -137,8 +148,11 @@ def neck_voice(model, v, ctx, rng, i, scale, pick, hardness, contact):
             loss *= (60.0 / seconds) / loss[0]
         loss *= pressure * (1.0 + tilt * (h - 1.0) ** 0.7)
     else:
-        loss /= model.sustain
         rise = 0.0
+    prompt = loss
+    if not muted:
+        loss = late_rates(i, v.freq*h, loss, model.treble_sustain)/model.sustain
+        prompt = prompt/model.sustain
     gain = np.copysign(10.0 ** ((db + 5.5 * touch * np.log2(h)) / 20.0), signs)
     y = np.zeros(n)
     for k, m in enumerate(modes):
@@ -152,7 +166,13 @@ def neck_voice(model, v, ctx, rng, i, scale, pick, hardness, contact):
         if model.polarization:
             drift = 2.0 ** (rng.uniform(-1.6, 1.6) / 1200.0)
             wave += model.polarization * np.sin(angle * drift + rng.uniform(-np.pi, np.pi))
-        y[:end] += gain[k] * wave * np.exp(-(0.05 * np.log(10.0)) * loss[k] * t[:end]) * ceiling
+        exponent = -(0.05 * np.log(10.0)) * loss[k] * t[:end]
+        if prompt[k] > loss[k]:
+            # Integrate an exponentially relaxing loss rate. Preserve the
+            # original attack and never introduce an upward gain step.
+            area = (prompt[k]-loss[k])*TRANSITION*(-np.expm1(-t[:end]/TRANSITION))
+            exponent -= (.05*np.log(10.))*area
+        y[:end] += gain[k] * wave * np.exp(exponent) * ceiling
     if not legato and model.pick_noise and contact:
         click = _click(n, sr, rng, muted)
         amp = model.pick_noise / 0.38 * contact * model.attack_colour * (0.23 + 1.1 * hardness)

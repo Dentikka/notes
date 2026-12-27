@@ -7,10 +7,48 @@ import pytest
 from notes import Note, PedalDrive, SingleCoilGuitar, Song, Track, place
 from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.coil import OPEN
-from notes.engine.nickel import MUTE, RING, closure, excitation, rates
+from notes.engine.nickel import MUTE, RING, closure, excitation, late_rates, rates
 from notes.ir import Score
 
 NECK = SingleCoilGuitar.nickel_neck(amplified=False)
+
+
+def test_treble_does_not_change_loaded_or_wound_strings():
+    initial = replace(NECK, treble_sustain=0.)
+    spec = initial.to_spec()
+    assert 'treble_sustain' not in spec and build_instrument(spec) == initial
+    for i in range(1, 7):
+        np.testing.assert_array_equal(pluck(NECK, string=i, palm_mute=True),
+                                      pluck(initial, string=i, palm_mute=True))
+        if i >= 4:
+            np.testing.assert_array_equal(pluck(NECK, string=i), pluck(initial, string=i))
+    for invalid in [True, -1., 1.01, np.inf, np.nan]:
+        with pytest.raises(ValueError, match='treble_sustain'):
+            replace(NECK, treble_sustain=invalid)
+    with pytest.raises(ValueError, match='treble_sustain'):
+        SingleCoilGuitar(treble_sustain=.5)
+
+
+def test_extended_overtones_still_decay():
+    hz = np.arange(1., 57.)*440.
+    loss = rates(RING, 0, np.arange(1., 57.), 2.**(5/12), 440., False)
+    lower = late_rates(0, hz, loss, 1.)
+    assert np.all(lower > 0) and np.all(lower <= loss)
+    np.testing.assert_array_equal(lower[:2], loss[:2])
+    assert lower[5] < .4*loss[5]
+
+    def levels(amount):
+        inst = replace(NECK, treble_sustain=amount, polarization=0., pitch_attack=0., pick_noise=0.)
+        y = pluck(inst, string=1, fret=5, dur=.8)
+        result = []
+        for start in [0, 4800, 12000]:
+            frame = y[start:start+2400]
+            p = abs(np.fft.rfft(frame*np.hanning(len(frame))))**2
+            result.append(p[230:400].sum())
+        return result
+
+    slow, fast = levels(1.), levels(0.)
+    assert slow[0] > slow[1] > slow[2] > 4.*fast[2]
 
 
 def pluck(g=NECK, *, sr=24000, dur=0.4, string=2, fret=5, velocity=0.75, seed=57, **params):

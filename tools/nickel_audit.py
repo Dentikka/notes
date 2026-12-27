@@ -22,7 +22,7 @@ import numpy as np
 from notes import SingleCoilGuitar
 from notes.engine import Voice
 from notes.engine.coil import OPEN
-from notes.engine.nickel import MUTE, RING, closure, excitation, rates
+from notes.engine.nickel import MUTE, RING, TREBLE_RATES, closure, excitation, rates
 from scipy.io import wavfile
 from scipy.optimize import least_squares
 from scipy.signal import butter, sosfilt
@@ -149,6 +149,24 @@ def extract(part, d, palm):
             dt, peaks = harmonic(y, hz, t, part == "mute")
             out.append([i, fret, hz, vel, gate, dt, *peaks])
     return np.array(out)
+
+
+def fit_treble(a):
+    """Track resolved overtones above 1.5 kHz, keeping weak late bins separate from the main fit."""
+    slopes = [[] for _ in range(3)]
+    for row in a.reshape(-1, 13, a.shape[1]):
+        index = int(row[0, 0])
+        if index >= 3:
+            continue
+        times = row[:, 5]
+        for harmonic in range(1, 13):
+            hz = row[0, 2] * harmonic
+            db = row[:, 5 + harmonic]
+            use = (times >= 0.025) & (times <= 0.9) & (db > -92.0)
+            if 1500 < hz <= 5100 and use.sum() >= 5:
+                slope = -np.polyfit(times[use], db[use], 1)[0]
+                slopes[index].append((slope - 4.0) / (hz * 0.001))
+    return np.array([np.median(wire) for wire in slopes])
 
 
 def free_fit(a):
@@ -345,6 +363,8 @@ def main():
             data = extract(name, args.folder, args.techniques)
             params = fn(data)
             np.testing.assert_allclose(params, expected, rtol=0.0, atol=0.0002)
+            if name == "single":
+                np.testing.assert_allclose(fit_treble(data), TREBLE_RATES, rtol=0.0, atol=0.0051)
             print("reproduced", name, len(data), flush=True)
     ear = None
     if args.ear:
