@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 from fractions import Fraction
 
-from notes import BassGuitar, CoilResponse, Note, PedalDrive, RockKit, Room, SingleCoilGuitar, Song, Track, place
+from notes import EQ, BassGuitar, CoilResponse, Note, PedalDrive, RockKit, Room, SingleCoilGuitar, Song, Track, place
 from notes.ir.gm import GM_DRUMS
 
 TUNING = (64, 59, 55, 50, 45, 40)
@@ -155,12 +155,15 @@ def build(mode='band', amplified=True):
     if mode not in ('band', 'flat', 'stock'):
         raise ValueError('unknown NOTES_SWITCHYARD version')
     fx = (Room(size=.47, decay=.48, damp=.57, mix=.115),) if amplified else ()
-    music = Track('electric', guitar(mode == 'stock', amplified), fx=fx)(guitar_part())
+    if mode == 'band' and amplified:
+        fx = (*fx, EQ(low=-3.6, low_freq=230., mid=2.5, mid_freq=1060., mid_q=.85, high=-1.65, high_freq=3100.))
+    lead = Track('electric', guitar(mode == 'stock', amplified), fx=fx, gain=.8 if mode == 'band' else 0.)
+    music = lead(guitar_part())
     if mode == 'band':
         low, drums = rhythm()
         kit = RockKit(hat_model='plates', hat_color=.31, cymbal_model='bronze',
                       resonant_snare=True, wire_brightness=.51)
-        music = music | Track('bass', BassGuitar.articulated(), gain=-4.)(low) | Track('kit', kit)(drums)
+        music = music | Track('bass', BassGuitar.articulated(), gain=-4.6)(low) | Track('kit', kit, gain=-1.8)(drums)
     return Song(music, bpm=106, tempo=[(0, 106), (8, 109), (32, 111), (48, 109), (60, 106), (64, 89)],
                 key='E minor', seed=919, sample_rate=44100, title='Switchyard',
                 loudness=-22. if amplified else None)
