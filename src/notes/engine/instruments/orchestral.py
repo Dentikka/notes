@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 from scipy.signal import lfilter
 
-from notes.engine import key_return, violin_bridge
+from notes.engine import bow_texture, key_return, violin_bridge
 from notes.engine.articulation import _partial_gain_points, _unison_strings, pitch_curve
 from notes.engine.base import Instrument, RenderContext, Voice
 from notes.engine.bow_phrase import (
@@ -617,6 +617,8 @@ class BowedString(Instrument):
     relative friction noise by that many dB per dB of increase. Both sensitivities
     accept per-note values in 0..1. Set both to zero for gain alone. Neither
     changes the sound without a dynamics curve.
+    bow_texture from 0 to 1 adds irregular pressure, intonation and
+    partial motion. The controls run continuously across connected notes.
     Optional body_eq is a tuple of (frequency_Hz, Q, gain_dB) peaking filters,
     overridden per note with the same parameter. Frequencies are absolute, not
     scaled by body_size. Empty preserves the original renderer. This is effective
@@ -633,6 +635,7 @@ class BowedString(Instrument):
     bow_dynamics: tuple[tuple[float, float], ...] = ()
     bow_tilt: float = .14
     bow_noise_response: float = .45
+    bow_texture: float = 0.
     bow_noise_highpass: float | None = None
     bow_noise_lowpass: float | None = None
     attack: float = 0.12
@@ -650,7 +653,7 @@ class BowedString(Instrument):
         self._validate_noise_seed(self.bow_noise_seed)
         object.__setattr__(self, 'bow_response', bow_response(self.bow_response))
         object.__setattr__(self, 'bow_dynamics', bow_dynamics_points(self.bow_dynamics))
-        for key in ('bow_tilt', 'bow_noise_response'):
+        for key in ('bow_tilt', 'bow_noise_response', 'bow_texture'):
             object.__setattr__(self, key, bow_sensitivity(key, getattr(self, key)))
         object.__setattr__(self, 'vibrato_profile', vibrato_profile(self.vibrato_profile))
         for name in ('bow_noise_highpass', 'bow_noise_lowpass'):
@@ -661,6 +664,12 @@ class BowedString(Instrument):
             value = getattr(self, name)
             if not np.isfinite(value) or value < 0:
                 raise ValueError(f"{name} must be finite and nonnegative")
+
+    def to_spec(self):
+        spec = super().to_spec()
+        if not self.bow_texture:
+            spec.pop('bow_texture')
+        return spec
 
     @staticmethod
     def _validate_noise_seed(seed: int | None) -> None:
@@ -733,14 +742,31 @@ class BowedString(Instrument):
             curve = offsets if curve is None else curve+offsets
         freq = np.full(n, v.freq) if curve is None else v.freq * 2 ** (curve / 12)
         attack = 0.025 if v.params.get("legato", False) else self.attack
+        texture = bow_sensitivity('bow_texture', v.params.get('bow_texture', self.bow_texture))
+        chamber = isinstance(self, Cello) and self.cello_model == 'chamber' and n > 0
+        if chamber:
+            string_power = np.zeros(n)
+        stroke = None
         bridge = None
         if isinstance(self, Violin) and self.violin_model == 'concert' and n:
             if not np.isfinite(freq).all() or np.any(freq <= 0):
                 raise ValueError('invalid frequency on violin')
             grain = bow_sensitivity('bow_grain', v.params.get('bow_grain', self.bow_grain))
+            texture *= grain
+            # The bridge's draw count varies with the phrase duration.
+            # Reserve the texture seed before evaluating the bridge.
+            if texture:
+                texture_rng = np.random.default_rng(rng.integers(0, 2**63))
             bridge = violin_bridge.bridge(v, self.violin_string, t, ctx.sr, freq, touch, grain, attack, rng,
                                            self.violin_color)
-            freq *= np.exp2(np.interp(t, bridge.t, bridge.drift) / 1200.)
+            freq *= np.exp2((1.-.19*texture)*np.interp(t, bridge.t, bridge.drift) / 1200.)
+        if texture and n:
+            if not np.isfinite(freq).all() or np.any(freq <= 0):
+                raise ValueError('invalid frequency on textured bow')
+            stroke = bow_texture.variations(t, freq, touch, texture, texture_rng if bridge is not None else rng,
+                                            cello=isinstance(self, Cello), concert=bridge is not None,
+                                            color=getattr(self,'violin_color',0.))
+            freq *= np.exp2(np.interp(t, stroke.time, stroke.pitch)/1200.)
         rows = bow_response(v.params['bow_response']) if 'bow_response' in v.params else self.bow_response
         if rows and n:
             # Interpolate controls at 1 ms intervals, leaving audio phase at full rate.
@@ -766,6 +792,8 @@ class BowedString(Instrument):
                 amp *= np.interp(t, bridge.t, bridge.gain[:, k-1])
             elif moving:
                 amp *= np.clip((.47*ctx.sr-hz)/(.04*ctx.sr), 0., 1.)
+            if stroke is not None:
+                amp *= np.interp(t, stroke.time, stroke.gain[:, k-1])
             partial = amp * np.sin(2 * np.pi * k * phase)
             if turns:
                 partial *= drive
@@ -773,13 +801,15 @@ class BowedString(Instrument):
             if rows and n and k <= gains.shape[1]:
                 response = np.interp(t, t[grid], gains[:, k-1])
                 partial *= response
-                if shape:
+                if shape or chamber:
                     amp = amp*response
             if partial_points is not None and k < partial_points.shape[1]:
                 multiplier = np.interp(t, partial_points[:, 0], partial_points[:, k])
                 partial *= multiplier
-                if shape:
+                if shape or chamber:
                     amp = amp*multiplier
+            if chamber:
+                string_power += np.square(amp)
             if shape:
                 # Normalize the actual partial amplitudes, including body and
                 # manual gains, without tracking peaks or individual phases.
@@ -804,6 +834,11 @@ class BowedString(Instrument):
             noise = violin_bridge.friction(excitation,t,bridge,ctx.sr)/.025
             if highpass is not None:
                 noise = filt(noise, "highpass", highpass, ctx.sr, 0.7)
+        elif chamber:
+            y = bow_texture.disperse(y,ctx.sr)
+            noise = bow_texture.friction(excitation,freq,string_power,ctx.sr)
+            if highpass is not None:
+                noise = filt(noise, "highpass", highpass, ctx.sr, 0.7)
         else:
             if highpass is None:
                 highpass = min(1000 / self.body_size, ctx.sr * 0.3)
@@ -814,10 +849,16 @@ class BowedString(Instrument):
             noise *= 10.**(np.clip(-friction*db, -12., 12.)/20.)
         if turns:
             noise *= rub
+        if stroke is not None:
+            noise *= np.interp(t, stroke.time, stroke.rosin)
         y += controls['bow_noise'] * noise
         if not moving:
             modulation_phase = rng.uniform(0, 2 * np.pi)
-        y *= 1 + 0.025 * np.sin(2 * np.pi * 1.4 * t + modulation_phase)
+        if stroke is None:
+            y *= 1 + 0.025 * np.sin(2 * np.pi * 1.4 * t + modulation_phase)
+        else:
+            y *= 1 + (1.-texture)*0.025*np.sin(2*np.pi*1.4*t+modulation_phase)
+            y *= np.interp(t, stroke.time, stroke.level)
         if bridge is None:
             env = adsr(ctx.samples(v.dur), n, ctx.sr, attack, 0.3, 0.88, self.release)
         else:
@@ -883,6 +924,27 @@ class Cello(BowedString):
     bow_noise_response: float = .5
     attack: float = 0.16
     vibrato_rate: float = 4.7
+    cello_model: str = "classic"
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.cello_model not in ('classic', 'chamber'):
+            raise ValueError('cello_model needs classic or chamber')
+
+    def to_spec(self):
+        spec = super().to_spec()
+        if self.cello_model == 'classic':
+            spec.pop('cello_model')
+        return spec
+
+    @classmethod
+    def chamber(cls, **overrides):
+        """Stopped cello with independent partial motion and coloured friction.
+
+        bow_texture=0 retains just the phase response and pressure-linked
+        contact. As with stopped(), pass vibrato explicitly when desired.
+        """
+        return cls.stopped(**{'cello_model': 'chamber', 'bow_texture': 1., **overrides})
 
     @classmethod
     def stopped(cls, **overrides):
@@ -912,4 +974,6 @@ class Cello(BowedString):
 
         settings = dict(vibrato=0., bow_noise=.006, bow_noise_lowpass=3200.,
                         bow_response=response_table(bow_position, bow_speed))
+        if overrides.get('cello_model') == 'chamber':
+            settings.update(bow_noise=.025, bow_noise_lowpass=None)
         return cls(**{**settings, **overrides})
