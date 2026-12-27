@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 
+from notes.engine import round_pick
 from notes.engine.articulation import _string_group, pitch_curve
 from notes.engine.base import Effect, Instrument, RenderContext, Voice
 from notes.engine.coil import OPEN, PICKUPS, STIFFNESS, mode_parameters
@@ -92,6 +93,11 @@ class SingleCoilGuitar(Instrument):
     flatwound() sets up a bridge voice with a separate response for
     each string before clipping and a close-miked combo. Its DI level
     follows the calibration recordings and is lower than the base voice.
+    round_pick() models a broad middle pickup, a finite pluck aperture
+    and register-dependent decay. It uses its own string stiffness for
+    ringing notes. Muted notes can use the separate contact model.
+    wide_pick() has two sensing regions. For these two profiles,
+    harmonic_motion controls relative phase and stiffness correction.
     nickel_neck() has separate excitation and loss curves for ringing
     and hand-stopped strings at the neck. For a muted note palm_close
     gives the time in seconds until the palm closes on the string.
@@ -106,7 +112,7 @@ class SingleCoilGuitar(Instrument):
     sets an independent physical gate and selects gate timing. The MIDI
     note length stays intact. A new pick or a hand stop still takes priority.
     pick_return (0..1) models the hand approaching the next picked note in
-    a monophonic nickel part. Both strokes need explicit string numbers.
+    a monophonic part. Both strokes need explicit string numbers.
     In a track, sympathetic (0..3) enables resonance in unused strings.
     A note's damp_strings=(6, 5) for example stops the low E and A.
     """
@@ -137,6 +143,19 @@ class SingleCoilGuitar(Instrument):
     palm_timing: str = 'fret'
     sympathetic: float = 0.
     pick_return: float = 0.
+    harmonic_motion: float = 0.
+
+    @classmethod
+    def round_pick(cls, **overrides):
+        """Middle pickup for ringing notes, calibrated at velocity .75."""
+        options = dict(voicing='round', pickup='middle', palm_model='contact', harmonic_motion=1.,
+                       drive_stage=PedalDrive.rodent(), cabinet='combo')
+        return cls(**{**options, **overrides})
+
+    @classmethod
+    def wide_pick(cls, **overrides):
+        """Broader sensing aperture, opposite polarity and independent modal losses."""
+        return cls.round_pick(**{'voicing': 'wide', **overrides})
 
     @classmethod
     def nickel_neck(cls, **overrides):
@@ -158,9 +177,12 @@ class SingleCoilGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
+        object.__setattr__(self, 'harmonic_motion', _control('harmonic_motion', self.harmonic_motion, 0., 1.))
+        if self.harmonic_motion and self.voicing not in ('round','wide'):
+            raise ValueError('harmonic_motion requires round or wide voicing')
         object.__setattr__(self, 'pick_return', _control('pick_return', self.pick_return, 0., 1.))
-        if self.pick_return and (self.voicing != 'nickel' or not self.damp_replucks):
-            raise ValueError('pick_return requires a nickel guitar with damp_replucks enabled')
+        if self.pick_return and (self.voicing not in ('nickel', 'round','wide') or not self.damp_replucks):
+            raise ValueError('pick_return requires nickel, round or wide with damp_replucks enabled')
         if self.palm_timing not in ('fret', 'gate') or (self.palm_timing == 'gate' and self.voicing != 'nickel'):
             raise ValueError('palm_timing must be fret or, for nickel voicing, gate')
         object.__setattr__(self, 'treble_sustain', _control('treble_sustain', self.treble_sustain, 0., 1.))
@@ -171,8 +193,13 @@ class SingleCoilGuitar(Instrument):
         object.__setattr__(self, 'palm_pressure', _control('palm_pressure', self.palm_pressure, .2, 4.))
         if self.palm_model == 'waveguide' and self.palm_pressure != 1.:
             raise ValueError('palm_pressure requires the contact model')
-        if self.voicing not in ('standard', 'flatwound', 'nickel'):
-            raise ValueError('voicing must be standard, flatwound or nickel')
+        if self.voicing not in ('standard', 'flatwound', 'nickel', 'round','wide'):
+            raise ValueError('voicing must be standard, flatwound, nickel, round or wide')
+        if self.voicing in ('round','wide'):
+            if self.pickup != 'middle':
+                raise ValueError('round and wide voicings require middle pickup')
+            if self.response is not None or self.fret_damping:
+                raise ValueError('round and wide voicings supply their own response and fret damping')
         if self.voicing == 'nickel':
             if self.pickup != 'neck' or self.palm_model != 'contact':
                 raise ValueError('nickel voicing requires neck pickup and contact damping')
@@ -205,6 +232,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('sympathetic')
         if not self.pick_return:
             spec.pop('pick_return')
+        if not self.harmonic_motion:
+            spec.pop('harmonic_motion')
         if self.palm_timing == 'fret':
             spec.pop('palm_timing')
         if self.treble_sustain == 0.:
@@ -299,30 +328,43 @@ class SingleCoilGuitar(Instrument):
             raise ValueError('invalid pitch curve')
         # Integrate frequency, leaving loss and contact time on the original clock.
         phase = np.cumsum(ratio)*(2*np.pi*v.freq/ctx.sr)
-        b = STIFFNESS[i]/scale**2
+        h = np.arange(1., 57.)
+        wide = self.voicing == 'wide'
+        rounded = wide or self.voicing == 'round'
+        stiffness = round_pick.STIFFNESS if rounded else STIFFNESS
+        b = (round_pick.WIDE_STIFFNESS if wide else stiffness)[i]/scale**2
+        motion = self.harmonic_motion
+        if motion:
+            correction = -.17865+.00695*(1./scale-1.) if wide else .41483-.14228*(1./scale-1.)
+            b *= 1.+motion*correction
+            angle, slip, speed = round_pick.motion(h, 1./scale, wide=wide)
+            relax = -np.expm1(-t/(.09393 if wide else .1151))
         if 'stiffness' in params:
             b = _control('stiffness', params['stiffness'], 0., .01)
-        h = np.arange(1., 57.)
         mode = h*np.sqrt((1.+b*h*h)/(1.+b))
-        db, slope, lift, tau = mode_parameters(_PARAMS, i, pickup, 1./scale, h, v.freq,
-                                               pick=pick, position=self.pickup_position)
         touch = hardness-.7+.32*(v.vel-.75)-.28*legato
-        db += 5.5*touch*np.log2(h)
         profile = self.response
         if profile == CoilResponse():
             profile = None
-        if profile is not None:
-            colour, primary, secondary = profile.factors(v.freq, 1./scale, v.vel, h, v.freq*mode)
-            db += colour
-            late = self.fret_damping*_late_loss(t, i, scale)/self.sustain
-        # Signs follow the two geometric combs. The small random release phase
-        # and a second vibration plane vary with the note seed.
-        magnet = self.pickup_position or (_PARAMS[pickup]+_PARAMS[3]*(i-2.5)*(pickup == 0))
-        point = pick or (_PARAMS[4]+_PARAMS[5]*(i-2.5))
-        signs = np.sin(np.pi*h*min(.965, magnet/scale))*np.sin(np.pi*h*min(.92, point/scale**_PARAMS[6]))
-        gain = np.copysign(10.**(db/20.), signs)
-        gain /= np.linalg.norm(gain)
-        edge = _wire_contact(i, v.freq*mode, signs, hardness)*contact*(not legato)
+        if rounded:
+            model = round_pick.wide_modes if wide else round_pick.modes
+            gain, slope, lift, tau = model(i, h, 1./scale, v.freq, self.pickup_position, pick, touch)
+            edge = np.zeros_like(gain)
+        else:
+            db, slope, lift, tau = mode_parameters(_PARAMS, i, pickup, 1./scale, h, v.freq,
+                                                   pick=pick, position=self.pickup_position)
+            db += 5.5*touch*np.log2(h)
+            if profile is not None:
+                colour, primary, secondary = profile.factors(v.freq, 1./scale, v.vel, h, v.freq*mode)
+                db += colour
+                late = self.fret_damping*_late_loss(t, i, scale)/self.sustain
+            # Signs follow the two geometric combs.
+            magnet = self.pickup_position or (_PARAMS[pickup]+_PARAMS[3]*(i-2.5)*(pickup == 0))
+            point = pick or (_PARAMS[4]+_PARAMS[5]*(i-2.5))
+            signs = np.sin(np.pi*h*min(.965, magnet/scale))*np.sin(np.pi*h*min(.92, point/scale**_PARAMS[6]))
+            gain = np.copysign(10.**(db/20.), signs)
+            gain /= np.linalg.norm(gain)
+            edge = _wire_contact(i, v.freq*mode, signs, hardness)*contact*(not legato)
         edge_time = np.exp(-17.*t)
         lift *= self.attack_colour*(.23 if legato else 1.)
         slow = slope/self.sustain
@@ -334,7 +376,9 @@ class SingleCoilGuitar(Instrument):
                 continue
             # Smoothly drop partials as a bend carries them near Nyquist.
             ceiling = np.clip((.47-freq*ratio/ctx.sr)/.07, 0., 1.)
-            theta = m*phase+rng.normal(0., .085)
+            theta = m*phase+rng.normal(0., .085-.05*motion)
+            if motion:
+                theta += motion*(angle[k]+speed[k]*t+slip[k]*relax)
             wave = np.sin(theta)
             if self.polarization:
                 detune = 2.**(rng.uniform(-1.6, 1.6)/1200.)
@@ -358,7 +402,10 @@ class SingleCoilGuitar(Instrument):
         if self.fret_damping and profile is None:
             y *= 10.**(-self.fret_damping*_late_loss(t, i, scale)/(20.*self.sustain))
         y *= 1.72*(.69 if legato else 1.)
-        if not legato and self.pick_noise:
+        if rounded and not legato and self.pick_noise:
+            noise = round_pick.contact_noise(n, ctx.sr, i, rng)
+            y[:len(noise)] += self.pick_noise*contact*noise
+        elif not legato and self.pick_noise:
             y += self.pick_noise*_pick_click(n, ctx.sr, rng)
             # Brief broadband friction ends with the stroke. No static
             # background from the recording chain enters the note.
