@@ -90,6 +90,9 @@ and catch a ringing plate by hand as in `examples/brake_lights.py`.
 Use [piano pedal steps](docs/piano-pedal.md) on a track to change the
 damper lift independently of the key gates. `examples/paper_lanterns.py`
 includes a four-gesture study and a waltz. Both export pedal motion as MIDI CC64.
+The [graded piano release](docs/key-lift.md) damps the fundamental and
+upper modes separately. Try `examples/copper_tickets.py` for the mechanical
+key return, or isolate all seven instruments in the three-piece mixer.
 The [sympathetic string bank](docs/sympathetic-strings.md) responds to
 other keys on the same piano track. `examples/north_window.py` includes
 a silent-key exercise and a separate resonance return.
