@@ -27,6 +27,7 @@ from notes.engine.bow_phrase import bow_phrases
 from notes.engine.dsp import db_to_gain, stable_seed
 from notes.engine.effects.spectral_guide import SpectralGuide
 from notes.engine.instruments.orchestral import BowedString
+from notes.engine.instruments.strings import ElectricGuitar
 from notes.engine.loudness import limit, lufs, peak_db
 from notes.engine.registry import build_effect, build_instrument
 from notes.ir.score import NoteEvent, Score, TempoMap
@@ -77,6 +78,7 @@ def _render_voices(
     offset: int = 0,
     *,
     choke_source: Instrument | None = None,
+    palm_mute: bool | None = None,
 ) -> np.ndarray:
     """Sum of all voices into a buffer of `n` samples that starts `offset` samples into the song."""
     out = np.zeros(n)
@@ -90,6 +92,9 @@ def _render_voices(
         start_s = tempo.seconds(e.time)
         dup = seen.get((e.time, e.pitch), 0)
         seen[(e.time, e.pitch)] = dup + 1
+        # Select a bus only after computing cross-bus string cuts and seed indices.
+        if palm_mute is not None and bool(e.param('palm_mute')) != palm_mute:
+            continue
         rng = np.random.default_rng(stable_seed(ctx.seed, track, str(e.time), e.pitch, dup))
         voice = Voice(
             freq=ctx.a4 * 2.0 ** ((e.pitch - 69.0) / 12.0),
@@ -162,19 +167,29 @@ def _render_track(score: Score, name: str) -> tuple[int, np.ndarray, dict[str, A
     n = ctx.samples(last + tail) - offset + 1
     ctx = replace(ctx, offset=offset)
 
-    def process(fx, wave):
+    def process(fx, wave, *, open_only=False):
         if isinstance(fx, SpectralGuide) and fx.active:
-            choke = instrument if getattr(instrument, "damp_replucks", False) else None
+            choke = instrument if isinstance(instrument, ElectricGuitar) and instrument.damp_replucks else None
             guide = _render_voices(fx.bank, events, tempo, ctx, n, name, offset,
-                                   choke_source=choke)[None, :]
+                                   choke_source=choke, palm_mute=False if open_only else None)[None, :]
             for insert in fx.bank.inserts():
                 guide = insert.process(guide, ctx)
             return fx.process(wave, ctx, guide=guide)
         return fx.process(wave, ctx)
 
-    x = _render_voices(instrument, events, tempo, ctx, n, name, offset)[None, :]
+    split = (isinstance(instrument, ElectricGuitar) and not instrument.guide_muted
+             and instrument.pickup_guide is not None and instrument.pickup_guide.active
+             and any(e.param('palm_mute') for e in events))
+    x = _render_voices(instrument, events, tempo, ctx, n, name, offset, palm_mute=False if split else None)[None, :]
+    muted = _render_voices(instrument, events, tempo, ctx, n, name, offset, palm_mute=True)[None, :] if split else None
     for fx in inserts:
-        x = process(fx, x)
+        if muted is not None and fx is instrument.pickup_guide:
+            x = process(fx, x, open_only=True) + muted
+            muted = None
+        else:
+            x = process(fx, x)
+            if muted is not None:  # Both branches pass through the same linear pickup filter.
+                muted = process(fx, muted)
     x = _pan(x, spec.pan) * db_to_gain(spec.gain_db)
     for fx in effects:
         x = process(fx, x)

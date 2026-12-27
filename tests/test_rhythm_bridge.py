@@ -66,7 +66,7 @@ def test_inactive_path_matches_legacy_and_invalid_settings_fail():
     muted = replace(GUIDE, amount=0)
     baseline = score(ElectricGuitar(), note)
     old = baseline.to_dict()
-    for key in ('damp_replucks', 'pickup_guide', 'mute_loss_tilt', 'mute_rise'):
+    for key in ('damp_replucks', 'pickup_guide', 'mute_loss_tilt', 'mute_rise', 'guide_muted'):
         del old['tracks'][0]['instrument'][key]
     with_bypass = score(ElectricGuitar(pickup_guide=muted), note)
     np.testing.assert_array_equal(render_score(Score.from_dict(old)).audio, render_score(with_bypass).audio)
@@ -77,6 +77,29 @@ def test_inactive_path_matches_legacy_and_invalid_settings_fail():
         ElectricGuitar(damp_replucks=1)
     with pytest.raises(ValueError, match='string'):
         render_score(score(GUITAR, note.param(string=7)))
+
+
+def test_muted_bypass_rejoins_open_notes_before_the_common_amp():
+    guitar = replace(GUITAR, pickup_guide=GUIDE, guide_muted=False)
+    held = Note(45, .8).param(string=5) | Note(52, .75).param(string=4)
+    stop = Note(47, .2).param(string=5, palm_mute=True).shift(.3)
+    s = score(guitar, held | stop)
+    offset, y, _ = _render_track(s, 'g')
+    ctx = RenderContext(22050, 60, seed=127, offset=offset)
+    pickup, amp, cabinet = GUITAR.inserts()
+
+    def render(inst, muted):
+        return _render_voices(inst, s.events, s.tempo_map(), ctx, y.shape[1], 'g', offset,
+                              choke_source=guitar, palm_mute=muted)[None]
+
+    ringing = GUIDE.process(pickup.process(render(GUITAR, False), ctx), ctx, guide=render(GUIDE.bank, False))
+    palm = pickup.process(render(GUITAR, True), ctx)
+    expected = cabinet.process(amp.process(ringing+palm, ctx), ctx)
+    np.testing.assert_allclose(y[0], expected[0]/np.sqrt(2), atol=1e-7)
+    np.testing.assert_array_equal(y, _render_track(Score.from_json(s.to_json()), 'g')[1])
+    np.testing.assert_array_equal(render_score(score(guitar, stop)).audio, render_score(score(GUITAR, stop)).audio)
+    with pytest.raises(ValueError, match='guide_muted'):
+        replace(guitar, guide_muted=0)
 
 
 @pytest.mark.parametrize('rate', [22050, 44100, 48000])

@@ -203,6 +203,8 @@ class ElectricGuitar(Instrument):
     still operate after the cabinet. With ``damp_replucks=True`` a later note
     on the same explicit string stops its predecessor with a 5 ms fade.
     Unassigned strings keep ringing, including in the spectral guide.
+    Set ``guide_muted=False`` to keep palm-muted notes out of the pickup
+    correction. They rejoin the other strings before the amplifier.
 
     Optional ``pickup_position``, ``pickup_width`` and ``coil_spacing`` enable a
     spatial pickup with fractional delays and a uniform sensing aperture. These
@@ -262,6 +264,7 @@ class ElectricGuitar(Instrument):
     cabinet: str = "greenback"
     amplified: bool = True
     pickup_guide: SpectralGuide | Mapping[str, Any] | None = None
+    guide_muted: bool = True
     damp_replucks: bool = False
     pickup: str = "bridge"
     pickup_position: float | None = None
@@ -300,6 +303,8 @@ class ElectricGuitar(Instrument):
     def __post_init__(self) -> None:
         if not isinstance(self.damp_replucks, bool):
             raise ValueError("damp_replucks must be boolean")
+        if not isinstance(self.guide_muted, bool):
+            raise ValueError("guide_muted must be boolean")
         _mute_control("mute_loss_tilt", self.mute_loss_tilt, .95)
         _mute_control("mute_rise", self.mute_rise, .1)
         if isinstance(self.pickup_guide, Mapping):
