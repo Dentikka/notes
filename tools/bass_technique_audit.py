@@ -38,7 +38,7 @@ def align(wave, *, threshold=.1):
     return y[i:i+SPAN], i
 
 
-def read(case, *, threshold=.1):
+def checked_wave(case):
     path = Path(case['path'])
     if hashlib.sha256(path.read_bytes()).hexdigest() != case['sha256']:
         raise ValueError('incorrect reference hash')
@@ -48,7 +48,11 @@ def read(case, *, threshold=.1):
     x, rate = read_wav(path)
     if rate != SR:
         raise ValueError('expected 44100 Hz')
-    return align(x.mean(0), threshold=threshold)
+    return x.mean(0)
+
+
+def read(case, *, threshold=.1):
+    return align(checked_wave(case), threshold=threshold)
 
 
 def tuning(x, prior):
@@ -69,7 +73,7 @@ def tuning(x, prior):
     return float(np.median(estimates)) if len(estimates) >= 3 else None
 
 
-def render(case, variant, frequency, seed, *, profile=()):
+def render(case, variant, frequency, seed, *, profile=(), strike_model='fixed'):
     mode = case['mode']
     params = {'string': case['string']}
     if variant == 'legacy':
@@ -79,7 +83,8 @@ def render(case, variant, frequency, seed, *, profile=()):
         bass = BassGuitar(brightness=.8 if slap or mode == 'pick' else .4, clank=1. if slap else .3)
         params['palm_mute'] = mode == 'mute'
     elif variant in ('common', 'articulated', 'neck_strike', 'round', 'studio'):
-        bass = BassGuitar.studio(bass_profile=profile) if variant == 'studio' else BassGuitar.articulated()
+        bass = (BassGuitar.studio(bass_profile=profile, strike_model=strike_model)
+                if variant == 'studio' else BassGuitar.articulated())
         params['technique'] = 'finger' if variant == 'common' else mode
         if variant == 'neck_strike' and mode == 'thumb':
             params['pick_position'] = bass.pick_position*2.98

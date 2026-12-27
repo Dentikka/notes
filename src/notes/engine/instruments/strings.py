@@ -530,6 +530,8 @@ class BassGuitar(Instrument):
     lowest fret is used. palm_mute selects mute and legato omits impacts.
     damp_replucks fades the previous sound on the same assigned string.
     BassGuitar.studio() selects a modal string and delayed fret impacts.
+    In Studio, strike_model='travel' launches a pair of wavefronts and
+    ties the collision to the string and fret. Legato bypasses the launch.
     The waveguide remains the default. A legacy note always uses it.
     In a track, sympathetic (0..3) excites idle strings via the bridge.
     Use damp_strings=(4, 3) on a note to stop the low E and A as well.
@@ -558,6 +560,7 @@ class BassGuitar(Instrument):
     sympathetic: float = 0.
     bass_model: str = 'waveguide'
     bass_profile: tuple[tuple[float, ...], ...] = ()
+    strike_model: str = 'fixed'
 
     @classmethod
     def studio(cls, **overrides):
@@ -582,6 +585,10 @@ class BassGuitar(Instrument):
         validate_sympathetic(self)
         if self.bass_model not in ('waveguide', 'studio', 'roundwound'):
             raise ValueError('bass_model must be waveguide, studio or roundwound')
+        if self.strike_model not in ('fixed', 'travel'):
+            raise ValueError('strike_model must be fixed or travel')
+        if self.strike_model == 'travel' and self.bass_model != 'studio':
+            raise ValueError('strike_model=travel requires the studio bass')
         object.__setattr__(self, 'bass_profile', validate_profile(self.bass_profile))
         if self.bass_profile and self.bass_model != 'studio':
             raise ValueError('bass_profile requires bass_model=studio')
@@ -607,6 +614,8 @@ class BassGuitar(Instrument):
             spec.pop('bass_model')
         if not self.bass_profile:
             spec.pop('bass_profile')
+        if self.strike_model == 'fixed':
+            spec.pop('strike_model')
         if not self.sympathetic:
             spec.pop('sympathetic')
         return spec
@@ -667,9 +676,12 @@ class BassGuitar(Instrument):
 
         def string(m: int) -> np.ndarray:
             if studio:
-                from notes.engine.bass_motion import motion
+                from notes.engine.bass_motion import collision, motion
 
-                return motion(m, sr, rng, self, v, mode, ratio, stiffness, position, contact, losses, secondary)
+                wave = motion(m, sr, rng, self, v, mode, ratio, stiffness, position, contact, losses, secondary)
+                if self.strike_model == 'travel' and not legato:
+                    collision(wave, sr, rng, v, mode, clank, ratio=ratio)
+                return wave
             if style:
                 from notes.engine.pickup import spatial_pickup
 
@@ -709,7 +721,7 @@ class BassGuitar(Instrument):
                 gain = compressed_touch(v.vel)
                 if not legato and mode != 'mute':
                     rattle(y, sr, rng, v, clank)
-            if not legato:
+            if not legato and self.strike_model == 'fixed':
                 collision(y, sr, rng, v, mode, clank)
             if self.bass_profile:
                 y = apply_profile(y, sr, self.bass_profile[tuple(STYLES).index(mode)], legato)

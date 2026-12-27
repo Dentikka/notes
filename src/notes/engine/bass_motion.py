@@ -4,6 +4,7 @@ import numpy as np
 
 from notes.engine import bass_response as model
 from notes.engine.bass import OPEN, STYLES
+from notes.engine.bass_contact import CONTACTS, impact, launch, palm_limit
 from notes.engine.dsp import filt
 from notes.engine.hammer import _block_mode
 
@@ -118,7 +119,12 @@ def motion(n, sr, rng, bass, v, mode, ratio, stiffness, pickup, contact, losses,
     gain = np.exp(_DB * db)
     gain /= max(np.linalg.norm(gain), 1.0e-10)
     lift = np.minimum(9.0, slow * _T0) - fast * np.exp(-_T0 / _PROMPT)
-    state = sign * gain * np.exp(_DB * lift + 1j * rng.normal(-1.5, 0.38, len(h)))
+    stroke = CONTACTS[mode] if bass.strike_model == "travel" and not v.params.get("legato") else None
+    if stroke:
+        angle, excess, relax = launch(mode, f, v.freq, ratio, contact, pickup, h, rng)
+    else:
+        angle = rng.normal(-1.5, 0.38, len(h))
+    state = sign * gain * np.exp(_DB * lift + 1j * angle)
     weight = np.clip((f - 200.0) / 3400.0, 0.0, 1.0)
     rate = slow * ((1.0 - weight) * 10.5 / bass.sustain + weight * 0.36 / bass.treble_decay)
     primary = _lifetime(rate, losses)
@@ -128,13 +134,20 @@ def motion(n, sr, rng, bass, v, mode, ratio, stiffness, pickup, contact, losses,
     phase = np.exp(1j * rng.uniform(-1.4, 1.4))
     t = np.arange(n) / sr
     prompt = np.exp(-t / _PROMPT)
+    if stroke:
+        front = np.exp(-t / relax)
     y = np.zeros(n)
     for k, omega in enumerate(2.0 * np.pi * f):
         wave = _block_mode(n, sr, 0.0, omega, state[k], 60.0 / primary[k])
         if part:
             wave += _block_mode(n, sr, 0.0, omega * detune, part * phase * state[k], 67.0 / partner[k])
-        y += wave * np.exp(_DB * fast[k] * prompt)
-    rise = (0.0025, 0.012, 0.003 + 0.001 * w, 0.0015, 0.0025)[m]
+        exponent = _DB * fast[k] * prompt
+        if stroke:
+            exponent += _DB * excess[k] * front
+        y += wave * np.exp(exponent)
+    rise = stroke.rise if stroke else (0.0025, 0.012, 0.003 + 0.001 * w, 0.0015, 0.0025)[m]
+    if stroke and mode == "mute":
+        y *= palm_limit(t, gain, lift, slow, fast, excess, relax, _PROMPT)
     if bass.bass_model == "roundwound":
         rise *= 0.24
         if mode != "mute" and not v.params.get("legato"):
@@ -142,13 +155,18 @@ def motion(n, sr, rng, bass, v, mode, ratio, stiffness, pickup, contact, losses,
     return y * (1.0 - np.exp(-t / rise)) / (1.0 + 0.7 * part)
 
 
-def collision(y, sr, rng, v, mode, clank):
+def collision(y, sr, rng, v, mode, clank, *, ratio=None):
     """Low knock followed by fret noise as the string rebounds."""
     if not clank:
         return
     m = tuple(STYLES).index(mode)
     strength = (clank / 0.3) * (v.vel / 0.7) ** 1.6 * np.exp(rng.normal(0.0, 0.14))
-    start = (0.002, 0.009, 0.002, 0.006, 0.012)[m] * rng.uniform(0.86, 1.13)
+    travel = ratio is not None
+    if travel:
+        start, knock = impact(mode, v.freq, ratio)
+    else:
+        start = (0.002, 0.009, 0.002, 0.006, 0.012)[m]
+    start *= rng.uniform(0.86, 1.13)
     for j in range(7):
         offset = round(sr * (start + j * 0.5 / v.freq))
         count = min(len(y) - offset, round(sr * 0.065))
@@ -158,12 +176,16 @@ def collision(y, sr, rng, v, mode, clank):
         center = (1150, 2500, 670, 3100, 3300)[m]
         noise = filt(rng.standard_normal(count), "bandpass", min(center, 0.39 * sr), sr, 0.86)
         burst = (0.009, 0.038, 0.025, 0.27, 0.39)[m] * noise * np.exp(-t / (0.009, 0.013, 0.008, 0.015, 0.022)[m])
+        if travel and mode == "pop":
+            burst *= 0.82 * np.exp(t * 11.0)
+        elif travel and mode == "mute":
+            burst *= 1.45
         if m == 2 and j == 0:
             burst += 0.082 * np.sin(2 * np.pi * rng.uniform(550, 750) * t) * np.exp(-t / 0.011)
         if m == 1:
             burst += 0.14 * filt(rng.standard_normal(count), "bandpass", 820, sr, 2.0) * np.exp(-t / 0.014)
         if not j and m >= 3:
-            freq = (205 if m == 3 else 170) * rng.uniform(0.9, 1.1)
+            freq = knock * rng.uniform(0.96, 1.04) if travel else (205 if m == 3 else 170) * rng.uniform(0.9, 1.1)
             burst += (5.6 if m == 3 else 3.8) * np.sin(2 * np.pi * freq * t) * np.exp(-t / 0.007)
         hit = (1.0 - np.exp(-t / 0.00048)) * np.minimum(1.0, (count - 1 - np.arange(count)) / (0.003 * sr))
         y[offset : offset + count] += strength * ((0.63, 0.69, 0.38, 0.72, 0.78)[m] ** j) * burst * hit
