@@ -173,7 +173,7 @@ def audit(args):
     for slot, i, fret, _, gate, start in slots:
         if fret not in ca.FRETS[args.split]:
             continue
-        row = dict(string=i + 1, fret=fret, slot=slot, gate=gate)
+        row = dict(string=i + 1, fret=fret, slot=slot, duration=gate, models={})
         hz = 440 * 2 ** ((OPEN[i] + fret - 69) / 12)
         ref = {"di": raw[start : start + sr], "mic": mic[start + 43 : start + 43 + sr]}
         row["ref_stop"] = measure(ref["di"], hz)[0].tolist()
@@ -181,12 +181,12 @@ def audit(args):
             targets = {key: ear.embed_audio(x, sr) for key, x in ref.items()}
         for name, dur, mode in [("long", 1.0, "fret"), ("fret", gate, "fret"), ("gate", gate, "gate")]:
             dry = render(i, fret, dur, args.seed + slot, mode)
-            row[name] = {}
+            row["models"][name] = {}
             for channel, src in [("di", dry), ("mic", cabinet.process(dry, ca.CTX))]:
                 stats = compare(ref[channel], src, hz)
                 if ear:
                     stats["mert"] = float(ear.embed_audio(src, sr) @ targets[channel])
-                row[name][channel] = stats
+                row["models"][name][channel] = stats
         output.append(row)
         if len(output) % 24 == 0:
             print(len(output), flush=True)
@@ -194,10 +194,10 @@ def audit(args):
     name = f"stop-{args.split}-{args.seed}{suffix}.json"
     (folder / name).write_text(json.dumps(output, allow_nan=False))
     for channel in ["di", "mic"]:
-        keys = list(output[0]["gate"][channel])
+        keys = list(output[0]["models"]["gate"][channel])
         print(channel, keys)
         for tag in ("long", "fret", "gate"):
-            print(tag, np.round([np.mean([r[tag][channel][k] for r in output]) for k in keys], 3))
+            print(tag, np.round([np.mean([r["models"][tag][channel][k] for r in output]) for k in keys], 3))
 
 
 if __name__ == "__main__":
