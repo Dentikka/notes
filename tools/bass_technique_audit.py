@@ -77,9 +77,13 @@ def render(case, variant, frequency, seed):
         slap = mode in ('thumb', 'pop')
         bass = BassGuitar(brightness=.8 if slap or mode == 'pick' else .4, clank=1. if slap else .3)
         params['palm_mute'] = mode == 'mute'
-    elif variant in ('common', 'articulated'):
+    elif variant in ('common', 'articulated', 'neck_strike', 'round'):
         bass = BassGuitar.articulated()
         params['technique'] = 'finger' if variant == 'common' else mode
+        if variant == 'neck_strike' and mode == 'thumb':
+            params['pick_position'] = bass.pick_position*2.98
+        if variant == 'round':
+            bass = BassGuitar.articulated(tone=.05)
     else:
         raise ValueError('unknown source')
     v = Voice(frequency, case['pitch'], 1.6, .7, params)
@@ -150,7 +154,7 @@ def pairs(rows):
             yield row
 
 
-def audit(cases, output, ear=None, *, seed=271):
+def audit(cases, output, ear=None, *, seed=271, controls=False):
     rows, seen = [], set()
     for case in cases:
         row = {k: case[k] for k in ('mode', 'string', 'fret', 'pitch', 'bass', 'split')}
@@ -168,7 +172,12 @@ def audit(cases, output, ear=None, *, seed=271):
             continue
         target, spectra, reference = features(x, hz, ear)
         row['signature'] = target.tolist()
-        for name in VARIANTS:
+        variants = list(VARIANTS)
+        if controls and case['mode'] == 'thumb':
+            variants.append('neck_strike')
+        if controls and case['bass'] == 2:
+            variants.append('round')
+        for name in variants:
             y = render(case, name, hz, seed)
             h, parts, vector = features(y, hz, ear if name != 'common' else None)
             equal = render(case, name, prior, seed)
@@ -193,6 +202,7 @@ if __name__ == '__main__':
     parser.add_argument('output', type=Path)
     parser.add_argument('--seed', type=int, default=271)
     parser.add_argument('--checkpoint', type=Path)
+    parser.add_argument('--controls', action='store_true', help='also test a neck-side slap and a darker Warwick DI')
     args = parser.parse_args()
     ear = None
     if args.checkpoint:
@@ -200,4 +210,4 @@ if __name__ == '__main__':
 
         torch.set_num_threads(2)
         ear = MertEar(args.checkpoint)
-    audit(json.loads(args.manifest.read_text()), args.output, ear, seed=args.seed)
+    audit(json.loads(args.manifest.read_text()), args.output, ear, seed=args.seed, controls=args.controls)

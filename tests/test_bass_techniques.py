@@ -115,3 +115,16 @@ def test_reference_preset_separates_pick_and_finger_in_the_attack_band():
         return p[f > 2000].sum()/p.sum()
 
     assert share('finger') < share('pick') < share('pop')
+
+
+def test_contact_override_is_open_length_and_clank_can_be_silenced():
+    params = dict(technique='thumb', string=4)
+    x = voice(**params, clank=0.)
+    np.testing.assert_array_equal(x, voice(replace(BASS, clank=0.), **params))
+    np.testing.assert_array_equal(x, voice(**params, clank=0., pick_position=.115*STYLES['thumb'].position))
+    assert not np.array_equal(x, voice(**params, clank=0., pick_position=.28))
+    for bad in [True, -1., 0., .9, np.inf, np.nan]:
+        with pytest.raises(ValueError, match='pick_position'):
+            voice(**params, pick_position=bad)
+    with pytest.raises(ValueError, match='clank'):
+        voice(**params, clank=np.nan)
