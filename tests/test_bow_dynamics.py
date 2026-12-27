@@ -1,0 +1,118 @@
+import runpy
+from dataclasses import replace
+from fractions import Fraction
+from pathlib import Path
+
+import numpy as np
+import pytest
+from notes import Cello, Note, Rest, Song, Track, Violin, cat
+from notes.engine import RenderContext, Voice, render_score
+from notes.engine.bow_phrase import bow_levels, bow_phrases
+from notes.ir import Score
+
+PATH = ((0., -10.), (.5, 3.), (1., -4.))
+
+
+def voice(inst, rate=16000, **params):
+    rng = np.random.default_rng(42)
+    v = Voice(250., 59., 1., .64, params)
+    return inst.voice(v, RenderContext(rate, 60), rng), rng.random()
+
+
+@pytest.mark.parametrize('cls', [Violin, Cello])
+@pytest.mark.parametrize('rate', [8000, 16000, 44100, 48000])
+def test_bypass_reset_rng_and_release(cls, rate):
+    base = cls()
+    active = replace(base, bow_dynamics=PATH)
+    old, draw = voice(base, rate)
+    for inst, profile in [(base, [(0, 0), (1, 0)]), (active, []), (base, [])]:
+        wave, other = voice(inst, rate, bow_dynamics=profile)
+        np.testing.assert_array_equal(wave, old)
+        assert draw == other
+    new, other = voice(active, rate)
+    assert draw == other and np.isfinite(new).all() and not np.array_equal(new, old)
+    level, _ = voice(active, rate, bow_tilt=0., bow_noise_response=0.)
+    time = np.arange(len(old))/rate
+    db = np.interp(time, [0., .5, 1.], [-10., 3., -4.])
+    np.testing.assert_allclose(level, old*10**(db/20), atol=1e-14)
+    assert db[-1] == -4. and new[-1] == 0.
+
+
+def test_harmonic_tilt_matches_octave_law_and_preserves_partial_power():
+    # 250 Hz gives an integer number of cycles in this 400 ms window.
+    inst = Violin(vibrato=0., bow_noise=0., bow_tilt=.25,
+                  bow_response=((59., .64, 0., -4., 3.),), partial_gain_points=((0., 1., .8),))
+    spectra = []
+    for db in (0., 8.):
+        x, _ = voice(inst, bow_dynamics=((0., db),))
+        fft = abs(np.fft.rfft(x[8000:14400]*np.hanning(6400)))
+        spectra.append(fft[100:3001:100])
+    a, b = spectra
+    assert 20*np.log10(b[3]*a[0]/(a[3]*b[0])) == pytest.approx(4., abs=.001)
+    assert 20*np.log10(np.linalg.norm(b)/np.linalg.norm(a)) == pytest.approx(8., abs=.001)
+
+
+def test_relative_noise_response_independent_of_harmonic_level():
+    inst = Cello(bow_noise=.1, bow_noise_response=.5, vibrato=0.)
+    noise = []
+    for db in (0., -8.):
+        params = dict(bow_dynamics=((0., db),))
+        a, _ = voice(inst, **params)
+        b, _ = voice(inst, bow_noise=0., **params)
+        noise.append(a-b)
+    np.testing.assert_allclose(noise[1], noise[0]*10**(-4./20), atol=1e-14)
+
+
+def test_slur_profile_spans_tempo_changes_then_restarts_after_rest(tmp_path):
+    points = [[0, -12], [Fraction(1, 2), 0], [1, -6]]
+    part = cat(Note(55, 1., .6), Note(62, 1., .8), Rest(.5), Note(60, .5, .5)).slur().bow_dynamics(points)
+    points[0][1] = 2.
+    s = Song(Track('lead', Violin())(part), tempo=[(0, 60), (1, 120)], sample_rate=16000, loudness=None).compile()
+    first, last = bow_phrases(s.events, s.tempo_map())
+    assert len(s.events) == 3 and first.dur == 2 and last.time == Fraction(5, 2)
+    assert first.param('bow_dynamics') == last.param('bow_dynamics')
+    time = np.array([0., .75, 1., 1.5, 1.65])
+    profile = bow_levels(first.param('bow_dynamics'), time, s.tempo_map().seconds(first.end))
+    np.testing.assert_allclose(profile, [-12., 0., -2., -6., -6.])
+    path = tmp_path/'s.json'
+    s.to_json(path)
+    y = render_score(s).audio
+    np.testing.assert_array_equal(y, render_score(Score.from_json(path)).audio)
+    assert np.isfinite(y).all()
+
+
+@pytest.mark.parametrize('bad', [None, [[0, -40]], [[0, 13]], [[0, np.nan]], [[.2, 0], [.2, 1]],
+                                 [[True, 1]], [[.2, '0']], [[1.1, 0]], [[0., 1., 2.]], [[0., 1.]]*33])
+def test_invalid_curve_rejected_in_dsl_instrument_and_voice(bad):
+    with pytest.raises(ValueError, match='bow_dynamics'):
+        Note(59, 1.).bow_dynamics(bad)
+    with pytest.raises(ValueError, match='bow_dynamics'):
+        Violin(bow_dynamics=bad)
+    with pytest.raises(ValueError, match='bow_dynamics'):
+        voice(Cello(), bow_dynamics=bad)
+
+
+@pytest.mark.parametrize('key', ['bow_tilt', 'bow_noise_response'])
+@pytest.mark.parametrize('value', [True, -1., 1.1, np.inf, np.nan])
+def test_invalid_response_rejected_in_instrument_and_voice(key, value):
+    with pytest.raises(ValueError, match=key):
+        Violin(**{key: value})
+    with pytest.raises(ValueError, match=key):
+        voice(Cello(), **{key: value})
+
+
+def test_audit_identifies_known_harmonic_movement_in_both_directions():
+    audit = runpy.run_path(str(Path(__file__).parents[1]/'tools'/'bow_dynamics_audit.py'))
+    sr = audit['SR']
+    t = np.arange(2*sr)/sr
+    wave = sum(.2/k*10**((1.+.2*np.log2(k))*t/2.)*np.sin(2*np.pi*220*k*t) for k in range(1, 8))
+    f, support = audit['tuning'](wave, 220.)
+    assert f == pytest.approx(220., abs=.3) and support == 7
+    keep = np.arange(16) < 7
+    for direction, data in [('up', wave), ('down', wave[::-1])]:
+        target = audit['features'](data, 220.)
+        errors, values, _ = audit['metrics'](target, target, keep, direction)
+        assert all(error == 0 for error in errors.values())
+        assert values['level'] > 12. and values['tilt'] == pytest.approx(2.8, abs=.05)
+    with pytest.raises(ValueError):
+        audit['interval'](np.zeros(sr), 'up')

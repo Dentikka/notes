@@ -10,6 +10,21 @@ import numpy as np
 from notes.ir.score import NoteEvent, TempoMap
 
 
+def bow_sensitivity(name, value):
+    if (isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating))
+            or not 0 <= value <= 1):
+        raise ValueError(f'{name} must be finite and in [0,1]')
+    return float(value)
+
+
+def bow_levels(points, t, duration):
+    """Linear in decibels, constant outside the knots and into the release."""
+    if not duration or not points or not any(db for _, db in points):
+        return None
+    axis, levels = np.asarray(points).T
+    return np.interp(t, duration*axis, levels)
+
+
 def vibrato_profile(rows):
     """Relative time, peak-depth multiplier and rate multiplier per knot."""
     if not isinstance(rows, (tuple, list)) or len(rows) > 32:

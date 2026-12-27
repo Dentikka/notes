@@ -10,7 +10,9 @@ from notes.engine.articulation import _partial_gain_points, _unison_strings, pit
 from notes.engine.base import Instrument, RenderContext, Voice
 from notes.engine.bow_phrase import (
     bow_curves,
+    bow_levels,
     bow_response,
+    bow_sensitivity,
     bowed_vibrato,
     response_gains,
     soften_changes,
@@ -20,6 +22,7 @@ from notes.engine.dsp import adsr, biquad, filt, vel_gain
 from notes.engine.hammer import _radiation_loss_scale, _upper_controls
 from notes.engine.piano_impact import _impact_controls, impact_duration, piano_impact
 from notes.engine.registry import register_instrument
+from notes.ir.dynamics import bow_dynamics_points
 
 
 def _positive(**values: float) -> None:
@@ -460,6 +463,13 @@ class BowedString(Instrument):
     bow_response holds (MIDI pitch, velocity, H1 dB, ..., Hn dB) corrections.
     Interpolation follows the finger and bow during slurs. Corrections fade out
     four semitones beyond the table. They multiply any partial_gain_points.
+    bow_dynamics rows are (fraction of the stroke, relative dB), with per-note
+    overrides and empty reset. They span an entire slur including tempo changes.
+    bow_tilt is the extra dB/octave per dB of the envelope. Harmonic power
+    is preserved before applying the level change. bow_noise_response reduces
+    relative friction noise by that many dB per dB of increase. Both sensitivities
+    accept per-note values in 0..1. Set both to zero for gain alone. Neither
+    changes the sound without a dynamics curve.
     Optional body_eq is a tuple of (frequency_Hz, Q, gain_dB) peaking filters,
     overridden per note with the same parameter. Frequencies are absolute, not
     scaled by body_size. Empty preserves the original renderer. This is effective
@@ -473,6 +483,9 @@ class BowedString(Instrument):
     bow_noise: float = 0.025
     bow_noise_seed: int | None = None
     bow_response: tuple[tuple[float, ...], ...] = ()
+    bow_dynamics: tuple[tuple[float, float], ...] = ()
+    bow_tilt: float = .14
+    bow_noise_response: float = .45
     bow_noise_highpass: float | None = None
     bow_noise_lowpass: float | None = None
     attack: float = 0.12
@@ -489,6 +502,9 @@ class BowedString(Instrument):
         object.__setattr__(self, 'partial_gain_points', _partial_gain_points(self.partial_gain_points))
         self._validate_noise_seed(self.bow_noise_seed)
         object.__setattr__(self, 'bow_response', bow_response(self.bow_response))
+        object.__setattr__(self, 'bow_dynamics', bow_dynamics_points(self.bow_dynamics))
+        for key in ('bow_tilt', 'bow_noise_response'):
+            object.__setattr__(self, key, bow_sensitivity(key, getattr(self, key)))
         object.__setattr__(self, 'vibrato_profile', vibrato_profile(self.vibrato_profile))
         for name in ('bow_noise_highpass', 'bow_noise_lowpass'):
             object.__setattr__(self, name, self._noise_corner(name, getattr(self, name)))
@@ -538,6 +554,15 @@ class BowedString(Instrument):
             controls[name] = value
         n = ctx.samples(v.dur) + ctx.samples(self.release)
         t = np.arange(n) / ctx.sr
+        dynamics = (bow_dynamics_points(v.params['bow_dynamics']) if 'bow_dynamics' in v.params
+                    else self.bow_dynamics)
+        db = bow_levels(dynamics, t, v.dur)
+        tilt = bow_sensitivity('bow_tilt', v.params.get('bow_tilt', self.bow_tilt))
+        friction = bow_sensitivity('bow_noise_response', v.params.get('bow_noise_response', self.bow_noise_response))
+        shape = db is not None and tilt > 0
+        if shape:
+            original_power = np.zeros(n)
+            tilted_power = np.zeros(n)
         params = {"vibrato": self.vibrato, "vibrato_rate": self.vibrato_rate, **v.params}
         profile = (vibrato_profile(v.params['vibrato_profile']) if 'vibrato_profile' in v.params
                    else self.vibrato_profile)
@@ -578,10 +603,25 @@ class BowedString(Instrument):
                 amp *= np.clip((.47*ctx.sr-hz)/(.04*ctx.sr), 0., 1.)
             partial = amp * np.sin(2 * np.pi * k * phase)
             if rows and n and k <= gains.shape[1]:
-                partial *= np.interp(t, t[grid], gains[:, k-1])
+                response = np.interp(t, t[grid], gains[:, k-1])
+                partial *= response
+                if shape:
+                    amp = amp*response
             if partial_points is not None and k < partial_points.shape[1]:
-                partial *= np.interp(t, partial_points[:, 0], partial_points[:, k])
+                multiplier = np.interp(t, partial_points[:, 0], partial_points[:, k])
+                partial *= multiplier
+                if shape:
+                    amp = amp*multiplier
+            if shape:
+                # Normalize the actual partial amplitudes, including body and
+                # manual gains, without tracking peaks or individual phases.
+                factor = 10.**(np.clip(db*(tilt*np.log2(k)), -18., 18.)/20.)
+                original_power += np.square(amp)
+                tilted_power += np.square(amp*factor)
+                partial *= factor
             y += partial
+        if shape:
+            y *= np.sqrt(np.divide(original_power, tilted_power, out=np.ones(n), where=tilted_power > 0))
         # Consume the legacy draw even with a separate noise seed: the later
         # amplitude phase and the caller's next voice must keep their old stream.
         if moving:
@@ -596,6 +636,8 @@ class BowedString(Instrument):
         noise = filt(excitation, "highpass", highpass, ctx.sr, 0.7)
         if corners['bow_noise_lowpass'] is not None:
             noise = filt(noise, 'lowpass', corners['bow_noise_lowpass'], ctx.sr, 0.7)
+        if db is not None and friction:
+            noise *= 10.**(np.clip(-friction*db, -12., 12.)/20.)
         y += controls['bow_noise'] * noise
         if not moving:
             modulation_phase = rng.uniform(0, 2 * np.pi)
@@ -606,6 +648,8 @@ class BowedString(Instrument):
             count = min(n, max(2, ctx.samples(0.002)))
             env[-count:] *= np.linspace(1, 0, count)
         gain = touch**1.5 if moving else vel_gain(v.vel)
+        if db is not None:
+            gain = gain*10.**(db/20.)
         if moving and '_bow_dips' in v.params:
             soften_changes(y, ctx.sr, v.params['_bow_dips'])
         return _body_equalize(self.level * gain * y * env, ctx.sr, body_eq, self.release)
@@ -624,5 +668,7 @@ class Cello(BowedString):
 
     program: int | None = 42
     body_size: float = 2.2
+    bow_tilt: float = .17
+    bow_noise_response: float = .5
     attack: float = 0.16
     vibrato_rate: float = 4.7
