@@ -61,6 +61,14 @@ def test_mode_floor_and_damping_at_high_frets():
                 assert np.min(h) == 1 and freq.max() < 14000 and -6 <= trim <= 14
 
 
+def test_soft_pick_preset_and_overrides():
+    v = ClassicalGuitar.soft_pick()
+    assert v == ClassicalGuitar(technique="pick", pick_hardness=0.12, register_balance=1.0, contact=0.25)
+    assert v == build_instrument(v.to_spec())
+    assert replace(v, width=0.3) == ClassicalGuitar.soft_pick(width=0.3)
+    assert not np.array_equal(wave(v)[1], wave(ClassicalGuitar(technique="pick"))[1])
+
+
 def test_dynamic_anchors_and_colour_on_held_notes():
     g = ClassicalGuitar()
     delta = []

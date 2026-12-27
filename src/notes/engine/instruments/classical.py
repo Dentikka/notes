@@ -56,6 +56,16 @@ class ClassicalGuitar(Instrument):
     sympathetic: float = 0.0
     width: float = 1.0
 
+    @classmethod
+    def soft_pick(cls, **overrides):
+        """A softer plectrum, even register and reduced soundboard thump.
+
+        Global settings selected on the even MIDI keys of the FreePats
+        Spanish classical guitar. The original playing technique is unknown.
+        """
+        settings = dict(technique="pick", pick_hardness=0.12, register_balance=1.0, contact=0.25)
+        return cls(**{**settings, **overrides})
+
     def __post_init__(self):
         _technique(self.technique)
         validate_sympathetic(self)
