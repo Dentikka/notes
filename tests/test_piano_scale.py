@@ -1,4 +1,6 @@
+import runpy
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -89,3 +91,15 @@ def test_wrong_model_rejected():
         Piano(model='hammer', string_scale=ROWS)
     with pytest.raises(ValueError, match='radiation'):
         struck_string(440., 220, 44100, .8, upper_loss=.6)
+
+
+def test_treble_onset_ignores_low_background_and_preserves_input():
+    onset = runpy.run_path(str(Path(__file__).parents[1]/'examples'/'piano_scale.py'))['onset_sample']
+    sr = 44100
+    t = np.arange(2*sr)/sr
+    x = .02*np.sin(2*np.pi*60*t)+.06*np.sin(2*np.pi*880*t)*(t > .25)
+    original = x.copy()
+    assert onset(x, 880)/sr == pytest.approx(.25, abs=.005)
+    np.testing.assert_array_equal(x, original)
+    with pytest.raises(ValueError):
+        onset(np.zeros_like(x), 880)

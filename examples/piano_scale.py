@@ -17,7 +17,7 @@ import numpy as np
 from notes import Note, Piano, Song, Track, place
 from notes.ears import MertEar, load, string_inharmonicity
 from notes.engine import Voice
-from scipy.signal import stft, welch
+from scipy.signal import butter, sosfilt, stft, welch
 
 SR = 44100
 BASE = Piano(model='hammer_damped')
@@ -70,22 +70,30 @@ def lighthouse(piano):
                 seed=271, sample_rate=SR, title='Lighthouse', loudness=-24.)
 
 
+def onset_sample(x, freq):
+    """Find an isolated treble key attack without triggering on bass rumble."""
+    filtered = sosfilt(butter(2, [.86*freq, 1.14*freq], fs=SR, btype='bandpass', output='sos'), x)
+    frames = filtered[:len(x)//98*98].reshape(-1, 98)
+    rms = np.sqrt(np.mean(frames**2, axis=1))
+    start = (int(np.argmax(rms >= .1*rms.max()))-1)*98
+    if start < round(.08*SR) or len(x) < start+round(1.5*SR):
+        raise ValueError('need a clean onset and full ring')
+    background = filtered[max(0, start-round(.22*SR)):start-round(.02*SR)]
+    if rms.max() < max(1e-8, 10*np.sqrt(np.mean(background**2))):
+        raise ValueError('insufficient onset contrast')
+    return start
+
+
 def iowa(case):
     path = Path(case['path'])
     if hashlib.sha256(path.read_bytes()).hexdigest() != case['sha256']:
         raise ValueError(f'wrong input hash for {case["id"]}')
     x = load(path, sr=SR, end=4.).mean(0)
-    frames = x[:len(x)//98*98].reshape(-1, 98)
-    rms = np.sqrt(np.mean(frames**2, axis=1))
-    start = (int(np.argmax(rms >= .1*rms.max()))-1)*98
-    if start < round(.08*SR) or len(x) < start+round(1.5*SR):
-        raise ValueError(f'need a clean onset and full ring for {path.name}')
-    background = x[max(0, start-round(.22*SR)):start-round(.02*SR)]
-    if rms.max() < max(1e-8, 10*np.sqrt(np.mean(background**2))):
-        raise ValueError(f'insufficient onset contrast for {path.name}')
     pitch = case['pitch']
     velocity = {'pp': .27, 'mf': .65, 'ff': .9}[case['dynamic']]
     voice = Voice(440*2**((pitch-69)/12), pitch, 1.5, velocity, {})
+    start = onset_sample(x, voice.freq)
+    background = x[max(0, start-round(.22*SR)):start-round(.02*SR)]
     return x[start:start+round(1.5*SR)], background, voice, start/SR
 
 
