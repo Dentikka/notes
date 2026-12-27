@@ -16,6 +16,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from fractions import Fraction
 
+from notes.guitar_stroke import STROKES
 from notes.ir.gm import drum_number
 from notes.lang.music import BeatsLike, E, Music, Note, Rest, S, W, beats, cat, place, stack
 from notes.lang.theory import chord_pitches, parse_pitch, voice_lead
@@ -24,17 +25,25 @@ __all__ = ["chord", "chords", "euclid", "hit", "melody", "parse_hits", "steps", 
 
 
 def strum(frets: Sequence[int | None], dur: BeatsLike = 1, *, vel: float = .75,
-          spread: BeatsLike = Fraction(1, 16), direction: str = 'down') -> Music:
+          spread: BeatsLike | None = None, direction: str = 'down', stroke: str = 'even') -> Music:
     """Sweep a standard guitar shape in low-to-high string notation.
 
     strum((None, 3, 2, 0, 1, 0)) plays an open C downstroke. None skips
     a string. spread is the time in beats between the first and last
     sounded strings. Internal skips still take time. All notes end at dur.
+    'even' retains equal spacing and defaults to 1/16 beat. 'brush' and
+    'quick' vary contact spacing and string pressure with direction. An
+    explicit spread overrides the width but keeps the trajectory.
     """
     if len(frets) != 6 or any(f is not None and (type(f) is not int or not 0 <= f <= 24) for f in frets):
         raise ValueError('frets must contain six integers 0..24 or None')
     if direction not in ('down', 'up'):
         raise ValueError('direction must be down or up')
+    if stroke not in ('even', 'brush', 'quick'):
+        raise ValueError('stroke must be even, brush or quick')
+    gesture = None if stroke == 'even' else STROKES[f'{stroke}_{direction}']
+    if spread is None:
+        spread = Fraction(1, 16) if gesture is None else gesture.spread
     length, width = beats(dur), beats(spread)
     if not 0 <= width < length:
         raise ValueError('spread must be nonnegative and smaller than dur')
@@ -45,10 +54,14 @@ def strum(frets: Sequence[int | None], dur: BeatsLike = 1, *, vel: float = .75,
     if direction == 'up':
         indices.reverse()
     span = max(1, abs(indices[-1]-indices[0]))
+    center = sum(gesture.pressure_db[i] for i in indices)/len(indices) if gesture else 0.
     notes = []
     for i in indices:
-        start = width*abs(i-indices[0])/span
+        x = Fraction(abs(i-indices[0]), span)
+        start = width*(gesture.offset(x) if gesture else x)
         note = Note(tuning[i]+frets[i], length-start, vel).param(string=6-i)
+        if gesture and len(indices) > 1:
+            note = note.param(source_gain_db=gesture.pressure_db[i]-center, strum_touch=f'{stroke}_{direction}')
         notes.append((start, note))
     return place(notes, length=length)
 

@@ -16,6 +16,7 @@ from notes.engine.registry import register_instrument
 from notes.engine.steel import modes
 from notes.engine.steel_link import LinkedPluck
 from notes.engine.steel_motion import adjust_losses, finite_pluck, pitch_offset
+from notes.engine.steel_sweep import response as sweep_response
 from notes.engine.steel_voice import voicing
 
 
@@ -315,6 +316,8 @@ class SteelGuitar(Instrument):
         if outgoing is not None:
             outgoing.depart(y, sr)
         main = self.level*y*_gate(gate, n, sr, self.release)
+        if 'strum_touch' in p and not legato:
+            main = sweep_response(main, sr, p['strum_touch'])
         if lead is not None and lead_db is not None:
             rms = np.sqrt(np.mean(main[:ctx.samples(.1)]**2))
             lead *= rms*10.**(lead_db/20.)/max(1e-12, np.sqrt(np.mean(lead**2)))
