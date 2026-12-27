@@ -22,6 +22,15 @@ _HARD = (49.5400230, 2404.1843848, -4.5073865, 2403.9302220, -.95, 1., .0202511,
 _BRIGHT = (4.8796768, 9000., 10689.4437824, -17.4867509)
 _DARK = (-14.6644909, 564.5282402, 5338.0448756, -17.8454070)
 
+# Separate measured switch positions with both knobs at their centers.
+# Each tuple is a complete static operating point in _PARAMETERS order.
+_SWITCH = {
+    'turbo': (45.95078955, 294.26373545, -2.12806123, 11644.97154959, -.82236869,
+              .97264175, 0., -2.28591287, 67.06306413, 4200.83709994, -6.67546812),
+    'solo': (49.5668692, 2430.33534494, -7.58441136, 2431.33944554, -.95,
+             1., .10711939, -3.03977965, 1947.31548506, 8371.01845796, -12.17586771),
+}
+
 
 def _position(name, value, minimum):
     if (isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating))
@@ -97,7 +106,8 @@ class PedalDrive(Effect):
     from logarithmic soft saturation (0) to a limiting tanh (1). bias controls
     asymmetry. direct adds a parallel, unclipped AC-coupled signal.
     The presence shelf and output filter act on the resulting harmonics.
-    trim_db determines the final output level without affecting distortion.
+    input_db adjusts the signal entering both paths. trim_db determines
+    the final output level without affecting distortion.
     With integrated=True the nonlinear stage averages across each sample
     interval at the oversampled rate to reduce foldback at large gains.
 
@@ -116,12 +126,20 @@ class PedalDrive(Effect):
     cutoff_hz: float = 6500.
     trim_db: float = -20.
     integrated: bool = False
+    input_db: float = 0.
+
+    def to_spec(self):
+        spec = super().to_spec()
+        if not self.input_db:
+            spec.pop('input_db')
+        return spec
 
     @classmethod
-    def rodent(cls, distortion: float = .5, filter_position: float = .5, **overrides) -> PedalDrive:
-        """Normal-mode distortion, calibrated on paired physical pedal notes.
+    def rodent(cls, distortion: float = .5, filter_position: float = .5, *,
+               mode: str = 'normal', **overrides) -> PedalDrive:
+        """Distortion calibrated on paired physical pedal notes.
 
-        Distortion .3 to 1 changes input gain, pre-emphasis, bandwidth
+        In normal mode, drive .3 to 1 changes input gain, pre-emphasis, bandwidth
         and clipping asymmetry together. The filter (0 bright to 1 dark)
         adjusts the output stage. At distortion .5 the two filter limits
         are calibrated. Other combinations interpolate or apply the same
@@ -130,9 +148,18 @@ class PedalDrive(Effect):
         Render after summing the pickup. As with preset(), keep input
         levels consistent when comparing voicings. The IR stores the
         resolved numeric settings and requires no reference files.
+        Turbo and solo are single measured settings at (.5, .5).
+        They have different output levels. Use trim_db for level matching.
         """
         drive = _position('distortion', distortion, .3)
         tone = _position('filter_position', filter_position, 0.)
+        if not isinstance(mode, str) or mode not in ('normal', 'turbo', 'solo'):
+            raise ValueError('mode must be normal, turbo or solo')
+        if mode != 'normal':
+            if drive != .5 or tone != .5:
+                raise ValueError('turbo and solo require distortion=.5 and filter_position=.5')
+            params = dict(zip(_PARAMETERS, _SWITCH[mode], strict=True))
+            return cls(**{**params, 'integrated': True, **overrides})
         params = _drive_point(drive)
         mid = _drive_point(.5)
         endpoint = _BRIGHT if tone <= .5 else _DARK
@@ -180,7 +207,7 @@ class PedalDrive(Effect):
             ('gain_db', -24., 84.), ('tight_hz', 20., 6000.), ('bass_db', -42., 12.),
             ('bandwidth_hz', 200., 24000.), ('compression', 0., 1.), ('bias', -1., 1.),
             ('direct', 0., 12.), ('presence_hz', 50., 18000.), ('presence_db', -30., 18.),
-            ('cutoff_hz', 150., 24000.), ('trim_db', -80., 24.)
+            ('cutoff_hz', 150., 24000.), ('trim_db', -80., 24.), ('input_db', -60., 24.)
         ):
             value = getattr(self, name)
             if (isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating))
@@ -212,6 +239,8 @@ class PedalDrive(Effect):
         if not x.size:
             return x.copy()
         sr = ctx.sr
+        if self.input_db:
+            x = x*db_to_gain(self.input_db)
         direct = x-_pole(x, sr, 22.)
         pre = direct+(db_to_gain(self.bass_db)-1.)*_pole(direct, sr, self.tight_hz)
         wet = self._clip(_pole(pre, sr, self.bandwidth_hz), factor)

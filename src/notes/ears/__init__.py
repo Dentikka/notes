@@ -6,6 +6,7 @@ from notes.ears.bow_separation import bow_pause
 from notes.ears.chord_balance import ChordBalance, chord_balance
 from notes.ears.clap import CLAP_SAMPLE_RATE, DEFAULT_MODEL, Ear, Tag, cosine, format_report, to_clap_rate, windows
 from notes.ears.compare import ANALYSIS_RATE, Comparison, compare, format_comparison, listening, load
+from notes.ears.drive_response import DriveResponse, drive_response
 from notes.ears.excitation_fit import ExcitationBasis, ExcitationGainFit, excitation_basis, fit_excitation_gains
 from notes.ears.fit import FitResult, fit_loss, fit_reference
 from notes.ears.idmt import idmt_music
@@ -47,6 +48,8 @@ __all__ = [
     "TEMPLATES",
     "VOCABULARY",
     "Comparison",
+    "DriveResponse",
+    "drive_response",
     "ChordBalance",
     "PickGesture",
     "PalmStop",

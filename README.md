@@ -1099,6 +1099,9 @@ next pluck via `palm_span` and `pick_return`.
 
 [`SingleCoilGuitar`](docs/single-coil-guitar.md) models the pickup position,
 the winding contact and the change in partial lifetimes along each string.
+The [round and wide pickup profiles](docs/electric-harmonics.md) model
+relative harmonic motion. [Blue Hour](examples/blue_hour.py) compares
+these profiles, pedal switch settings and the level before clipping.
 Try `examples/night_ferry.py` for a clean neck pickup and
 `NOTES_COIL=1` with `examples/signal_fires.py` for the driven bridge.
 `CoilResponse` controls the two vibration planes' lifetimes and how the
