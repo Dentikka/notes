@@ -126,7 +126,7 @@ def _render_voices(
             params=dict(e.params),
             damper_motion=dampers.get(i, ()),
         )
-        wave = instrument.voice(voice, ctx, rng)
+        lead, wave = instrument.voice_with_lead(voice, ctx, rng)
         if grabs:
             wave = earlier_grab(wave, e, grabs, tempo, ctx)
         if plates:
@@ -134,12 +134,16 @@ def _render_voices(
         expression = expression_curve(voice.params, len(wave), ctx.sr)
         if expression is not None:
             wave = wave*expression
+            if lead is not None and len(expression):
+                lead = lead*expression[0]
         if 'source_gain_db' in voice.params:
             source_gain_db = float(voice.params['source_gain_db'])
             if not np.isfinite(source_gain_db) or not -120 <= source_gain_db <= 120:
                 raise ValueError('source_gain_db must be finite and between -120 and 120 dB')
             if source_gain_db:
                 wave = wave*db_to_gain(source_gain_db)
+                if lead is not None:
+                    lead = lead*db_to_gain(source_gain_db)
         if i in cuts:
             keep = ctx.samples(tempo.seconds(cuts[i]) - start_s)
             if keep < len(wave):
@@ -148,6 +152,20 @@ def _render_voices(
                 if ramp:
                     wave[keep - ramp :] *= np.linspace(1.0, 0.0, ramp)
         start = ctx.samples(start_s) - offset
+        if lead is not None and len(lead):
+            if len(lead) > ctx.samples(instrument.lead_time()):
+                raise ValueError('voice preparation exceeds lead_time')
+            # At the start of the score clip the prefix on the left. Never
+            # borrow negative indices from the end or move the main attack.
+            left = max(0, start-len(lead))
+            right = min(n, start)
+            if right > left:
+                part = lead[len(lead)+left-start:len(lead)+right-start]
+                if start < len(lead):
+                    ramp = min(len(part), ctx.samples(.001))
+                    part = part.copy()
+                    part[:ramp] *= np.linspace(0., 1., ramp)
+                out[left:right] += part
         end = min(n, start + len(wave))
         if end > start:
             out[start:end] += wave[: end - start]
@@ -196,7 +214,7 @@ def _render_track(score: Score, name: str) -> tuple[int, np.ndarray, dict[str, A
     tail = release + sum(f.tail(ctx) for f in (*inserts, *effects)) + 0.05
     first = min((tempo.seconds(e.time) for e in events), default=0.0)
     last = max((tempo.seconds(e.end) for e in events), default=0.0)
-    offset = ctx.samples(first)
+    offset = max(0, ctx.samples(first)-ctx.samples(instrument.lead_time()))
     n = ctx.samples(last + tail) - offset + 1
     ctx = replace(ctx, offset=offset)
 

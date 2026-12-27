@@ -10,6 +10,7 @@ from notes.engine.base import Instrument, RenderContext, Voice
 from notes.engine.dsp import filt
 from notes.engine.hammer import _block_mode
 from notes.engine.instruments.strings import _STANDARD_TUNING, _gate
+from notes.engine.pick_contact import MAX_LEAD, loading, preparation, release_contact
 from notes.engine.registry import register_instrument
 from notes.engine.steel import modes
 
@@ -66,6 +67,14 @@ class SteelGuitar(Instrument):
     string assignments damp the previous note on that string by default.
     Fitted range E2-C6, frets 0-20. The radiation curve is evaluated at
     the target note, so large slides do not track moving body resonances.
+
+    attack='prepared' starts the main string motion on the score grid.
+    A quiet hand contact precedes it in the mixer. pick_lead specifies
+    its duration in seconds (0..0.045), also per note. None follows
+    velocity. Per-note pick_level_db optionally sets the RMS of that
+    contact relative to the first 100 ms of the main voice (-60..-10 dB).
+    At the beginning of a score, the part before time zero is discarded.
+    voice() returns just the main waveform.
     """
     program: int | None = 25
     pick_position: float = .185
@@ -76,14 +85,33 @@ class SteelGuitar(Instrument):
     release: float = .09
     damp_replucks: bool = True
     level: float = 1.
+    attack: str = 'legacy'
+    pick_lead: float | None = None
 
     def __post_init__(self):
+        if self.attack not in ('legacy', 'prepared'):
+            raise ValueError('attack must be legacy or prepared')
+        if self.pick_lead is not None:
+            if self.attack != 'prepared':
+                raise ValueError('pick_lead requires a prepared attack')
+            object.__setattr__(self, 'pick_lead', _check('pick_lead', self.pick_lead, 0., MAX_LEAD))
         if not isinstance(self.damp_replucks, bool):
             raise ValueError('damp_replucks must be boolean')
         for key, lo, hi in (('pick_position', .01, .5), ('pick_hardness', 0., 1.), ('contact', 0., 3.),
                             ('sustain', .1, 5.), ('polarization', 0., .8), ('release', .001, 3.),
                             ('level', 0., 4.)):
             object.__setattr__(self, key, _check(key, getattr(self, key), lo, hi))
+
+    def to_spec(self):
+        spec = super().to_spec()
+        if self.attack == 'legacy':
+            spec.pop('attack')
+        if self.pick_lead is None:
+            spec.pop('pick_lead')
+        return spec
+
+    def lead_time(self):
+        return MAX_LEAD if self.attack == 'prepared' else 0.
 
     def release_time(self):
         return self.release
@@ -92,7 +120,21 @@ class SteelGuitar(Instrument):
         return _string_group(params.get('string')) if self.damp_replucks else None
 
     def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
+        return self.voice_with_lead(v, ctx, rng)[1]
+
+    def voice_with_lead(self, v: Voice, ctx: RenderContext, rng: np.random.Generator):
         p = v.params
+        lead = None
+        length = self.pick_lead
+        lead_db = None
+        if 'pick_level_db' in p:
+            if self.attack != 'prepared':
+                raise ValueError('pick_level_db requires a prepared attack')
+            lead_db = _check('pick_level_db', p['pick_level_db'], -60., -10.)
+        if 'pick_lead' in p:
+            if self.attack != 'prepared':
+                raise ValueError('pick_lead requires a prepared attack')
+            length = _check('pick_lead', p['pick_lead'], 0., MAX_LEAD)
         auto = next((6-j for j in range(5, -1, -1) if _STANDARD_TUNING[j] <= v.pitch), 6)
         string = p.get('string', auto)
         if type(string) is not int or not 1 <= string <= 6:
@@ -105,7 +147,7 @@ class SteelGuitar(Instrument):
         gate = ctx.samples(v.dur)
         n = gate+ctx.samples(self.release)
         if not v.vel or not n:
-            return np.zeros(n)
+            return None, np.zeros(n)
         t = np.arange(n)/sr
         curve = pitch_curve(p, n, sr, vibrato_shape='push', rng=rng)
         if curve is not None:
@@ -151,9 +193,23 @@ class SteelGuitar(Instrument):
             y += gain[k]*wave*np.exp(np.log(10.)/20.*(.055*rate[k]+lift[k]*fast))
         if legato:
             y *= .65*(1.-np.exp(-t/.008))
+        elif self.attack == 'prepared':
+            y *= 1.-np.exp(-t/(.0024-.0011*v.vel))
+            if self.contact:
+                # The number of noise draws at release depends on gate
+                # length. Give the earlier gesture its own random stream.
+                hand = np.random.default_rng(rng.integers(0, 2**63))
+                y += self.contact*release_contact(n, sr, v.vel, v.pitch, rng)
+                sampled = preparation(v.vel, hand)
+                tension = np.linalg.norm(gain)*self.contact*self.level
+                lead = loading(sr, sampled if length is None else length, v.freq, tension, v.vel, string, hand)
         else:
             delay = .009*min(1., max(0., (v.vel-.35)/.28))*(1.-.47*hard)
             y *= 1.-np.exp(-np.maximum(t-delay, 0.)/.003)
             if self.contact:
                 y += self.contact*_contact(n, sr, v.vel, v.pitch, rng)
-        return self.level*y*_gate(gate, n, sr, self.release)
+        main = self.level*y*_gate(gate, n, sr, self.release)
+        if lead is not None and lead_db is not None:
+            rms = np.sqrt(np.mean(main[:ctx.samples(.1)]**2))
+            lead *= rms*10.**(lead_db/20.)/max(1e-12, np.sqrt(np.mean(lead**2)))
+        return lead, main

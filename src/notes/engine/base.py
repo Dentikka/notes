@@ -63,6 +63,19 @@ class Instrument(_Spec):
         """Render one note (gate `v.dur` plus release) as a mono float array."""
         raise NotImplementedError
 
+    def lead_time(self) -> float:
+        """Maximum seconds of optional preparation before any scored onset."""
+        return 0.
+
+    def voice_with_lead(self, v: Voice, ctx: RenderContext,
+                        rng: np.random.Generator) -> tuple[np.ndarray | None, np.ndarray]:
+        """Optional preparation ending at time zero and the regular gated voice.
+
+        The gate, expression points, bends and choke times use the second
+        buffer's origin. A prefix cannot move the performed note or MIDI.
+        """
+        return None, self.voice(v, ctx, rng)
+
     def release_time(self) -> float:
         """Seconds a voice may ring after its gate closes."""
         return 0.05
