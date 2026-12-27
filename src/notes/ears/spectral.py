@@ -9,6 +9,15 @@ from notes.ears.note_profile import profile_note
 from notes.engine.spectral import SpectralProfile
 
 
+def analysis_band(audio: np.ndarray, sr: int, cutoff: float | None, expected_hz: float) -> np.ndarray:
+    """Apply the same zero-phase high-pass to both sides of a timbre comparison."""
+    if cutoff is None:
+        return audio
+    if not np.isfinite(cutoff) or not 0 < cutoff < expected_hz/4:
+        raise ValueError('analysis highpass must be positive and below one quarter of the known fundamental')
+    return sosfiltfilt(butter(4, cutoff, fs=sr, btype='highpass', output='sos'), audio)
+
+
 def spectral_profile(audio: np.ndarray, sr: int, expected_hz: float, *, pitch: float,
                      harmonics: int = 32, normalize_rms: float | None = .02,
                      knot_policy: str = 'fixed', noise_estimator: str = 'band_rms',

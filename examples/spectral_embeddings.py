@@ -7,16 +7,16 @@ import json
 import os
 from pathlib import Path
 
-os.environ['HF_HUB_OFFLINE'] = '1'
-os.environ['TRANSFORMERS_OFFLINE'] = '1'
-
 import numpy as np
-import torch
 from notes.ears import MertEar, load
-from spectral_capacity import analysis_band
+from notes.ears.spectral import analysis_band
 
 
 def compare(cases, first: Path, second: Path, output: Path, checkpoint: Path):
+    os.environ['HF_HUB_OFFLINE'] = '1'
+    os.environ['TRANSFORMERS_OFFLINE'] = '1'
+    import torch
+
     torch.set_num_threads(2)
     ear = MertEar(checkpoint)
     output.mkdir(parents=True, exist_ok=True)
@@ -52,6 +52,14 @@ def compare(cases, first: Path, second: Path, output: Path, checkpoint: Path):
         (output/'scores.json').write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
         print(json.dumps(row), flush=True)
     return rows
+
+
+if __name__ == '__notes__':
+    from notes import Cello, Note, Rest, Song, Track, Violin
+
+    phrase = Note(55, 1.25, .6) + Note(59, .5, .52) + Note(62, 1.9, .64) + Rest(.35)
+    song = Song(Track('cello', Cello())(phrase), Track('violin', Violin())(phrase),
+                title='Same register, different bodies', bpm=78, loudness=-22.)
 
 
 if __name__ == '__main__':

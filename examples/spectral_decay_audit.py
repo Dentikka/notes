@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 from notes.ears import load
 from notes.ears.note_profile import partial_decays, profile_note
-from spectral_capacity import analysis_band
+from notes.ears.spectral import analysis_band
 
 
 def audit(cases, source: Path, output: Path):
@@ -77,6 +77,16 @@ def propose(cases, rows, baseline_label: str):
         item['baselines'] = {'modal_proposal': spec}
         result.append(item)
     return result
+
+
+if __name__ == '__notes__':
+    from notes import CoilResponse, Note, Rest, SingleCoilGuitar, Song, Track
+
+    phrase = Note('A2', 3., .78).param(string=5) + Rest(.5)
+    short = SingleCoilGuitar(amplified=False, fret_damping=1.)
+    long = SingleCoilGuitar(amplified=False, fret_damping=1., response=CoilResponse.preset('fsbs', secondary=1.))
+    song = Song(Track('normal', short)(phrase), Track('long', long)(phrase),
+                bpm=60, title='Two string decays', loudness=-22.)
 
 
 if __name__ == '__main__':

@@ -78,6 +78,14 @@ def audit(cases, output, ear, kits=None):
         print(path.name, flush=True)
 
 
+if __name__ == '__notes__':
+    from notes import Song, Track, cat, steps
+
+    hits = steps(snare='X..x..x. X.x...xx')
+    song = Song(cat(*(Track(name, kit)(hits) for name, kit in KITS.items())),
+                title='Snare comparison', bpm=94, seed=17, loudness=-22.)
+
+
 if __name__ == '__main__':
     import torch
 

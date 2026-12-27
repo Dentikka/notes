@@ -24,6 +24,7 @@ from notes.engine.articulation import expression_curve
 from notes.engine.audio import write_wav
 from notes.engine.base import Instrument, RenderContext, Voice
 from notes.engine.bow_phrase import bow_phrases
+from notes.engine.cymbals import choke_times, earlier_grab
 from notes.engine.dsp import db_to_gain, stable_seed
 from notes.engine.effects.spectral_guide import SpectralGuide
 from notes.engine.hi_hat import damp_plate, opening, pedal_motion
@@ -89,6 +90,7 @@ def _render_voices(
     choke = instrument if choke_source is None else choke_source
     plates = isinstance(instrument, RockKit) and instrument.hat_model != 'legacy'
     pedal = pedal_motion(events, tempo, ctx) if plates else ()
+    grabs = choke_times(events) if isinstance(instrument, RockKit) else {}
     cuts = _choke_cuts(choke.choke_groups(), events,
                        group_for=lambda event: choke.choke_group_for(event.pitch, dict(event.params)))
     seen: dict[tuple[Fraction, float], int] = {}
@@ -108,6 +110,8 @@ def _render_voices(
             params=dict(e.params),
         )
         wave = instrument.voice(voice, ctx, rng)
+        if grabs:
+            wave = earlier_grab(wave, e, grabs, tempo, ctx)
         if plates:
             wave = damp_plate(wave, ctx.sr, ctx.samples(start_s), opening(e.pitch, voice.params), pedal)
         expression = expression_curve(voice.params, len(wave), ctx.sr)

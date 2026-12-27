@@ -14,6 +14,9 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from notes.engine.base import Instrument, RenderContext, Voice
+from notes.engine.cymbals import NAMES as CYMBALS
+from notes.engine.cymbals import RING_SECONDS, bronze, choke
+from notes.engine.cymbals import controls as cymbal_controls
 from notes.engine.drum_physics import _membrane_upper_modes, impact, membrane, metal, resonate, wash
 from notes.engine.dsp import fade, filt, stable_seed, vel_gain
 from notes.engine.hi_hat import opening, plate_hat, unit
@@ -200,7 +203,7 @@ def _cross_stick(sr: int, rng: np.random.Generator, vel: float) -> np.ndarray:
 @dataclass(frozen=True, kw_only=True)
 class RockKit(Instrument):
     """Acoustic rock kit by modal synthesis, addressed like `DrumKit` (GM numbers or
-    ``sound`` names: kick, snare, rim, tom_lo/mid/hi, hat, pedal_hat, open_hat, crash, ride,
+    ``sound`` names: kick, snare, rim, tom_lo/mid/hi, hat, pedal_hat, open_hat, crash, ride, ride_bell, china,
     clap, cowbell).
 
     `tune` shifts the heads and cymbals in semitones, `decay` scales ring times (a damped
@@ -231,6 +234,13 @@ class RockKit(Instrument):
     plates. Repeated open strikes can overlap. Lowering the pedal damps the
     previous voices from that instant. hat_color (0 dark to 1 bright) selects
     the spectral balance of the cymbal pair. All controls are procedural.
+    With cymbal_model="bronze" the ride and crash use fixed resonance families.
+    Ride notes accept ride_position from 0 (bell) to 1 (bow) in this mode.
+    cymbal_focus (0..1) emphasizes the upper bands on the kit or a single
+    bronze cymbal strike. It leaves heads and hi-hat unchanged.
+    The new ride_bell and china sounds also work on the legacy kit, with a
+    shorter maximum tail. cymbal_choke=True grabs the struck cymbal at note
+    end and damps all preceding strokes on that plate, including bell and bow.
     "long_ring" adds slow beating modes above half opening, a brighter
     contact and a separate foot-closing envelope. Its optional hat_diffusion
     (0..1) replaces part of the narrow modal energy with a dense metallic tail.
@@ -271,8 +281,15 @@ class RockKit(Instrument):
     hat_model: str = "legacy"
     hat_color: float = 0.
     hat_diffusion: float = 0.
+    cymbal_model: str = "legacy"
+    cymbal_focus: float = 0.
 
     def __post_init__(self) -> None:
+        if self.cymbal_model not in ('legacy', 'bronze'):
+            raise ValueError('cymbal_model must be legacy or bronze')
+        object.__setattr__(self, 'cymbal_focus', unit(self.cymbal_focus, 'cymbal_focus'))
+        if self.cymbal_focus and self.cymbal_model != 'bronze':
+            raise ValueError('cymbal_focus requires bronze')
         if self.hat_model not in ('legacy', 'plates', 'long_ring'):
             raise ValueError('hat_model must be legacy, plates or long_ring')
         object.__setattr__(self, 'hat_color', unit(self.hat_color, 'hat_color'))
@@ -310,6 +327,8 @@ class RockKit(Instrument):
 
     def _tail(self, decay):
         tail = (8.06 if self.hat_model == 'long_ring' else 4.5)*decay + .1
+        if self.cymbal_model == 'bronze':
+            tail = max(tail, RING_SECONDS*decay+.1)
         return max(.38, tail) if self.hat_model != 'legacy' else tail
 
     @staticmethod
@@ -339,6 +358,11 @@ class RockKit(Instrument):
 
     def release_time_for(self, params: Mapping[str, object]) -> float:
         controls = self._note_controls(params)
+        cymbal_controls(params)
+        if 'cymbal_focus' in params and self.cymbal_model != 'bronze':
+            raise ValueError('cymbal_focus requires bronze')
+        if 'ride_position' in params and self.cymbal_model != 'bronze':
+            raise ValueError('ride_position requires the bronze model')
         if 'hat_openness' in params:
             if self.hat_model == 'legacy':
                 raise ValueError('hat_openness requires plates or long_ring')
@@ -379,6 +403,11 @@ class RockKit(Instrument):
 
     def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
         name = v.params.get("sound") or GM_DRUM_NAMES.get(int(round(v.pitch)))
+        cymbal_controls(v.params, name)
+        if 'cymbal_focus' in v.params and self.cymbal_model != 'bronze':
+            raise ValueError('cymbal_focus requires bronze')
+        if 'ride_position' in v.params and self.cymbal_model != 'bronze':
+            raise ValueError('ride_position requires the bronze model')
         controls = self._note_controls(v.params)
         for key in ('damped_snare', 'resonant_snare', 'wire_brightness', 'wire_tau', 'snare_modes'):
             if key in v.params:
@@ -393,9 +422,8 @@ class RockKit(Instrument):
             raise ValueError('per-note tom glide controls require a tom sound')
         kit = replace(self, **controls) if controls else self
         sounds = kit._sounds(ctx.sr, float(np.clip(v.vel, 0.0, 1.0)))
-        if name not in sounds:
+        if name not in sounds and name not in CYMBALS:
             raise ValueError(f"The rock kit has no sound for {name or v.pitch!r}; sounds: {', '.join(sounds)}")
-        make, peak = sounds[name]
         if 'hat_openness' in v.params and kit.hat_model == 'legacy':
             raise ValueError('hat_openness requires plates or long_ring')
         gap = opening(v.pitch, v.params) if kit.hat_model != 'legacy' else None
@@ -404,7 +432,15 @@ class RockKit(Instrument):
                           kit.decay, gap, kit.hat_color, pedal=name == 'pedal_hat',
                           loose=kit.hat_model == 'long_ring', diffusion=kit.hat_diffusion)
             peak = .22 if name == 'pedal_hat' else .28+.02*gap
+        elif name in CYMBALS and (kit.cymbal_model == 'bronze' or name in ('ride_bell', 'china')):
+            y = bronze(ctx.sr, rng, name, float(np.clip(v.vel, 0., 1.)), 2.**(kit.tune/12.),
+                       kit.decay, v.params.get('ride_position'), focus=v.params.get('cymbal_focus', kit.cymbal_focus))
+            if kit.cymbal_model == 'legacy':
+                y = fade(y[:max(2, ctx.samples(4.5*kit.decay))], ctx.sr, fade_out=.25*kit.decay)
+            peak = {'ride': .30, 'ride_bell': .30, 'crash': .42, 'china': .39}[name]
         else:
+            make, peak = sounds[name]
             y = make(rng)
         y = y / max(float(np.max(np.abs(y))), 1e-9) * peak
-        return self.level * vel_gain(v.vel) * fade(y, ctx.sr, fade_out=0.005)
+        y = self.level * vel_gain(v.vel) * fade(y, ctx.sr, fade_out=0.005)
+        return choke(y, ctx.sr, ctx.samples(v.dur)) if v.params.get('cymbal_choke') else y

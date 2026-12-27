@@ -59,6 +59,16 @@ def compare(cases, audio_dir: Path, output: Path, cutoff: float = 20.):
             print(json.dumps(row), flush=True)
 
 
+if __name__ == '__notes__':
+    from notes import BassGuitar, Filter, Note, Rest, Song, Track
+
+    source = BassGuitar.articulated()
+    phrase = Note('E1', 1.4) + Note('B1', .45) + Note('A1', 1.75) + Rest(.4)
+    dry = Track('direct', source)(phrase)
+    high = Track('low cut', source, fx=[Filter(kind='highpass', cutoff=95.)])(phrase)
+    song = Song(dry, high, title='Bass above and below the cut', bpm=82, loudness=-22.)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ['manifest', 'audio_dir', 'output']:
