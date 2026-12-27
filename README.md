@@ -83,6 +83,10 @@ rate, a 4x12 cabinet; `drive`, `tone`, `pickup`, palm mutes); `DrumKit` (808/909
 names: `kick`, `snare`, `hat`, `oh`, `clap`, `crash`, `ride`, toms, …). Presets are
 calibrated to equal loudness, so a track's `gain` is dB relative to the others.
 
+[`RockKit(cymbal_model="bronze")`](docs/bronze-cymbals.md) adds separate
+ride bow, bell, crash and china responses. Change the strike position
+and catch a ringing plate by hand as in `examples/brake_lights.py`.
+
 **Effects**: `Reverb` (Freeverb), `Delay` (tempo-synced), `Chorus`, `Compressor`, `EQ`,
 `Filter`, `Drive`, `GuitarAmp`, `Cabinet`.
 
@@ -92,6 +96,11 @@ chorus comb filtering in the mono mix. `dry=0` gives a pure side return. This mo
 the legacy chorus output attenuation; the default `side_only=False` keeps the previous sound.
 
 ## Command line
+
+For short instrument comparisons, render `examples/snare_transfer.py` or
+one of the `examples/spectral_*.py` files through `notes render`. The
+auditions are procedural and require no reference recordings or model
+checkpoints. Invoking the scripts directly still runs their analysis CLIs.
 
 ### Transcribe an isolated instrument stem
 
