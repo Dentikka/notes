@@ -149,3 +149,44 @@ def test_measure_contact(rate):
 def test_reject_invalid_clip(x):
     with pytest.raises(ValueError):
         pick_gesture(x, SR)
+
+
+@pytest.mark.parametrize('rate', [8000, 24000, 44100, 48000])
+@pytest.mark.parametrize('background', ['tail', 'room'])
+def test_adaptive_floor_ignores_background_but_recovers_contact(rate, background):
+    t = np.arange(round(.35*rate))/rate
+    if background == 'tail':
+        y = .056*np.exp(-4*t)*np.sin(2*np.pi*122*t)
+    else:
+        y = np.random.default_rng(rate).normal(0., .028, len(t))
+    y += (t >= .120)*np.sin(2*np.pi*344*t)
+    old = pick_gesture(y, rate, adaptive=False)
+    assert old.truncated
+    quiet = pick_gesture(y, rate)
+    assert quiet.masked and not quiet.truncated
+    assert quiet.params() == {'pick_lead': 0.}
+    contact = .15*np.sin(2*np.pi*560*t)*((t >= .094) & (t < .12))
+    new = pick_gesture(y+contact, rate)
+    assert not new.masked and not new.truncated
+    assert new.lead_s == pytest.approx(.024, abs=.003)
+    assert new.level_db == pytest.approx(-16.5, abs=1.6)
+    assert new.release_s == pytest.approx(.118, abs=.002)
+
+
+def test_lead_estimation_works_within_short_recording_and_truncates_long_contact():
+    x = np.zeros(5400)
+    x[:45*24] = .05
+    x[45*24:] = 1.
+    assert pick_gesture(x, SR).truncated
+    with pytest.raises(ValueError, match='100 ms'):
+        pick_gesture(np.r_[np.zeros(5000), np.ones(400)], SR)
+
+
+def test_isolated_background_spike_cannot_trigger_a_spurious_pick():
+    x = np.full(SR//3, .012)
+    x[82*24:83*24] = .024
+    x[83*24:100*24] = .009
+    x[100*24:] = 1.
+    assert pick_gesture(x, SR, adaptive=False).lead_s > .01
+    result = pick_gesture(x, SR)
+    assert result.masked and result.params() == {'pick_lead': 0.}
