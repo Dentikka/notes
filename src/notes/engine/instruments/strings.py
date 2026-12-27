@@ -3,15 +3,18 @@ electric guitar."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
 from notes.engine.articulation import _partial_gains, pitch_curve, variable_rate_read
 from notes.engine.base import Effect, Instrument, RenderContext, Voice
 from notes.engine.dsp import adsr, delay, filt, karplus_strong, vel_gain
+from notes.engine.effects.spectral_guide import SpectralGuide
 from notes.engine.effects.tone import EQ, Cabinet, Drive, Filter, GuitarAmp
-from notes.engine.registry import register_instrument
+from notes.engine.registry import build_effect, register_instrument
 from notes.engine.string_model import steel_string
 from notes.engine.waveguide_modes import decay_scales, pitch_offsets
 
@@ -189,6 +192,11 @@ class ElectricGuitar(Instrument):
     otherwise they are the same fractions for every note.
 
     ``amplified=False`` bypasses the amp and cabinet for a direct pickup signal.
+    ``pickup_guide`` optionally shapes the summed pickup signal using a silent
+    direct SpectralBank before the shared nonlinear amplifier. Track effects
+    still operate after the cabinet. With ``damp_replucks=True`` a later note
+    on the same explicit string stops its predecessor with a 5 ms fade.
+    Unassigned strings keep ringing, including in the spectral guide.
 
     Optional ``pickup_position``, ``pickup_width`` and ``coil_spacing`` enable a
     spatial pickup with fractional delays and a uniform sensing aperture. These
@@ -243,6 +251,8 @@ class ElectricGuitar(Instrument):
     tone: float = 0.5
     cabinet: str = "greenback"
     amplified: bool = True
+    pickup_guide: SpectralGuide | Mapping[str, Any] | None = None
+    damp_replucks: bool = False
     pickup: str = "bridge"
     pickup_position: float | None = None
     pickup_width: float = 0.0
@@ -276,6 +286,14 @@ class ElectricGuitar(Instrument):
     level: float = 0.5
 
     def __post_init__(self) -> None:
+        if not isinstance(self.damp_replucks, bool):
+            raise ValueError("damp_replucks must be boolean")
+        if isinstance(self.pickup_guide, Mapping):
+            if self.pickup_guide.get("type") != "spectral_guide":
+                raise ValueError("pickup_guide needs a spectral_guide spec")
+            object.__setattr__(self, "pickup_guide", build_effect(self.pickup_guide))
+        if self.pickup_guide is not None and not isinstance(self.pickup_guide, SpectralGuide):
+            raise ValueError("pickup_guide needs a SpectralGuide")
         object.__setattr__(self, 'excitation_gains', _partial_gains(self.excitation_gains, name='excitation_gains'))
         object.__setattr__(self, 'excitation_noise', _excitation_noise(self.excitation_noise))
         object.__setattr__(self, 'partial_t60_scales', decay_scales(self.partial_t60_scales))
@@ -315,14 +333,30 @@ class ElectricGuitar(Instrument):
     def release_time(self) -> float:
         return self.release
 
+    def to_spec(self):
+        spec = super().to_spec()
+        if self.pickup_guide is not None:
+            spec["pickup_guide"] = self.pickup_guide.to_spec()
+        return spec
+
+    def choke_group_for(self, pitch, params):
+        string = params.get("string")
+        if not self.damp_replucks or string is None:
+            return None
+        if type(string) is not int or not 1 <= string <= 6:
+            raise ValueError("string must be an integer from 1 to 6")
+        return f"string-{string}"
+
     def inserts(self) -> tuple[Effect, ...]:
         freq, q = _PICKUP_RESONANCE[self.pickup]
         freq = freq if self.pickup_cutoff is None else self.pickup_cutoff
         q = q if self.pickup_q is None else self.pickup_q
+        direct = (Filter(kind="lowpass", cutoff=freq, q=q),)
+        if self.pickup_guide is not None and self.pickup_guide.active:
+            direct += (self.pickup_guide,)
         if not self.amplified:
-            return (Filter(kind="lowpass", cutoff=freq, q=q),)
-        return (
-            Filter(kind="lowpass", cutoff=freq, q=q),
+            return direct
+        return direct + (
             GuitarAmp(drive=self.drive, tone=self.tone),
             Cabinet(tone=self.tone, model=self.cabinet),
         )

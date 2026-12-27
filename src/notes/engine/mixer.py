@@ -75,13 +75,16 @@ def _render_voices(
     n: int,
     track: str,
     offset: int = 0,
+    *,
+    choke_source: Instrument | None = None,
 ) -> np.ndarray:
     """Sum of all voices into a buffer of `n` samples that starts `offset` samples into the song."""
     out = np.zeros(n)
     if isinstance(instrument, BowedString) and any(e.param('bow_group') is not None for e in events):
         events = bow_phrases(events, tempo)
-    cuts = _choke_cuts(instrument.choke_groups(), events,
-                       group_for=lambda event: instrument.choke_group_for(event.pitch, dict(event.params)))
+    choke = instrument if choke_source is None else choke_source
+    cuts = _choke_cuts(choke.choke_groups(), events,
+                       group_for=lambda event: choke.choke_group_for(event.pitch, dict(event.params)))
     seen: dict[tuple[Fraction, float], int] = {}
     for i, e in enumerate(events):
         start_s = tempo.seconds(e.time)
@@ -158,18 +161,23 @@ def _render_track(score: Score, name: str) -> tuple[int, np.ndarray, dict[str, A
     offset = ctx.samples(first)
     n = ctx.samples(last + tail) - offset + 1
     ctx = replace(ctx, offset=offset)
-    x = _render_voices(instrument, events, tempo, ctx, n, name, offset)[None, :]
-    for fx in inserts:
-        x = fx.process(x, ctx)
-    x = _pan(x, spec.pan) * db_to_gain(spec.gain_db)
-    for fx in effects:
+
+    def process(fx, wave):
         if isinstance(fx, SpectralGuide) and fx.active:
-            guide = _render_voices(fx.bank, events, tempo, ctx, n, name, offset)[None, :]
+            choke = instrument if getattr(instrument, "damp_replucks", False) else None
+            guide = _render_voices(fx.bank, events, tempo, ctx, n, name, offset,
+                                   choke_source=choke)[None, :]
             for insert in fx.bank.inserts():
                 guide = insert.process(guide, ctx)
-            x = fx.process(x, ctx, guide=guide)
-        else:
-            x = fx.process(x, ctx)
+            return fx.process(wave, ctx, guide=guide)
+        return fx.process(wave, ctx)
+
+    x = _render_voices(instrument, events, tempo, ctx, n, name, offset)[None, :]
+    for fx in inserts:
+        x = process(fx, x)
+    x = _pan(x, spec.pan) * db_to_gain(spec.gain_db)
+    for fx in effects:
+        x = process(fx, x)
     stats = {"notes": len(events), "lufs": lufs(x, score.sample_rate), "peak_dbfs": peak_db(x)}
     return offset, x.astype(np.float32), stats
 

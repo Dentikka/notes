@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 @register_effect('spectral_guide')
 @dataclass(frozen=True, kw_only=True)
 class SpectralGuide(Effect):
-    """Match broad spectral balance after the normal amplifier and track inserts.
+    """Match broad spectral balance on the pickup sum or as a track effect.
 
     The mixer plays the same score on a silent SpectralBank. Its normalized
     spectrum controls one bounded gain per time/frequency bin across channels.
