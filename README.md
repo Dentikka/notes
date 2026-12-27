@@ -1067,6 +1067,11 @@ For amplified guitars, instrument `level` is an excitation gain before the amp;
 changing it changes saturation even after loudness matching. Use `Track.gain` or
 master loudness for output-volume changes that preserve the amp operating point.
 
+[`SingleCoilGuitar`](docs/single-coil-guitar.md) models the pickup position,
+the winding contact and the change in partial lifetimes along each string.
+Try `examples/night_ferry.py` for a clean neck pickup and
+`NOTES_COIL=1` with `examples/signal_fires.py` for the driven bridge.
+
 `ElectricGuitar(drive_stage=PedalDrive.preset("overdrive"))` routes the summed
 pickup signal through a [parametric drive stage](docs/pedal-drive.md) before
 the cabinet. See `examples/signal_fires.py` for the same riff through four
