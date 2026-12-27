@@ -16,6 +16,7 @@ import numpy as np
 from notes.engine.base import Instrument, RenderContext, Voice
 from notes.engine.drum_physics import _membrane_upper_modes, impact, membrane, metal, resonate, wash
 from notes.engine.dsp import fade, filt, stable_seed, vel_gain
+from notes.engine.hi_hat import opening, plate_hat, unit
 from notes.engine.instruments.drums import _clap, _cowbell
 from notes.engine.registry import register_instrument
 from notes.ir.gm import GM_DRUM_NAMES
@@ -225,6 +226,14 @@ class RockKit(Instrument):
     Rim and pedal hat do not expose these controls. Longer per-note decays
     extend the render tail without changing note times. Sound-name overrides
     resolve choke groups from the actual sound rather than the placeholder pitch.
+    With hat_model="plates" or "long_ring", hat and open_hat accept hat_openness (0 closed,
+    1 open). Their defaults are 0 and 1, respectively. A pedal_hat closes the
+    plates. Repeated open strikes can overlap. Lowering the pedal damps the
+    previous voices from that instant. hat_color (0 dark to 1 bright) selects
+    the spectral balance of the cymbal pair. All controls are procedural.
+    "long_ring" adds slow beating modes above half opening, a brighter
+    contact and a separate foot-closing envelope. Its optional hat_diffusion
+    (0..1) replaces part of the narrow modal energy with a dense metallic tail.
     ``tom_glide`` sets the initial relative frequency lift at full strength,
     ``tom_glide_time`` its relaxation time, separately from amplitude decay.
     ``tom_velocity_glide`` mixes fixed strength (0) with nominal velocity (1).
@@ -259,8 +268,19 @@ class RockKit(Instrument):
     wire_brightness: float = 0.
     wire_tau: float = .11
     snare_modes: tuple[tuple[float, float, float], ...] = ()
+    hat_model: str = "legacy"
+    hat_color: float = 0.
+    hat_diffusion: float = 0.
 
     def __post_init__(self) -> None:
+        if self.hat_model not in ('legacy', 'plates', 'long_ring'):
+            raise ValueError('hat_model must be legacy, plates or long_ring')
+        object.__setattr__(self, 'hat_color', unit(self.hat_color, 'hat_color'))
+        object.__setattr__(self, 'hat_diffusion', unit(self.hat_diffusion, 'hat_diffusion'))
+        if self.hat_diffusion and self.hat_model != 'long_ring':
+            raise ValueError('hat_diffusion requires long_ring')
+        if self.hat_color and self.hat_model == 'legacy':
+            raise ValueError('hat_color requires plates or long_ring')
         object.__setattr__(self, 'snare_modes', _snare_modes(self.snare_modes))
         if not isinstance(self.damped_snare, bool):
             raise ValueError('damped_snare must be boolean')
@@ -286,7 +306,11 @@ class RockKit(Instrument):
             raise ValueError("kick_body must be finite and nonnegative")
 
     def release_time(self) -> float:
-        return 4.5 * self.decay + 0.1  # sounds ignore the gate; the crash rings longest
+        return self._tail(self.decay)
+
+    def _tail(self, decay):
+        tail = (8.06 if self.hat_model == 'long_ring' else 4.5)*decay + .1
+        return max(.38, tail) if self.hat_model != 'legacy' else tail
 
     @staticmethod
     def _note_controls(params: Mapping[str, object]) -> dict[str, float | int]:
@@ -315,12 +339,18 @@ class RockKit(Instrument):
 
     def release_time_for(self, params: Mapping[str, object]) -> float:
         controls = self._note_controls(params)
-        return 4.5*controls['decay']+.1 if 'decay' in controls else self.release_time()
+        if 'hat_openness' in params:
+            if self.hat_model == 'legacy':
+                raise ValueError('hat_openness requires plates or long_ring')
+            unit(params['hat_openness'], 'hat_openness')
+        return self._tail(controls.get('decay', self.decay))
 
     def choke_groups(self) -> Mapping[int, str]:
-        return {42: "hat", 44: "hat", 46: "hat"}
+        return {} if self.hat_model != 'legacy' else {42: "hat", 44: "hat", 46: "hat"}
 
     def choke_group_for(self, pitch: float, params: Mapping[str, object]) -> str | None:
+        if self.hat_model != 'legacy':
+            return None  # Continuous pressure loss is applied in the track renderer.
         if params.get('sound'):
             return 'hat' if params['sound'] in ('hat', 'pedal_hat', 'open_hat') else None
         return super().choke_group_for(pitch, params)
@@ -366,6 +396,15 @@ class RockKit(Instrument):
         if name not in sounds:
             raise ValueError(f"The rock kit has no sound for {name or v.pitch!r}; sounds: {', '.join(sounds)}")
         make, peak = sounds[name]
-        y = make(rng)
+        if 'hat_openness' in v.params and kit.hat_model == 'legacy':
+            raise ValueError('hat_openness requires plates or long_ring')
+        gap = opening(v.pitch, v.params) if kit.hat_model != 'legacy' else None
+        if gap is not None:
+            y = plate_hat(ctx.sr, rng, float(np.clip(v.vel, 0., 1.)), 2.**(kit.tune/12.),
+                          kit.decay, gap, kit.hat_color, pedal=name == 'pedal_hat',
+                          loose=kit.hat_model == 'long_ring', diffusion=kit.hat_diffusion)
+            peak = .22 if name == 'pedal_hat' else .28+.02*gap
+        else:
+            y = make(rng)
         y = y / max(float(np.max(np.abs(y))), 1e-9) * peak
         return self.level * vel_gain(v.vel) * fade(y, ctx.sr, fade_out=0.005)
