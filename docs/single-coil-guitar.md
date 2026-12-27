@@ -31,7 +31,9 @@ notes on the same string. `damp_replucks=False` disables the damping.
 3. `pick_hardness` controls the upper partials. `contact` adjusts the brief
    high-order excitation of the winding on strings 4–6. `pick_noise` scales
    a separate short burst of filtered noise. A legato note omits both.
-   The existing waveguide handles `palm_mute=True` and its damping controls.
+   The standard voicing uses the waveguide for `palm_mute=True` by default.
+   [Palm timing and sympathetic strings](plucked-strings.md) covers the
+   alternate contact model, the nickel neck pickup and cross-string damping.
 4. Pickup filtering and any [pedal](pedal-drive.md) act on the string sum.
    `amplified=False` exposes the direct pickup signal. The default amplified
    path uses GuitarAmp and Cabinet. Instrument `level` changes the amplifier
