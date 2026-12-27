@@ -1,4 +1,6 @@
+import runpy
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -92,3 +94,33 @@ def test_silent_bank_routes_explicit_strings_inside_track_and_survives_ir():
     x = render_score(a).audio
     assert np.isfinite(x).all() and not np.array_equal(x, render_score(b).audio)
     np.testing.assert_array_equal(x, render_score(Score.from_json(a.to_json())).audio)
+
+
+def test_fretboard_audit_does_not_count_another_attack_as_sustain():
+    audit = runpy.run_path(str(Path(__file__).parents[1]/'tools'/'fretboard_audit.py'))
+    sr = audit['SR']
+    wave = np.zeros(3*sr)
+    row = {'pitch': 57}
+    assert audit['select'](wave, row) is None
+    for onset in (.3, .92, 2.45):
+        i = round(sr*onset)
+        t = np.arange(len(wave)-i)/sr
+        wave[i:] += np.exp(-6*t)*np.sin(2*np.pi*220*t)+.2*np.exp(-30*t)*np.sin(2*np.pi*2200*t)
+    row = {'pitch': 57}
+    selection = audit['select'](wave, row)
+    assert len(selection) == sr
+    assert row['start']/sr == pytest.approx(.92, abs=.01)
+
+
+def test_fretboard_pair_score_distinguishes_swapped_strings():
+    audit = runpy.run_path(str(Path(__file__).parents[1]/'tools'/'fretboard_audit.py'))
+    rows = []
+    for string, value in [(3, -3.), (2, -15.)]:
+        correct, wrong = dict(shape=[0., value]), dict(shape=[0., -18.-value])
+        rows.append(dict(string=string, pitch=59, reference=correct, plain=wrong,
+                         pooled=wrong, pooled_osc=wrong, conditioned_osc=correct, conditioned=correct))
+    result, = audit['pairs'](rows)
+    assert result['strings'] == [2, 3]
+    assert result['conditioned']['mae'] == 0
+    assert result['pooled']['mae'] == 12
+    assert result['conditioned']['signed_match'] > 0 > result['pooled']['signed_match']
