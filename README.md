@@ -1071,6 +1071,9 @@ master loudness for output-volume changes that preserve the amp operating point.
 the winding contact and the change in partial lifetimes along each string.
 Try `examples/night_ferry.py` for a clean neck pickup and
 `NOTES_COIL=1` with `examples/signal_fires.py` for the driven bridge.
+`CoilResponse` controls the two vibration planes' lifetimes and how the
+pick attack changes with touch. `examples/long_exposure.py` demonstrates
+long, ringing notes in a trio with piano and cello.
 
 `ElectricGuitar(drive_stage=PedalDrive.preset("overdrive"))` routes the summed
 pickup signal through a [parametric drive stage](docs/pedal-drive.md) before
