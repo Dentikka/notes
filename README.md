@@ -299,6 +299,11 @@ body resonances, friction noise and controllable vibrato. Explicit per-note vibr
 parameters override the preset. These are procedural approximations, not recorded
 instrument libraries or a claim of reference matching.
 
+[`Violin.concert()`](docs/solo-violin.md) follows the chosen string across
+slurs, with velocity-dependent attacks, variable bow texture and two
+body profiles. [Copper Maple](examples/copper_maple.py) includes a piano
+duet, four dry violin takes and a study of unisons on different strings.
+
 `Piano(model="hammer_damped")` and `Piano(model="hammer")` also accept optional
 `partial_gain_points` on the instrument or note. Rows contain seconds and linear
 gains for successive dispersive mode groups, including each mode's detuned partner.
