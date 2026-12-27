@@ -1,0 +1,89 @@
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from notes import Note, Score, Song, SteelGuitar, Track, place
+from notes.engine import RenderContext, render_score
+from notes.engine.mixer import _render_track
+from notes.engine.steel_link import LinkedPluck, Stop, links
+
+SR = 24000
+MODEL = SteelGuitar.responsive()
+BASE = replace(MODEL, linked_stops=False)
+
+
+def score(model, notes):
+    return Song(
+        Track("part", model)(place(notes)), tempo=[(0, 60), (0.2, 120)], seed=324, sample_rate=SR, loudness=None
+    ).compile()
+
+
+def stem(model, notes):
+    return _render_track(score(model, notes), "part")[1][0]
+
+
+def strength(x):
+    return np.sqrt(np.mean(x * x))
+
+
+def test_join_keeps_old_signal_until_target_and_reduces_the_gap():
+    a = Note(57, 0.28, 0.7).param(string=3)
+    b = Note(59, 0.35, 0.66).param(string=3, legato=True)
+    part = [(0, a), (0.3, b)]
+    original = stem(BASE, part)
+    playing = stem(MODEL, part)
+    start = round(0.25 * SR)
+    # At this tempo the 0.02 beat gap spans 10 ms of the old release.
+    assert strength(playing[start - 48 : start + 48]) > strength(original[start - 48 : start + 48]) * 2
+    np.testing.assert_array_equal(playing[: round(0.19 * SR)], original[: round(0.19 * SR)])
+    assert score(MODEL, part).events == score(BASE, part).events
+
+
+def test_phase_propagation_through_changing_pitch_and_two_polarizations():
+    c = RenderContext(SR, 60.0)
+    link = Stop(6000, 180, 0.7)
+    a = LinkedPluck(220.0, 57.0, 0.24, 0.7, dict(string=3, bend=0.8, bend_time=0.14), outgoing=link)
+    n = MODEL.voice(a, c, np.random.default_rng(128))
+    assert link.rms > 0 and n[link.offset + link.length - 1] == 0.0
+    assert len(link.phases) > 10
+    b = LinkedPluck(246.94165, 59.0, 0.19, 0.7, dict(string=3, legato=True), incoming=link)
+    first, main = MODEL.voice_with_lead(b, c, np.random.default_rng(50))
+    other = replace(b, incoming=replace(link, phases=[]))
+    assert first is None
+    assert main[0] == 0.0 and np.std(main) > 1.0e-4
+    assert np.std(main - MODEL.voice(other, c, np.random.default_rng(50))) > 1.0e-4
+    np.testing.assert_array_equal(main, MODEL.voice(b, c, np.random.default_rng(50)))
+
+
+def test_chain_handles_short_release_and_changes_of_mode_count():
+    notes = [
+        (0, Note(64, 0.13, 0.61).param(string=1)),
+        (0.15, Note(70, 0.14, 0.7).param(string=1, legato=True)),
+        (0.29, Note(66, 0.21, 0.65).param(string=1, legato=True)),
+    ]
+    s = score(replace(MODEL, release=0.001), notes)
+    a, b = links(s.events, s.tempo_map(), RenderContext(SR, 60.0), {0: s.events[1].time, 1: s.events[2].time})
+    assert a[1] is b[0] and a[2] is b[1]
+    result = render_score(s, workers=1)
+    assert np.isfinite(result.audio).all() and np.std(result.audio) > 1.0e-4
+    np.testing.assert_array_equal(result.audio, render_score(Score.from_json(s.to_json()), workers=1).audio)
+
+
+@pytest.mark.parametrize("kind", ["new_pick", "different_string", "missing", "silent", "rest", "stop", "chord"])
+def test_breaks_and_other_strings_do_not_link(kind):
+    a = Note(62, 0.18, 0.7).param(string=3)
+    b = Note(64, 0.26, 0.65 if kind != "silent" else 0.0).param(legato=kind != "new_pick")
+    if kind != "missing":
+        b = b.param(string=2 if kind == "different_string" else 3)
+    notes = [(0, a), (0.32 if kind == "rest" else 0.0 if kind == "chord" else 0.2, b)]
+    if kind == "stop":
+        notes.append((0.17, Note(67, 0.1, 0.0).param(string=1, damp_strings=(3,))))
+    np.testing.assert_array_equal(stem(MODEL, notes), stem(BASE, notes))
+
+
+def test_link_choice_is_explicit_and_validated():
+    assert "linked_stops" not in SteelGuitar().to_spec()
+    with pytest.raises(ValueError, match="linked_stops"):
+        SteelGuitar(linked_stops=1)
+    with pytest.raises(ValueError, match="damp_replucks"):
+        SteelGuitar.responsive(damp_replucks=False)

@@ -33,6 +33,7 @@ from notes.engine.instruments.coupled_piano import CoupledPiano
 from notes.engine.instruments.orchestral import BowedString, Piano, Violin
 from notes.engine.instruments.rock_drums import RockKit
 from notes.engine.instruments.single_coil import SingleCoilGuitar
+from notes.engine.instruments.steel import SteelGuitar
 from notes.engine.instruments.strings import ElectricGuitar
 from notes.engine.loudness import limit, lufs, peak_db
 from notes.engine.open_strings import OpenStrings, extra_tail, hand_stops
@@ -41,6 +42,7 @@ from notes.engine.pick_return import return_motion
 from notes.engine.registry import build_effect, build_instrument
 from notes.engine.restrike import PianoVoice, strikes
 from notes.engine.shell_mics import send as send_shell
+from notes.engine.steel_link import LinkedPluck, links
 from notes.engine.sympathetic import StringBank
 from notes.ir.score import NoteEvent, Score, TempoMap
 
@@ -119,6 +121,9 @@ def _render_voices(
     cuts = _choke_cuts(choke.choke_groups(), events,
                        group_for=lambda event: choke.choke_group_for(event.pitch, dict(event.params)))
     hand_stops(instrument, events, cuts)
+    arrivals, departures = {}, {}
+    if isinstance(instrument, SteelGuitar) and instrument.linked_stops:
+        arrivals, departures = links(events, tempo, ctx, cuts)
     returns = pick_pairs(events, tempo) if isinstance(instrument, SingleCoilGuitar) and instrument.pick_return else {}
     idle = OpenStrings(instrument, events, tempo, ctx, n, offset, cuts) if extra_tail(instrument) else None
     seen: dict[tuple[Fraction, float], int] = {}
@@ -143,6 +148,8 @@ def _render_voices(
         )
         if i in repeats:
             voice = PianoVoice(**vars(voice), strike=repeats[i])
+        elif i in arrivals or i in departures:
+            voice = LinkedPluck(**vars(voice), incoming=arrivals.get(i), outgoing=departures.get(i))
         lead, wave = instrument.voice_with_lead(voice, ctx, rng)
         if i in returns:
             wave = return_motion(wave, voice, ctx, *returns[i], instrument.pick_return, seed)
@@ -163,7 +170,10 @@ def _render_voices(
                 wave = wave*db_to_gain(source_gain_db)
                 if lead is not None:
                     lead = lead*db_to_gain(source_gain_db)
-        if i in cuts:
+        if i in departures:
+            link = departures[i]
+            wave = wave[:link.offset+link.length]
+        elif i in cuts:
             keep = ctx.samples(tempo.seconds(cuts[i]) - start_s)
             if keep < len(wave):
                 wave = wave[:keep].copy()
