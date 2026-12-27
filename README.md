@@ -320,6 +320,11 @@ piano and drums. [Whitecaps](examples/whitecaps.py) pairs it with an overdriven
 guitar in 6/8. [Airmail](examples/airmail.py) is a chamber waltz with steel
 guitar, violin, cello and grand piano.
 
+[`BassGuitar.studio(strike_model="travel")`](docs/bass-contact.md)
+models the travel time of the pluck and string-dependent fret impacts.
+[Soft Shoe](examples/soft_shoe.py) compares both attacks in a 12/8 trio
+and in isolation.
+
 `Piano(model="hammer_damped")` and `Piano(model="hammer")` also accept optional
 `partial_gain_points` on the instrument or note. Rows contain seconds and linear
 gains for successive dispersive mode groups, including each mode's detuned partner.
