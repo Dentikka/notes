@@ -16,6 +16,7 @@ from notes.engine.dsp import filt, vel_gain
 from notes.engine.effects.pedal import PedalDrive
 from notes.engine.flatwound import flatwound_load
 from notes.engine.instruments.strings import ElectricGuitar, _gate, _pick_click, fret_scale
+from notes.engine.nickel import neck_voice
 from notes.engine.registry import register_instrument
 
 # Robust fit to 54 isolated, dry EGFxSet strokes. No sampled data or
@@ -90,6 +91,11 @@ class SingleCoilGuitar(Instrument):
     flatwound() sets up a bridge voice with a separate response for
     each string before clipping and a close-miked combo. Its DI level
     follows the calibration recordings and is lower than the base voice.
+    nickel_neck() has separate excitation and loss curves for ringing
+    and hand-stopped strings at the neck. For a muted note palm_close
+    gives the time in seconds until the palm closes on the string.
+    mute_decay then refers to the fundamental before closure. The two
+    techniques have different nominal levels, as in the two P2 takes.
     """
     pickup: str = 'bridge'
     pickup_position: float | None = None
@@ -116,6 +122,12 @@ class SingleCoilGuitar(Instrument):
     palm_pressure: float = 1.
 
     @classmethod
+    def nickel_neck(cls, **overrides):
+        """P2 nickel strings, neck pickup, with a timed palm stop on muted notes."""
+        options = dict(voicing='nickel', pickup='neck', palm_model='contact')
+        return cls(**{**options, **overrides})
+
+    @classmethod
     def flatwound(cls, **overrides):
         """Effective bridge sound for chord work. Set amplified=False for DI."""
         options = dict(voicing='flatwound', response=CoilResponse.preset('egfx'),
@@ -133,8 +145,13 @@ class SingleCoilGuitar(Instrument):
         object.__setattr__(self, 'palm_pressure', _control('palm_pressure', self.palm_pressure, .2, 4.))
         if self.palm_model == 'waveguide' and self.palm_pressure != 1.:
             raise ValueError('palm_pressure requires the contact model')
-        if self.voicing not in ('standard', 'flatwound'):
-            raise ValueError('voicing must be standard or flatwound')
+        if self.voicing not in ('standard', 'flatwound', 'nickel'):
+            raise ValueError('voicing must be standard, flatwound or nickel')
+        if self.voicing == 'nickel':
+            if self.pickup != 'neck' or self.palm_model != 'contact':
+                raise ValueError('nickel voicing requires neck pickup and contact damping')
+            if self.response is not None or self.fret_damping:
+                raise ValueError('nickel voicing supplies its own response and fret damping')
         if self.voicing == 'flatwound' and self.pickup != 'bridge':
             raise ValueError('flatwound voicing requires bridge pickup')
         if not isinstance(self.amplified, bool):
@@ -196,6 +213,13 @@ class SingleCoilGuitar(Instrument):
         contact = _control('contact', params.get('contact', self.contact), 0., 2.)
         if 'palm_pressure' in params and (self.palm_model != 'contact' or not params.get('palm_mute', False)):
             raise ValueError('palm_pressure requires a contact palm mute')
+        if 'palm_close' in params and (self.voicing != 'nickel' or not params.get('palm_mute', False)):
+            raise ValueError('palm_close requires a muted nickel note')
+        if self.voicing == 'nickel':
+            controls = ('mute_loss_tilt', 'mute_rise', 'mute_decay', 'mute_brightness')
+            if not params.get('palm_mute', False) and any(key in params for key in controls):
+                raise ValueError('mute controls require palm_mute=True')
+            return neck_voice(self, v, ctx, rng, i, scale, pick, hardness, contact)
         if params.get('palm_mute', False):
             if self.palm_model == 'contact':
                 return palm_voice(self, v, ctx, rng, i, scale, pick, hardness, contact)
