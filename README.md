@@ -944,7 +944,12 @@ Longer per-note decays extend the renderer's allocation through
 both kits, even when attached to another MIDI pitch. A kick on a hat-numbered
 placeholder no longer chokes an open hat. Default voices retain their waveform.
 
-Tom pitch sag is independently configurable with `tom_glide` (nonnegative
+[`RockKit(shell_model="studio")`](docs/studio-drums.md) adds a close-mic
+kick, four toms, stroke position and stereo overhead and room sends.
+Try `examples/ember_pass.py` for the whole ensemble or
+`examples/drum_stairs.py` for pairs of isolated soft and loud hits.
+
+In the original shell model, tom pitch sag is configurable with `tom_glide` (nonnegative
 initial fractional lift), `tom_glide_time` (positive seconds), and
 `tom_velocity_glide` (0..1). The effective lift is `tom_glide` times the blend
 between fixed strength and nominal velocity. Zero velocity coupling keeps the
