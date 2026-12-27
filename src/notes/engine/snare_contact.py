@@ -48,6 +48,8 @@ _LEVELS = {
     "bare": (-34.0, -25.0, -20.0, -17.0, -15.0, -13.0, -12.0, -11.0),
     "side": (-52.0, -43.0, -33.0, -27.0, -22.0, -15.0, -12.0, -11.0),
     "bare_side": (-39.0, -32.0, -28.0, -22.0, -18.0, -16.0, -15.0, -14.0),
+    "half": (-54.5, -43.0, -36.0, -30.0, -24.0, -17.5, -14.5, -13.5),
+    "bare_half": (-46.0, -38.0, -33.0, -28.5, -25.0, -21.0, -17.5, -16.0),
     "mute": (-57.0, -45.0, -35.0, -28.0, -23.0, -19.0, -18.0, -17.0),
     "bare_mute": (-57.0, -42.0, -36.0, -31.0, -27.0, -22.0, -20.0, -19.0),
     "rim": (-33.0, -26.0, -22.0, -17.0, -15.0, -14.0, -11.0, -10.0),
@@ -56,6 +58,13 @@ _LEVELS = {
 
 def _mix(a, b, u):
     return a + (b - a) * u
+
+
+def _palm(free, partial, covered, amount):
+    """Partial hand contact leaves the fundamental ringing, even at low level."""
+    if amount <= 0.5:
+        return _mix(free, partial, 2 * amount)
+    return _mix(partial, covered, 2 * amount - 1)
 
 
 def force(model, velocity, position, wires, rim, damping):
@@ -74,7 +83,8 @@ def force(model, velocity, position, wires, rim, damping):
 
     def contact(prefix):
         normal = _mix(at(prefix or "club"), at("bare_side" if prefix else "side"), position)
-        return _mix(normal, at("bare_mute" if prefix else "mute"), damping)
+        name = "bare_" if prefix else ""
+        return _palm(normal, at(name + "half"), at(name + "mute"), damping)
 
     active = _mix(contact(""), at("rim"), rim)
     return _mix(contact("bare"), active, wires) - 2.5
@@ -85,10 +95,11 @@ def _excitation(model, v, position, wires, rim, mute):
     weights = _mix(soft, hard, np.clip((v - 0.26) / 0.54, 0.0, 1.0))
     if model == "club":
         dry = _mix(LEVELS["bare"], LEVELS["bare_side"], position)
-        dry = _mix(dry, LEVELS["bare_mute"], mute)
+        dry = _palm(dry, LEVELS["bare_half"], LEVELS["bare_mute"], mute)
         wet = _mix(weights, LEVELS["side"], position)
         wet = _mix(wet, LEVELS["rim"], rim)
-        wet = _mix(wet, LEVELS["mute"], mute)
+        partial = _mix(LEVELS["half_soft"], LEVELS["half_hard"], np.clip((v - 0.26) / 0.50, 0.0, 1.0))
+        wet = _palm(wet, partial, LEVELS["mute"], mute)
         return _mix(dry, wet, wires)
     # Transfer lower-head damping to the studio setup while keeping its
     # own resonance frequencies. The noise bank uses a common frequency grid.
@@ -114,7 +125,12 @@ def _modes(profile, weights, t, u, tune, v, wires, mute, rim, rng, sr):
     for j, (frequency, losses) in enumerate(profile):
         gains = weights[i : i + len(losses)]
         i += len(losses)
-        if frequency * tune >= 0.44 * sr or not np.any(gains):
+        # Keep the random draws of every other mode fixed when a mode
+        # crosses zero gain during a pressure or position change.
+        frequency *= tune * (1.0 + rng.normal(0.0, 0.0024 if j == 0 else 0.004))
+        phase = rng.uniform(-np.pi, np.pi)
+        amplitude = rng.uniform(0.93, 1.07)
+        if frequency >= 0.44 * sr or not np.any(gains):
             continue
         envelope = np.zeros_like(t)
         for gain, tau in zip(gains, losses, strict=True):
@@ -123,8 +139,6 @@ def _modes(profile, weights, t, u, tune, v, wires, mute, rim, rng, sr):
             rise = 0.00365 if j == 0 else 0.00088 if tau < 0.025 else 0.0027
             component = gain * (-np.expm1(-u / rise)) * np.exp(-u / tau)
             envelope += component * component
-        frequency *= tune * (1.0 + rng.normal(0.0, 0.0024 if j == 0 else 0.004))
-        phase = rng.uniform(-np.pi, np.pi)
         if j == 0:
             # The stick pushes the head in a consistent direction. Allow
             # slight variation of the turnaround, not a random full cycle.
@@ -141,7 +155,7 @@ def _modes(profile, weights, t, u, tune, v, wires, mute, rim, rng, sr):
             phi = 2.0 * np.pi * frequency * t
             if profile is STUDIO:
                 envelope *= np.exp(-u * mute * 58.0) * (1.0 + 1.1 * rim)
-        y += np.sin(phi + phase) * np.sqrt(envelope) * rng.uniform(0.93, 1.07)
+        y += np.sin(phi + phase) * np.sqrt(envelope) * amplitude
     return y
 
 
@@ -159,9 +173,12 @@ def _contact(weights, u, rng, sr, brightness, wire_tau):
         states.append(np.square(np.expm1(-u / rise) * np.exp(-u / tau)))
     weights = weights[-len(CENTRES) * len(times) :].reshape(len(CENTRES), len(times))
     for k, center in enumerate(CENTRES):
-        if center >= sr * 0.45 or not np.any(weights[k]):
+        if center >= sr * 0.45:
             continue
-        filt_noise = sosfilt(_noise_band(sr, center), rng.standard_normal(len(u)))
+        excitation = rng.standard_normal(len(u))
+        if not np.any(weights[k]):
+            continue
+        filt_noise = sosfilt(_noise_band(sr, center), excitation)
         envelope = sum(g * g * state for g, state in zip(weights[k], states, strict=True) if g > 0.0)
         noise += filt_noise * np.sqrt(envelope) / np.sqrt(2.0 * center * 0.52 / sr)
     if brightness:
@@ -179,9 +196,11 @@ def strike(kit, sr, rng, velocity, position, mute):
     u = t / kit.decay
     wires = float(np.clip(kit.wires / 0.8, 0.0, 1.0))
     rim = float(np.clip(kit.rimshot, 0.0, 1.0)) ** 2
-    pressure = mute**3
-    # Half palm contact also shifts the effective striking point.
-    point = position + 0.44 * (1.0 - position) * 4.0 * mute * (1.0 - mute)
+    pressure = mute if model == "club" else mute**3
+    point = position
+    if model == "studio":
+        # Approximation for the close pair without hand-muted measurements.
+        point += 0.44 * (1.0 - position) * 4.0 * mute * (1.0 - mute)
     profile = CLUB if model == "club" else STUDIO
     weights = _excitation(model, v, point, wires, rim, pressure)
     head = _modes(profile, weights, t, u, 2.0 ** (kit.tune / 12.0), v, wires, pressure, rim, rng, sr)

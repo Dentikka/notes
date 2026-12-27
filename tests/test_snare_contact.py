@@ -60,6 +60,21 @@ def test_modes_and_controls_are_checked_and_do_not_mutate_profiles():
         np.testing.assert_array_equal(snapshots[key], v)
 
 
+def test_partial_palm_contact_preserves_more_ring_than_full_contact():
+    kit = RockKit.acoustic(snare_model="club", wires=0.0)
+
+    def hit_at(p):
+        return play(kit, rate=44100, snare_mute=p)
+
+    def sustain(x):
+        return np.linalg.norm(x[1300:4500]) / np.linalg.norm(x[:1100])
+
+    half = hit_at(0.5)
+    assert sustain(half) > 1.8 * sustain(hit_at(1.0))
+    for delta in (-0.00001, 0.00001):
+        assert np.linalg.norm(hit_at(0.5 + delta) - half) < 0.001 * np.linalg.norm(half)
+
+
 def test_legacy_and_unrelated_voices():
     original = RockKit()
     assert "snare_model" not in original.to_spec()
