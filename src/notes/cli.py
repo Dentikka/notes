@@ -63,7 +63,11 @@ def _git_revision() -> str | None:
 
 def _render(args: argparse.Namespace) -> int:
     script = Path(args.script).resolve()
+    revision = _git_revision()
+    source = script.read_bytes()
     song = load_song(script)
+    if script.read_bytes() != source:
+        raise SystemExit(f"{script}: file changed while loading the composition")
     out_dir = Path(args.out).resolve() if args.out else script.parent
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = args.name or script.stem
@@ -83,7 +87,13 @@ def _render(args: argparse.Namespace) -> int:
         if args.spectrogram:
             written.append(spectrogram(result.audio, result.sample_rate, out_dir / f"{stem}.spec.png", score.title))
     if out_dir != script.parent:
-        written.append(Path(shutil.copy2(script, out_dir / script.name)))
+        # A long render may finish after another edit or checkout. Store
+        # the same bytes and revision that were present at score load.
+        snapshot = out_dir / script.name
+        if snapshot.exists() and script.exists() and snapshot.samefile(script):
+            raise shutil.SameFileError(str(script), str(snapshot))
+        snapshot.write_bytes(source)
+        written.append(snapshot)
     heard = None
     if args.listen:
         from notes.ears import Ear
@@ -92,9 +102,9 @@ def _render(args: argparse.Namespace) -> int:
         written.append(_write_json(out_dir / f"{stem}.listen.json", heard))
     meta = {
         "script": str(script),
-        "script_sha256": hashlib.sha256(script.read_bytes()).hexdigest(),
+        "script_sha256": hashlib.sha256(source).hexdigest(),
         "notes_version": __version__,
-        "notes_git": _git_revision(),
+        "notes_git": revision,
         "rendered_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "summary": score.summary(),
         **result.stats,

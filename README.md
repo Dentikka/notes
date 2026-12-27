@@ -320,6 +320,11 @@ piano and drums. [Whitecaps](examples/whitecaps.py) pairs it with an overdriven
 guitar in 6/8. [Airmail](examples/airmail.py) is a chamber waltz with steel
 guitar, violin, cello and grand piano.
 
+[`SingleCoilGuitar.flex_pick()`](docs/electric-launch.md) models the pick
+touching a string before release and updates the motion of the low partials.
+[Faint Light](examples/faint_light.py) compares both electric sources over
+the same piano score. A pickup calibration tool fits twelve numbers per setup.
+
 [`BassGuitar.studio(strike_model="travel")`](docs/bass-contact.md)
 models the travel time of the pluck and string-dependent fret impacts.
 [Soft Shoe](examples/soft_shoe.py) compares both attacks in a 12/8 trio

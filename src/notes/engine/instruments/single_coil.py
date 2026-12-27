@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 
-from notes.engine import round_pick
+from notes.engine import electric_launch, round_pick
 from notes.engine.articulation import _string_group, pitch_curve
 from notes.engine.base import Effect, Instrument, RenderContext, Voice
 from notes.engine.coil import OPEN, PICKUPS, STIFFNESS, mode_parameters
@@ -20,6 +20,7 @@ from notes.engine.flatwound import flatwound_load
 from notes.engine.instruments.strings import ElectricGuitar, _gate, _pick_click, fret_scale
 from notes.engine.nickel import neck_voice
 from notes.engine.open_strings import validate_sympathetic
+from notes.engine.pickup_layout import PickupLayout
 from notes.engine.registry import register_instrument
 
 # Robust fit to 54 isolated, dry EGFxSet strokes. No sampled data or
@@ -148,6 +149,21 @@ class SingleCoilGuitar(Instrument):
     sympathetic_model: str = 'standard'
     pick_return: float = 0.
     harmonic_motion: float = 0.
+    pick_model: str = 'fixed'
+    pick_lead: float = 0.
+    layout: PickupLayout | Mapping[str, float] | None = None
+
+    @classmethod
+    def flex_pick(cls, *, wide=False, **overrides):
+        """Moving pick, string-dependent modal motion and up to 40 ms of preparation.
+
+        Use pick_lead=0 to suppress the prefix. On an individual note set
+        pick_lead to a shorter time, or contact=0 to omit the pick noise.
+        """
+        factory = cls.wide_pick if wide else cls.round_pick
+        options = dict(pick_model='flex', pick_lead=electric_launch.MAX_LEAD,
+                       polarization=.12 if wide else .08)
+        return factory(**{**options, **overrides})
 
     @classmethod
     def round_pick(cls, **overrides):
@@ -186,6 +202,18 @@ class SingleCoilGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
+        if self.pick_model not in ('fixed', 'flex'):
+            raise ValueError('pick_model must be fixed or flex')
+        object.__setattr__(self, 'pick_lead', _control('pick_lead', self.pick_lead, 0., electric_launch.MAX_LEAD))
+        if (self.pick_model == 'flex' or self.pick_lead) and self.voicing not in ('round', 'wide'):
+            raise ValueError('flex and pick_lead require round or wide voicing')
+        if isinstance(self.layout, Mapping):
+            try:
+                object.__setattr__(self, 'layout', PickupLayout(**self.layout))
+            except TypeError as exc:
+                raise ValueError('invalid pickup layout') from exc
+        if self.layout is not None and (not isinstance(self.layout, PickupLayout) or self.pick_model != 'flex'):
+            raise ValueError('pickup layout requires a flex model and a PickupLayout or mapping')
         if self.sympathetic_model not in ('standard', 'extended'):
             raise ValueError('sympathetic_model must be standard or extended')
         if self.sympathetic_model == 'extended' and self.voicing not in ('round','wide'):
@@ -241,6 +269,14 @@ class SingleCoilGuitar(Instrument):
 
     def to_spec(self):
         spec = super().to_spec()
+        if self.pick_model == 'fixed':
+            spec.pop('pick_model')
+        if not self.pick_lead:
+            spec.pop('pick_lead')
+        if self.layout is not None:
+            spec['layout'] = asdict(self.layout)
+        else:
+            spec.pop('layout')
         if not self.sympathetic:
             spec.pop('sympathetic')
         if self.sympathetic_model == 'standard':
@@ -287,6 +323,27 @@ class SingleCoilGuitar(Instrument):
 
     def inserts(self) -> tuple[Effect, ...]:
         return self._chain().inserts()
+
+    def lead_time(self) -> float:
+        return self.pick_lead
+
+    def voice_with_lead(self, v, ctx, rng):
+        # Consume the main voice's random numbers first. Toggling preparation
+        # cannot change a partial, a bend, the note duration or the release.
+        y = self.voice(v, ctx, rng)
+        params = v.params
+        length = _control('pick_lead', params.get('pick_lead', self.pick_lead), 0., self.pick_lead)
+        contact = params.get('contact', self.contact)
+        if not (length and contact and v.vel) or params.get('legato') or params.get('palm_mute'):
+            return None, y
+        wire = params.get('string', next((k+1 for k, note in enumerate(OPEN) if note <= v.pitch), 6))-1
+        segment = y[:ctx.samples(.055)]
+        if not len(segment):
+            return None, y
+        level = contact * np.sqrt(np.mean(segment**2))
+        lead = electric_launch.preparation(ctx.samples(length), ctx.sr, v.freq, wire,
+                                           self.voicing == 'wide', rng, level)
+        return lead, y
 
     def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
         params = v.params
@@ -363,7 +420,10 @@ class SingleCoilGuitar(Instrument):
             profile = None
         if rounded:
             model = round_pick.wide_modes if wide else round_pick.modes
-            gain, slope, lift, tau = model(i, h, 1./scale, v.freq, self.pickup_position, pick, touch)
+            if self.layout is None:
+                gain, slope, lift, tau = model(i, h, 1./scale, v.freq, self.pickup_position, pick, touch)
+            else:
+                gain, slope, lift, tau = model(i, h, 1./scale, v.freq, None, None, touch)
             edge = np.zeros_like(gain)
         else:
             db, slope, lift, tau = mode_parameters(_PARAMS, i, pickup, 1./scale, h, v.freq,
@@ -384,6 +444,25 @@ class SingleCoilGuitar(Instrument):
         lift *= self.attack_colour*(.23 if legato else 1.)
         slow = slope/self.sustain
         onset = np.exp(-t/tau)
+        flex = self.pick_model == 'flex'
+        if flex:
+            level, decay, prompt = electric_launch.pressure(h, i, 1./scale, v.freq, wide)
+            if self.layout is not None:
+                delta, sign, loss, burst = self.layout.at(h, 1./scale, v.freq, wide, self.pickup_position, pick)
+                # Keep the original overall string level when changing pickups.
+                factor = sign*10.**(delta/20.)
+                gain *= factor*(np.linalg.norm(gain)/max(np.linalg.norm(gain*factor), 1.e-10))
+                decay += loss
+                prompt += burst
+            twist, rotation, shift = electric_launch.differential(h, i, 1./scale, v.freq, wide)
+            if 'stiffness' in params:
+                rotation.fill(0.)
+            # Bound extrapolation beyond the fitted half-second. The original
+            # long-term decay remains in force on held notes.
+            loss_clock = np.minimum(t, .44)/self.sustain
+            decay = np.maximum(decay, -.7*slope)
+            release = np.exp(-t/.065)*self.attack_colour*(.23 if legato else 1.)
+            movement = -np.expm1(-t/.084)
         y = np.zeros(n)
         for k, m in enumerate(mode):
             freq = v.freq*m
@@ -394,6 +473,8 @@ class SingleCoilGuitar(Instrument):
             theta = m*phase+rng.normal(0., .085-.05*motion)
             if motion:
                 theta += motion*(angle[k]+speed[k]*t+slip[k]*relax)
+                if flex and k < 15:
+                    theta += motion*(twist[k]+rotation[k]*t+shift[k]*movement)
             wave = np.sin(theta)
             if self.polarization:
                 detune = 2.**(rng.uniform(-1.6, 1.6)/1200.)
@@ -402,6 +483,9 @@ class SingleCoilGuitar(Instrument):
                 if self.polarization:
                     wave += other
                 envelope = np.exp((np.log(10.)/20.)*(lift[k]*onset-slow[k]*t))
+                if flex and (k < 15 or self.layout is not None):
+                    delta = level[k]-decay[k]*loss_clock+prompt[k]*release
+                    envelope *= np.exp((np.log(10.)/20.)*delta)
                 y += (gain[k]*envelope+edge[k]*edge_time)*wave*ceiling
             else:
                 # Scale integrated losses, including the fret correction.
