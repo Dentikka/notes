@@ -46,6 +46,19 @@ RING_CORNERS = (1450.0, 1850.0, 2100.0, 1850.0, 2100.0, 1650.0)
 MUTE_CORNERS = (3000.0, 2100.0, 2100.0, 1850.0, 1850.0, 1450.0)
 TREBLE_RATES = (6.41, 6.81, 13.68)  # additional dB/s per kHz
 TRANSITION = .034
+# Initial loss in dB over one gate, when the palm tightens as a
+# fraction of the gate, and extra loss in dB per gate. High e to low E.
+# Fitted to the pitched part of the P2 mutes, see tools/string_stop_audit.py.
+GATE_LOSS = (3.481462, 4.977638, 5.705156, 12.004465, 13.448929, 17.134597)
+GATE_START = (.734819, .728597, .756461, .653211, .761357, .381578)
+GATE_BRAKE = (125.830495, 75.766296, 75.433823, 53.172443, 52.259456, 13.091762)
+
+
+def stop_loss(u, delay, rate):
+    """Integrated extra loss in dB. Pressure rises over 14% of the gate."""
+    after = np.maximum(0., u - delay)
+    ramp = np.minimum(.14, after)
+    return rate * (after - ramp + ramp*ramp/.28)
 
 
 def excitation(par, i, h, r, position, pluck):
@@ -118,7 +131,16 @@ def neck_voice(model, v, ctx, rng, i, scale, pick, hardness, contact):
         close = None
         if "palm_close" in params:
             close = _parameter(params, "palm_close", 0.0, 0.0, 30.0)
-        brake = pressure * closure(MUTE, i, 1.0 / scale, t, close)
+        timing = params.get("palm_timing", model.palm_timing)
+        if timing not in ("fret", "gate"):
+            raise ValueError("palm_timing must be fret or gate")
+        follow = timing == "gate" and close is None
+        if follow:
+            # Bound extrapolation but leave the score gate and release intact.
+            span = min(.8, max(.04, v.dur))
+            brake = pressure * stop_loss(t / span, GATE_START[i], GATE_BRAKE[i])
+        else:
+            brake = pressure * closure(MUTE, i, 1.0 / scale, t, close)
         # A small pitch rise accompanies the increasing load on the
         # plain strings. Do not bend the part before the hand closes.
         motion = (0.13, 0.21, 0.15, 0.05, 0.02, 0.0)[i]
@@ -139,6 +161,7 @@ def neck_voice(model, v, ctx, rng, i, scale, pick, hardness, contact):
     db, signs = excitation(par, i, h, r, model.pickup_position, pick)
     loss = rates(par, i, h, r, v.freq, muted)
     touch = hardness - 0.7 + 0.32 * (v.vel - 0.75) - 0.28 * legato
+    change = 0.
     if muted:
         tilt = _parameter(params, "mute_loss_tilt", 0.0, 0.0, 0.95)
         touch += 1.4 * (_parameter(params, "mute_brightness", 0.75, 0.0, 1.0) - 0.75)
@@ -146,7 +169,13 @@ def neck_voice(model, v, ctx, rng, i, scale, pick, hardness, contact):
         if "mute_decay" in params:
             seconds = _parameter(params, "mute_decay", 0.5, 0.001, 60.0)
             loss *= (60.0 / seconds) / loss[0]
+        elif follow:
+            # Move the broadband loss, keeping the relative rates of
+            # the individual overtones at this fret intact.
+            change = GATE_LOSS[i] / span - loss[0]
+            loss += change
         loss *= pressure * (1.0 + tilt * (h - 1.0) ** 0.7)
+        change *= pressure
     else:
         rise = 0.0
     prompt = loss
@@ -167,6 +196,10 @@ def neck_voice(model, v, ctx, rng, i, scale, pick, hardness, contact):
             drift = 2.0 ** (rng.uniform(-1.6, 1.6) / 1200.0)
             wave += model.polarization * np.sin(angle * drift + rng.uniform(-np.pi, np.pi))
         exponent = -(0.05 * np.log(10.0)) * loss[k] * t[:end]
+        if change:
+            # Integrate the 14 ms transition from initial loss to the
+            # gate-dependent rate without a step at the pick transient.
+            exponent += (.05*np.log(10.))*change*.014*(-np.expm1(-t[:end]/.014))
         if prompt[k] > loss[k]:
             # Integrate an exponentially relaxing loss rate. Preserve the
             # original attack and never introduce an upward gain step.

@@ -17,6 +17,7 @@ from notes.engine.dsp import adsr, delay, filt, karplus_strong, vel_gain
 from notes.engine.effects.pedal import PedalDrive
 from notes.engine.effects.spectral_guide import SpectralGuide
 from notes.engine.effects.tone import EQ, Cabinet, Drive, Filter, GuitarAmp
+from notes.engine.open_strings import validate_sympathetic
 from notes.engine.registry import build_effect, register_instrument
 from notes.engine.string_model import steel_string
 from notes.engine.waveguide_modes import decay_scales, pitch_offsets
@@ -526,6 +527,8 @@ class BassGuitar(Instrument):
     Explicit string=1..4 corresponds to G,D,A,E. Without an assignment the
     lowest fret is used. palm_mute selects mute and legato omits impacts.
     damp_replucks fades the previous sound on the same assigned string.
+    In a track, sympathetic (0..3) excites idle strings via the bridge.
+    Use damp_strings=(4, 3) on a note to stop the low E and A as well.
     """
 
     program: int | None = 33
@@ -548,6 +551,7 @@ class BassGuitar(Instrument):
     cabinet: bool = False
     release: float = 0.08
     level: float = 0.19
+    sympathetic: float = 0.
 
     @classmethod
     def articulated(cls, **overrides):
@@ -559,6 +563,7 @@ class BassGuitar(Instrument):
 
     def __post_init__(self) -> None:
         technique(self.technique)
+        validate_sympathetic(self)
         if not isinstance(self.damp_replucks, bool):
             raise ValueError('damp_replucks must be boolean')
         object.__setattr__(self, 'partial_t60_scales', decay_scales(self.partial_t60_scales))
@@ -569,6 +574,12 @@ class BassGuitar(Instrument):
 
     def release_time(self) -> float:
         return self.release
+
+    def to_spec(self):
+        spec = super().to_spec()
+        if not self.sympathetic:
+            spec.pop('sympathetic')
+        return spec
 
     def choke_group_for(self, pitch, params):
         string = params.get("string")
