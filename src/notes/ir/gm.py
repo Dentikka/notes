@@ -15,6 +15,7 @@ GM_DRUMS: dict[str, int] = {
     "rim": 37,
     "snare": 38,
     "clap": 39,
+    "tom_floor": 41,
     "hat": 42,
     "pedal_hat": 44,
     "open_hat": 46,

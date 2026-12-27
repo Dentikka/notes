@@ -22,6 +22,8 @@ from notes.engine.dsp import fade, filt, stable_seed, vel_gain
 from notes.engine.hi_hat import opening, plate_hat, unit
 from notes.engine.instruments.drums import _clap, _cowbell
 from notes.engine.registry import register_instrument
+from notes.engine.shells import SHELLS
+from notes.engine.shells import hit as shell_hit
 from notes.ir.gm import GM_DRUM_NAMES
 
 __all__ = ["RockKit"]
@@ -29,7 +31,7 @@ __all__ = ["RockKit"]
 #: Fundamentals (Hz) of the kit's heads at tune 0.
 _KICK_HZ, _SNARE_HZ = 55.0, 195.0
 #: Toms: (fundamental Hz, ring time constant s) — the floor tom rings longest.
-_TOM = {"tom_lo": (82.0, 0.22), "tom_mid": (118.0, 0.16), "tom_hi": (156.0, 0.13)}
+_TOM = {"tom_floor": (61.5, 0.29), "tom_lo": (82.0, 0.22), "tom_mid": (118.0, 0.16), "tom_hi": (156.0, 0.13)}
 
 
 def _time(seconds: float, sr: int) -> np.ndarray:
@@ -257,6 +259,13 @@ class RockKit(Instrument):
     old source. These controls accept tom-only per-note overrides. Additional
     modes are limited below Nyquist at the maximum prescribed glide; amplitudes
     and losses remain empirical, not a spatial/coupled physical head solution.
+
+    shell_model="studio" switches the kick and four toms to a close-mic
+    response with two tension relaxation times on each tom. Also selectable
+    per note. The extra low floor tom uses sound="tom_floor" or MIDI 41.
+    In studio mode, hit_position ranges from 0 (centre) to 1 (edge).
+    tom_glide and tom_glide_time scale the two glides relative to the
+    default settings. Each tom_modes step above 7 adds one high mode.
     """
 
     program: int | None = 0
@@ -283,8 +292,11 @@ class RockKit(Instrument):
     hat_diffusion: float = 0.
     cymbal_model: str = "legacy"
     cymbal_focus: float = 0.
+    shell_model: str = 'legacy'
 
     def __post_init__(self) -> None:
+        if self.shell_model not in ('legacy', 'studio'):
+            raise ValueError('shell_model must be legacy or studio')
         if self.cymbal_model not in ('legacy', 'bronze'):
             raise ValueError('cymbal_model must be legacy or bronze')
         object.__setattr__(self, 'cymbal_focus', unit(self.cymbal_focus, 'cymbal_focus'))
@@ -321,6 +333,12 @@ class RockKit(Instrument):
             raise ValueError("kick_damping must be finite and positive")
         if not np.isfinite(self.kick_body) or self.kick_body < 0:
             raise ValueError("kick_body must be finite and nonnegative")
+
+    def to_spec(self):
+        spec = super().to_spec()
+        if self.shell_model == 'legacy':
+            spec.pop('shell_model')
+        return spec
 
     def release_time(self) -> float:
         return self._tail(self.decay)
@@ -403,6 +421,11 @@ class RockKit(Instrument):
 
     def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
         name = v.params.get("sound") or GM_DRUM_NAMES.get(int(round(v.pitch)))
+        shell = v.params.get('shell_model', self.shell_model)
+        if 'shell_model' in v.params and (name not in SHELLS or shell not in ('legacy', 'studio')):
+            raise ValueError('shell_model requires a kick or tom, and legacy or studio')
+        if 'hit_position' in v.params and (name not in SHELLS or shell != 'studio'):
+            raise ValueError('hit_position requires a studio kick or tom')
         cymbal_controls(v.params, name)
         if 'cymbal_focus' in v.params and self.cymbal_model != 'bronze':
             raise ValueError('cymbal_focus requires bronze')
@@ -440,6 +463,10 @@ class RockKit(Instrument):
             peak = {'ride': .30, 'ride_bell': .30, 'crash': .42, 'china': .39}[name]
         else:
             make, peak = sounds[name]
+            if name in SHELLS and shell == 'studio':
+                pos = unit(v.params.get('hit_position', .15 if name == 'kick' else .35), 'hit_position')
+                y = shell_hit(kit, name, ctx.sr, rng, v.vel, pos)
+                return self.level * fade(y, ctx.sr, fade_out=.005)
             y = make(rng)
         y = y / max(float(np.max(np.abs(y))), 1e-9) * peak
         y = self.level * vel_gain(v.vel) * fade(y, ctx.sr, fade_out=0.005)
