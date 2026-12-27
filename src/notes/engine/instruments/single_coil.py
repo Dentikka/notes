@@ -105,6 +105,8 @@ class SingleCoilGuitar(Instrument):
     For a muted nickel note with explicit string, palm_span in seconds
     sets an independent physical gate and selects gate timing. The MIDI
     note length stays intact. A new pick or a hand stop still takes priority.
+    pick_return (0..1) models the hand approaching the next picked note in
+    a monophonic nickel part. Both strokes need explicit string numbers.
     In a track, sympathetic (0..3) enables resonance in unused strings.
     A note's damp_strings=(6, 5) for example stops the low E and A.
     """
@@ -134,6 +136,7 @@ class SingleCoilGuitar(Instrument):
     treble_sustain: float = 0.
     palm_timing: str = 'fret'
     sympathetic: float = 0.
+    pick_return: float = 0.
 
     @classmethod
     def nickel_neck(cls, **overrides):
@@ -155,6 +158,9 @@ class SingleCoilGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
+        object.__setattr__(self, 'pick_return', _control('pick_return', self.pick_return, 0., 1.))
+        if self.pick_return and (self.voicing != 'nickel' or not self.damp_replucks):
+            raise ValueError('pick_return requires a nickel guitar with damp_replucks enabled')
         if self.palm_timing not in ('fret', 'gate') or (self.palm_timing == 'gate' and self.voicing != 'nickel'):
             raise ValueError('palm_timing must be fret or, for nickel voicing, gate')
         object.__setattr__(self, 'treble_sustain', _control('treble_sustain', self.treble_sustain, 0., 1.))
@@ -197,6 +203,8 @@ class SingleCoilGuitar(Instrument):
         spec = super().to_spec()
         if not self.sympathetic:
             spec.pop('sympathetic')
+        if not self.pick_return:
+            spec.pop('pick_return')
         if self.palm_timing == 'fret':
             spec.pop('palm_timing')
         if self.treble_sustain == 0.:
