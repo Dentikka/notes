@@ -106,11 +106,12 @@ def _render_voices(
     if isinstance(instrument, (Piano, CoupledPiano)) and instrument.sympathetic:
         bank = StringBank(instrument, events, sustain_pedal, tempo, ctx, n, offset)
     dampers = {}
-    if sustain_pedal:
+    reopen = isinstance(instrument, Piano) and instrument.repeat_lift
+    if sustain_pedal or reopen:
         if not isinstance(instrument, (Piano, CoupledPiano)):
             raise ValueError('sustain_pedal requires Piano, VoicedPiano or CoupledPiano')
         horizon = max((instrument.release_time_for(dict(e.params)) for e in events), default=0.)
-        dampers = damper_motions(events, sustain_pedal, tempo, horizon)
+        dampers = damper_motions(events, sustain_pedal, tempo, horizon, reopen=reopen)
     cuts = _choke_cuts(choke.choke_groups(), events,
                        group_for=lambda event: choke.choke_group_for(event.pitch, dict(event.params)))
     hand_stops(instrument, events, cuts)

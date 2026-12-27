@@ -8,17 +8,20 @@ from dataclasses import replace
 import numpy as np
 
 
-def damper_motions(events, points, tempo, horizon):
+def damper_motions(events, points, tempo, horizon, *, reopen=False):
     """Build post-key motion for active notes on one track.
 
     At equal beats the new pedal state applies before key release. When
     the pedal comes off, a repeated key that is still held keeps that
     key's earlier vibrations alive. Use exact beats to group changes,
     then map each boundary separately through the tempo map.
+
+    When reopen is enabled, later presses also lift the damper without
+    a pedal. Only the remaining vibration can ring under the new stroke.
     """
-    if not any(depth for _, depth in points):
+    if not reopen and not any(depth for _, depth in points):
         return {}
-    axis, levels = zip(*points, strict=True)
+    axis, levels = zip(*points, strict=True) if points else ((), ())
     by_pitch = defaultdict(list)
     for i, e in enumerate(events):
         by_pitch[e.pitch].append((i, e))
@@ -41,9 +44,9 @@ def damper_motions(events, points, tempo, horizon):
                 if tempo.seconds(axis[k])-up >= horizon:
                     break
                 changes[axis[k]] = levels[k]
-            if not any(changes.values()):
+            if not reopen and not any(changes.values()):
                 continue
-            # Look up only key holds which overlap a pedal release.
+            # Only holds ending later than this release can affect its tail.
             k = bisect_right(ends, e.end)
             while k < len(holds):
                 start, end = holds[k]
@@ -51,8 +54,7 @@ def damper_motions(events, points, tempo, horizon):
                     break
                 start = max(start, e.end)
                 p = bisect_right(axis, start)
-                # With no pedal a later attack is a new independent stroke.
-                if (start == e.end and lift) or (p and levels[p-1]):
+                if reopen or (start == e.end and lift) or (p and levels[p-1]):
                     for at in list(changes):
                         if start <= at < end:
                             changes[at] = 1.
@@ -61,12 +63,23 @@ def damper_motions(events, points, tempo, horizon):
                         q = bisect_right(axis, end)
                         changes[end] = levels[q-1] if q else 0.
                 k += 1
+            if not any(changes.values()):
+                continue
             motion = []
             for beat, depth in sorted(changes.items()):
                 if not motion or motion[-1][1] != depth:
                     motion.append((tempo.seconds(beat)-up, depth))
             result[i] = tuple(motion)
     return result
+
+
+def _motion(motion):
+    if not motion:
+        motion = ((0., 0.),)
+    if (motion[0][0] != 0. or any(not np.isfinite(t) or not 0 <= v <= 1 for t, v in motion)
+            or any(t >= u for (t, _), (u, _) in zip(motion[:-1], motion[1:], strict=True))):
+        raise ValueError('damper motion must start at zero and increase, with lift in [0,1]')
+    return motion
 
 
 def release_curve(motion, pitch, sr, limit, release, felt):
@@ -76,11 +89,7 @@ def release_curve(motion, pitch, sr, limit, release, felt):
     points use isolated MAPS staccato attacks, not half-pedal recordings.
     The two losses describe a rapid contact and a smaller lingering tail.
     """
-    if not motion:
-        motion = ((0., 0.),)
-    if (motion[0][0] != 0. or any(not np.isfinite(t) or not 0 <= v <= 1 for t, v in motion)
-            or any(t >= u for (t, _), (u, _) in zip(motion[:-1], motion[1:], strict=True))):
-        raise ValueError('damper motion must start at zero and increase, with lift in [0,1]')
+    motion = _motion(motion)
     if felt:
         rate = np.interp(pitch, (25., 45., 60., 72., 86.), (38.19, 205.75, 355.83, 450., 450.))
         rate *= .18/release
@@ -88,6 +97,17 @@ def release_curve(motion, pitch, sr, limit, release, felt):
         stop = .012+65./(.1894*rate)
     else:
         delay, stop = 0., release
+    exposure = _exposure(motion, sr, limit, stop, delay)
+    if felt:
+        active = np.maximum(0., exposure-delay)
+        loss = rate*(active+.012*np.expm1(-active/.012))
+        return .8*10.**(-loss/20.)+.2*10.**(-loss*.1894/20.)
+    x = np.minimum(exposure/release, 1.)
+    return (np.exp(-5.*x)-np.exp(-5.))/(1.-np.exp(-5.))
+
+
+def _exposure(motion, sr, limit, stop, delay):
+    """Seconds in effective contact. Lifting a damper freezes accrued loss."""
     elapsed = 0.
     segments = []
     for i, (start, depth) in enumerate(motion):
@@ -105,12 +125,50 @@ def release_curve(motion, pitch, sr, limit, release, felt):
     for start, end, contact, before in segments:
         a, b = round(start*sr), round(end*sr)
         exposure[a:b] = before+contact*np.maximum(0., np.arange(a, b)/sr-start)
-    if felt:
-        active = np.maximum(0., exposure-delay)
-        loss = rate*(active+.012*np.expm1(-active/.012))
-        return .8*10.**(-loss/20.)+.2*10.**(-loss*.1894/20.)
-    x = np.minimum(exposure/release, 1.)
-    return (np.exp(-5.*x)-np.exp(-5.))/(1.-np.exp(-5.))
+    return exposure
+
+
+# Fitted to close-miked MAPS ST and NO exercises on damped keys.
+# Fast and slow loss (dB/s), slow amplitude, onset lag (ms), and the
+# changes to loss rate and slow share for the upper partials.
+_KEYS = (24., 35., 45., 56., 66., 76., 86.)
+_PROFILE = (
+    (35., 128.452, 231.799, 337.798, 387.815, 452.958, 502.837),
+    (10., 15.104, 24.868, 46.342, 20.766, 63.786, 52.348),
+    (.650, .650, .569, .319, .040, .092, .212),
+    (68.730, 72.957, 66.320, 60.046, 57.152, 48.005, 25.),
+    (-.066, .750, .480, .217, -.030, -.251, -.320),
+    (-.321, -.440, -.527, -.600, -.295, .153, .600),
+)
+
+
+def graded_curves(motion, pitch, sr, limit, release):
+    """Independent post-contact gains for the fundamental and overtone group."""
+    motion = _motion(motion)
+    fast, slow, share, lag, rate_change, mix_change = (np.interp(pitch, _KEYS, a) for a in _PROFILE)
+    scale = .18/release
+    delay = lag*.001*(1.-motion[0][1])**2
+    budget = .012+65./(min(fast, slow)*scale*min(1., 1.+rate_change))
+    active = np.maximum(0., _exposure(motion, sr, limit, budget, delay)-delay)
+    contact = scale*(active+.012*np.expm1(-active/.012))
+
+    def gains(time, mix):
+        return (1.-mix)*10.**(-fast*time/20.) + mix*10.**(-slow*time/20.)
+
+    return gains(contact, share), gains(contact*(1.+rate_change), np.clip(share*(1.+mix_change), .01, .85))
+
+
+def render_graded(render_key, v, ctx, rng, *, limit, release):
+    """Damp string modes but let the independently excited board decay naturally."""
+    low, high = graded_curves(v.damper_motion, v.pitch, ctx.sr, limit, release)
+    gate = ctx.samples(v.dur)
+    n = gate+len(low)
+    extended = replace(v, dur=n/ctx.sr, damper_motion=())
+    wave = render_key(extended, ctx, rng, damping=(gate, low, high))[:n].copy()
+    fade = min(len(low), ctx.samples(.01))
+    if fade:
+        wave[-fade:] *= np.linspace(1., 0., fade)
+    return wave
 
 
 def render_release(render_key, v, ctx, rng, *, limit, release, felt):

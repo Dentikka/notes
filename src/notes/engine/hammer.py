@@ -49,7 +49,18 @@ def _block_mode(n, sr, start, frequency, state, decay):
     return (origins[:, None]*offsets[None, :]).real.reshape(-1)[:n]
 
 
-def _block_ring(output, sr, start, release, modes, detune, strings, controls, prompt_loss=None, sustain=8.):
+def _damp(readout, number, first, damping):
+    """Apply the contact history at absolute sample indices in the voice."""
+    gate, low, high = damping
+    curve = low if number == 1 else high
+    i, j = max(0, gate-first), max(0, first-gate)
+    n = min(len(readout)-i, len(curve)-j)
+    if n > 0:
+        readout[i:i+n] *= curve[j:j+n]
+
+
+def _block_ring(output, sr, start, release, modes, detune, strings, controls, prompt_loss=None, sustain=8.,
+                damping=None, first=0):
     """Accumulate free, damped unisons after the unchanged contact head."""
     n = len(output)
     if not n:
@@ -80,6 +91,8 @@ def _block_ring(output, sr, start, release, modes, detune, strings, controls, pr
             readout *= prompt(times, prompt_loss[number-1], sustain)
         if controls is not None and number < controls.shape[1]:
             readout *= np.interp(absolute, controls[:, 0], controls[:, number])
+        if damping is not None:
+            _damp(readout, number, first, damping)
         output += readout*main
 
 
@@ -96,6 +109,7 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
                   ring_method: str = 'direct',
                   grand_key: float | None = None,
                   balanced: bool = False,
+                  _damping: tuple[int, np.ndarray, np.ndarray] | None = None,
                   _modal_state: dict | None = None,
                   _audit: dict[str, float] | None = None) -> np.ndarray:
     """Return bridge-velocity-like output following one felt hammer impact.
@@ -287,7 +301,7 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
     if ring_method == 'blocks':
         modes = zip(k.astype(int), omega, q, speed, bridge, t60, onset_lift, strict=True)
         _block_ring(y[count:], sr, count/sr-stop/rate, stop/rate, modes, detune, strings, controls,
-                    prompt_loss, sustain)
+                    prompt_loss, sustain, _damping, count)
         output = y*.11
         return output*compensation if compensation != 1. else output
     times = np.arange(count, n) / sr - stop / rate
@@ -317,6 +331,8 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
             readout *= prompt(times, prompt_loss[number-1], sustain)
         if controls is not None and number < controls.shape[1]:
             readout *= np.interp(stop/rate+times, controls[:, 0], controls[:, number])
+        if _damping is not None:
+            _damp(readout, number, count, _damping)
         y[count:] += readout * ringing * np.exp(-np.log(1000)*times/decay)
     output = y*0.11
     return output*compensation if compensation != 1. else output
