@@ -10,6 +10,7 @@ import numpy as np
 from notes.engine.articulation import _string_group, pitch_curve
 from notes.engine.base import Effect, Instrument, RenderContext, Voice
 from notes.engine.coil import OPEN, PICKUPS, STIFFNESS, mode_parameters
+from notes.engine.coil_palm import palm_voice
 from notes.engine.coil_response import CoilResponse
 from notes.engine.dsp import filt, vel_gain
 from notes.engine.effects.pedal import PedalDrive
@@ -79,7 +80,12 @@ class SingleCoilGuitar(Instrument):
     based on fret number and plain versus wound construction.
     response optionally varies each mode's two lifetimes independently
     and adjusts release colour with velocity on ringing notes.
-    The existing steel waveguide handles palm mutes. The summed pickup path
+    The steel waveguide handles palm mutes by default. palm_model='contact'
+    enables per-string, fret and harmonic losses on muted notes. The
+    dimensionless palm_pressure (.2 to 4, also per note) scales loss rates.
+    Explicit mute_decay replaces the predicted fundamental T60 before this
+    scaling. mute_loss_tilt raises upper losses and mute_rise softens attack.
+    The summed pickup path
     uses the same amplifier or PedalDrive and cabinet as ElectricGuitar.
     flatwound() sets up a bridge voice with a separate response for
     each string before clipping and a close-miked combo. Its DI level
@@ -106,6 +112,8 @@ class SingleCoilGuitar(Instrument):
     cabinet: str = 'greenback'
     damp_replucks: bool = True
     voicing: str = 'standard'
+    palm_model: str = 'waveguide'
+    palm_pressure: float = 1.
 
     @classmethod
     def flatwound(cls, **overrides):
@@ -120,6 +128,11 @@ class SingleCoilGuitar(Instrument):
                               damp_replucks=self.damp_replucks)
 
     def __post_init__(self):
+        if self.palm_model not in ('waveguide', 'contact'):
+            raise ValueError('palm_model must be waveguide or contact')
+        object.__setattr__(self, 'palm_pressure', _control('palm_pressure', self.palm_pressure, .2, 4.))
+        if self.palm_model == 'waveguide' and self.palm_pressure != 1.:
+            raise ValueError('palm_pressure requires the contact model')
         if self.voicing not in ('standard', 'flatwound'):
             raise ValueError('voicing must be standard or flatwound')
         if self.voicing == 'flatwound' and self.pickup != 'bridge':
@@ -145,6 +158,10 @@ class SingleCoilGuitar(Instrument):
 
     def to_spec(self):
         spec = super().to_spec()
+        if self.palm_model == 'waveguide':
+            spec.pop('palm_model')
+        if self.palm_pressure == 1.:
+            spec.pop('palm_pressure')
         if self.voicing == 'standard':
             spec.pop('voicing')
         if self.drive_stage is not None:
@@ -177,7 +194,11 @@ class SingleCoilGuitar(Instrument):
             pick = _control('pick_position', params['pick_position'], .01, .5)
         hardness = _control('pick_hardness', params.get('pick_hardness', self.pick_hardness), 0., 1.)
         contact = _control('contact', params.get('contact', self.contact), 0., 2.)
+        if 'palm_pressure' in params and (self.palm_model != 'contact' or not params.get('palm_mute', False)):
+            raise ValueError('palm_pressure requires a contact palm mute')
         if params.get('palm_mute', False):
+            if self.palm_model == 'contact':
+                return palm_voice(self, v, ctx, rng, i, scale, pick, hardness, contact)
             # Preserve the calibrated palm contact controls on the waveguide.
             pos = self.pickup_position or (.06, .17, .27)[pickup]
             pos = min(.94*scale, pos)
