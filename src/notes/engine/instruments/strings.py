@@ -494,9 +494,9 @@ class BassGuitar(Instrument):
     ``partial_t60_scales`` supplies optional positive waveguide modal lifetime
     multipliers, also per note. Empty retains the original source. These change
     losses, not the excitation controls or gate; realism requires separate checks.
-    ``pickup_position`` sets the effective readout distance from the bridge as a
-    fraction of this note's vibrating length, also per note. The default 0.2
-    preserves the original readout. It is not automatically scaled by fret.
+    In legacy mode ``pickup_position`` sets the effective readout distance
+    from the bridge as a fraction of this note's vibrating length, also per
+    note. The default 0.2 preserves the original readout.
     ``secondary_t60_scales`` overrides the first N modal lifetime factors for
     the second vibration alone. Remaining factors inherit partial_t60_scales.
     Optional technique selects finger, pick, mute, thumb slap ("thumb") or
@@ -504,7 +504,8 @@ class BassGuitar(Instrument):
     and longer sustain. The original source remains available as "legacy".
     A note can change technique without changing its pitch or velocity.
     In articulated modes pick_position is the nominal finger distance from
-    the bridge. Pickup, plucking distance and contact width follow fretting.
+    the bridge. Pickup, plucking distance and contact width are specified
+    relative to the open string and follow fretting.
     Per-note pick_position directly sets the contact point as a fraction of
     the open string, overriding the technique's usual location. Per-note
     clank scales the collision independently of string excitation.
