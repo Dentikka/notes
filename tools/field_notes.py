@@ -71,23 +71,31 @@ PROGRAM = {
 }
 
 
-def compress(buf, dest, sr):
+def compress(buf, dest, sr, *, bits=16):
+    """Encode and verify stereo FLAC. The 24-bit path uses left-aligned signed PCM."""
     command = [imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-y"]
+    if bits not in (16, 24):
+        raise ValueError("Expected 16 or 24 bit FLAC")
     if np.max(abs(buf)) >= 0.999:
         raise ValueError(f"Stem would clip: {dest}")
-    packed = np.rint(buf.T * 32768).astype("<i2").tobytes()
+    if bits == 16:
+        fmt, dtype, scale = "s16le", "<i2", 32768
+        packed = np.rint(buf.T * scale).astype(dtype).tobytes()
+    else:
+        fmt, dtype, scale = "s32le", "<i4", 2**31
+        packed = (np.rint(buf.T * 2**23) * 256).astype(dtype).tobytes()
     subprocess.run(
-        [*command, "-f", "s16le", "-ar", str(sr), "-ac", "2", "-i", "pipe:0", "-compression_level", "5", str(dest)],
+        [*command, "-f", fmt, "-ar", str(sr), "-ac", "2", "-i", "pipe:0", "-compression_level", "5", str(dest)],
         check=True,
         input=packed,
     )
-    dec = subprocess.check_output([*command, "-i", str(dest), "-f", "s16le", "pipe:1"])
+    dec = subprocess.check_output([*command, "-i", str(dest), "-f", fmt, "pipe:1"])
     if packed != dec:
         raise ValueError(f"FLAC verification failed for {dest}")
-    return np.frombuffer(dec, "<i2").reshape(-1, 2).T / 32768
+    return np.frombuffer(dec, dtype).reshape(-1, 2).T / scale
 
 
-def render(root, dest, name):
+def render(root, dest, name, *, bits=16):
     """Align the isolated inserts and effects returns with a master that did not need limiting."""
     dest.mkdir(parents=True, exist_ok=True)
     meta = json.loads((root / (name + ".meta.json")).read_text(encoding="utf-8"))
@@ -152,18 +160,20 @@ def render(root, dest, name):
         if not key.isidentifier():
             raise ValueError("Invalid instrument key")
         buf *= gain
-        joined += compress(buf, dest / (key + ".flac"), sr)
+        joined += compress(buf, dest / (key + ".flac"), sr, bits=bits)
         cuts = np.linspace(0, buf.shape[1], 401, dtype=int)[:-1]
         peaks = np.maximum.reduceat(np.max(abs(buf), axis=0), cuts)
         shape = np.rint(255 * np.sqrt(peaks / max(1e-8, peaks.max()))).astype(int).tolist()
         report["parts"][key] = dict(levels=levels(buf), peaks=shape)
-    report["peak_error_16bit"] = float(abs(y - joined).max())
-    if report["peak_error_16bit"] > 0.00007:
+    error_key = f"peak_error_{bits}bit"
+    report[error_key] = float(abs(y - joined).max())
+    tolerance = 0.00007 if bits == 16 else report["peak_error_float"] + len(stems) * 2.0 ** (-24) + 1.0e-12
+    if report[error_key] > tolerance:
         raise ValueError("FLAC sum outside tolerance")
     (dest / "levels.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
     for key, part in report["parts"].items():
         part["data"] = base64.b64encode((dest / (key + ".flac")).read_bytes()).decode("ascii")
-    print(name, report["peak_4x"], report["peak_error_16bit"], report["levels"], flush=True)
+    print(name, report["peak_4x"], report[error_key], report["levels"], flush=True)
     return report
 
 
@@ -171,9 +181,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("solo", type=Path)
+    parser.add_argument("--bits", type=int, choices=(16, 24), default=16)
     args = parser.parse_args()
     pieces = [
-        render(args.solo if name == "balanced" else args.folder / name, args.folder / "parts" / name, name)
+        render(
+            args.solo if name == "balanced" else args.folder / name, args.folder / "parts" / name, name, bits=args.bits
+        )
         for name in PROGRAM
     ]
     html = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
