@@ -16,6 +16,7 @@ from notes.engine.registry import register_instrument
 from notes.engine.steel import modes
 from notes.engine.steel_link import LinkedPluck
 from notes.engine.steel_motion import adjust_losses, finite_pluck, pitch_offset
+from notes.engine.steel_voice import voicing
 
 
 def _check(name, x, low, high):
@@ -103,6 +104,12 @@ class SteelGuitar(Instrument):
     tension: float = 0.
     loss_amount: float = 0.
     linked_stops: bool = False
+    body_model: str = 'standard'
+
+    @classmethod
+    def concert(cls, **overrides):
+        """Responsive steel with register-dependent radiation and late decay."""
+        return cls.responsive(**{'body_model': 'concert', **overrides})
 
     @classmethod
     def responsive(cls, **overrides):
@@ -113,6 +120,8 @@ class SteelGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
+        if self.body_model not in ('standard', 'concert'):
+            raise ValueError('body_model must be standard or concert')
         if not isinstance(self.linked_stops, bool):
             raise ValueError('linked_stops must be boolean')
         if self.linked_stops and not self.damp_replucks:
@@ -136,6 +145,8 @@ class SteelGuitar(Instrument):
 
     def to_spec(self):
         spec = super().to_spec()
+        if self.body_model == 'standard':
+            spec.pop('body_model')
         if not self.linked_stops:
             spec.pop('linked_stops')
         if self.pluck_model == 'legacy':
@@ -236,6 +247,16 @@ class SteelGuitar(Instrument):
         else:
             rate = rate*variation/self.sustain
             rate *= touch
+        concert = self.body_model == 'concert'
+        if concert:
+            body, loss, burst, late = voicing(h, string-1, fret, v.freq, v.vel)
+            db += body
+            rate = np.maximum(2.6/self.sustain, rate+loss/self.sustain)
+            # The late vibration can outlast the first, but never grow.
+            late = np.clip(late/self.sustain, -6./self.sustain, rate-1.6/self.sustain)
+            tail = np.maximum(0., t-.52)
+            tail += .04*np.expm1(-tail/.04)
+            front = np.exp(-t/.15)-np.exp(-.055/.15)
         gain = np.copysign(10.**(db/20.), comb)
         fast = np.exp(-t/.16)-np.exp(-.055/.16)
         y = np.zeros(n)
@@ -267,7 +288,10 @@ class SteelGuitar(Instrument):
                 if self.polarization:
                     wave += self.polarization*np.cos(w*delta*clock+cross)*np.exp(-np.log(1000.)/76.*rate[k]*t)
                 wave *= np.clip((.47-f*ratio/sr)/.07, 0., 1.)
-            y += gain[k]*wave*np.exp(np.log(10.)/20.*(.055*rate[k]+lift[k]*fast))
+            envelope = .055*rate[k]+lift[k]*fast
+            if concert and k < 29:
+                envelope += burst[k]*front+late[k]*tail
+            y += gain[k]*wave*np.exp(np.log(10.)/20.*envelope)
         if legato:
             if incoming is not None:
                 incoming.arrive(y, sr, v.vel)
