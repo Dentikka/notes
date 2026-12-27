@@ -17,7 +17,7 @@ from notes.engine.bow_phrase import (
     vibrato_profile,
 )
 from notes.engine.dsp import adsr, biquad, filt, vel_gain
-from notes.engine.hammer import _radiation_loss_scale
+from notes.engine.hammer import _radiation_loss_scale, _upper_controls
 from notes.engine.piano_impact import _impact_controls, impact_duration, piano_impact
 from notes.engine.registry import register_instrument
 
@@ -96,6 +96,22 @@ def _body_equalize(wave: np.ndarray, sr: int, bands: tuple[tuple[float, float, f
     return wave
 
 
+def _piano_scale(rows):
+    if not isinstance(rows, (list, tuple)) or len(rows) > 128:
+        raise ValueError("string_scale requires at most 128 rows")
+    points = []
+    for row in rows:
+        if (not isinstance(row, (list, tuple)) or len(row) != 4
+                or any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in row)):
+            raise ValueError("string_scale expects (MIDI key, stiffness, upper_db, upper_loss)")
+        pitch, stiffness, db, loss = row
+        if not 0 <= pitch <= 127 or (points and pitch <= points[-1][0]) or not 1e-8 <= stiffness <= .05:
+            raise ValueError("string_scale needs increasing MIDI keys and stiffness in [1e-8, .05]")
+        _upper_controls(db, loss)
+        points.append(tuple(map(float, row)))
+    return tuple(points)
+
+
 @register_instrument("piano")
 @dataclass(frozen=True, kw_only=True)
 class Piano(Instrument):
@@ -135,6 +151,11 @@ class Piano(Instrument):
     it preserves relative partials and does not identify physical radiation.
     radiation_loss_scale independently scales extra frequency-dependent damping
     in hammer_damped, including during contact; one preserves the old losses.
+    Optional string_scale rows (MIDI key, stiffness B, upper_db, upper_loss)
+    specify the hammer_damped register response. Interpolate log stiffness,
+    readout dB and radiation loss multiplier in key number, clamping the
+    endpoints. Upper controls fade in at 2.8 to 4.2 kHz, sparing the fundamental.
+    Per-note stiffness still wins over the table.
     Optional impact_gain adds a designed nonharmonic modal impact after string
     damping. It is not measured action noise or a coupled soundboard model.
     impact_decay is T60 at 200 Hz; color, velocity power and delay are independent.
@@ -160,6 +181,7 @@ class Piano(Instrument):
     contact_oversample: int = 1
     radiation_compensation: float = 0.0
     radiation_loss_scale: float = 1.0
+    string_scale: tuple[tuple[float, float, float, float], ...] = ()
     impact_gain: float = 0.0
     impact_decay: float = .18
     impact_color: float = .5
@@ -171,6 +193,9 @@ class Piano(Instrument):
         object.__setattr__(self, 'unison_strings', _unison_strings(self.unison_strings))
         object.__setattr__(self, 'hammer_speed_points', _hammer_speed_points(self.hammer_speed_points))
         object.__setattr__(self, 'radiation_loss_scale', _radiation_loss_scale(self.radiation_loss_scale))
+        object.__setattr__(self, 'string_scale', _piano_scale(self.string_scale))
+        if self.string_scale and self.model != "hammer_damped":
+            raise ValueError("string_scale requires hammer_damped piano")
         if self.model not in ("legacy", "soundboard", "hammer", "hammer_damped"):
             raise ValueError("model must be legacy, soundboard, hammer or hammer_damped")
         if self.partial_gain_points and self.model not in ('hammer', 'hammer_damped'):
@@ -200,6 +225,19 @@ class Piano(Instrument):
             value = getattr(self, name)
             if not np.isfinite(value) or value < 0:
                 raise ValueError(f"{name} must be finite and nonnegative")
+
+    def string_response(self, pitch: float) -> tuple[float, float, float]:
+        """Effective stiffness, upper readout in dB and upper radiation loss."""
+        if not np.isfinite(pitch):
+            raise ValueError('string response requires finite pitch')
+        if not self.string_scale:
+            return self.stiffness, 0., 1.
+        keys, stiffness, db, loss = np.asarray(self.string_scale).T
+        index = int(np.searchsorted(keys, pitch))
+        if index in (0, len(keys)) or keys[index] == pitch:
+            return self.string_scale[min(index, len(keys)-1)][1:]
+        return (float(np.exp(np.interp(pitch, keys, np.log(stiffness)))),
+                float(np.interp(pitch, keys, db)), float(np.interp(pitch, keys, loss)))
 
     def release_time(self) -> float:
         tail = max(self.release, self.sustain)
@@ -275,7 +313,7 @@ class Piano(Instrument):
             pedal = self._free_ring(v)
             tail = max(self.release, self.sustain) if pedal else self.release
             n = ctx.samples(v.dur + tail)
-            stiffness = self.stiffness
+            stiffness, upper_db, upper_loss = self.string_response(v.pitch)
             if "stiffness" in v.params:
                 try:
                     stiffness = float(v.params["stiffness"])
@@ -299,6 +337,10 @@ class Piano(Instrument):
                 readout_options['radiation_compensation'] = compensation
             if loss_scale != 1:
                 readout_options['radiation_loss_scale'] = loss_scale
+            if upper_db:
+                readout_options['upper_db'] = upper_db
+            if upper_loss != 1.:
+                readout_options['upper_loss'] = upper_loss
             y = struck_string(v.freq, n, ctx.sr, v.vel, brightness=self.brightness,
                               stiffness=stiffness, sustain=self.sustain, detune=self.detune,
                               radiation=self.model == "hammer_damped", attack_presence=self.attack_presence,

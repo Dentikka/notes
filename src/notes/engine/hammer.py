@@ -21,6 +21,18 @@ def _radiation_loss_scale(value: object) -> float:
     return scale
 
 
+def _upper_controls(db, loss):
+    for name, value, low, high in [('upper_db', db, -18., 18.), ('upper_loss', loss, 0., 4.)]:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+            raise ValueError(f'{name} must be finite and in [{low}, {high}]')
+
+
+def _upper_weight(frequencies, k):
+    """Smooth transition in absolute Hz, retaining the fundamental."""
+    t = np.clip((frequencies-2800.)/1400., 0., 1.)
+    return np.where(k > 1, t*t*(3.-2.*t), 0.)
+
+
 def struck_string(freq: float, n: int, sr: int, velocity: float, *,
                   brightness: float = 0.65, stiffness: float = 0.00012,
                   sustain: float = 8.0, detune: float = 1.4, radiation: bool = False,
@@ -30,6 +42,7 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
                   felt_stiffness_scale: float = 1.0, contact_oversample: int = 1,
                   radiation_compensation: float = 0.0,
                   radiation_loss_scale: float = 1.0,
+                  upper_db: float = 0., upper_loss: float = 1.,
                   _audit: dict[str, float] | None = None) -> np.ndarray:
     """Return bridge-velocity-like output following one felt hammer impact.
 
@@ -52,6 +65,9 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
     positive damping, during both contact and free ringing. Zero removes only
     that extra loss, preserving intrinsic sustain losses and the radiation tap;
     one retains the accepted behavior. This is not a soundboard identification.
+    upper_db and upper_loss affect modes above 2.8 kHz, fully from 4.2 kHz,
+    excluding the fundamental. Gain affects the modal readout only. Loss
+    multiplies the extra damping, never the intrinsic decay of the string.
     """
     if not np.isfinite(hammer_mass_scale) or not 0.25 <= hammer_mass_scale <= 4:
         raise ValueError("hammer_mass_scale must be between 0.25 and 4")
@@ -65,6 +81,9 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
     if radiation_compensation and not radiation:
         raise ValueError('radiation_compensation requires radiation=True')
     radiation_loss_scale = _radiation_loss_scale(radiation_loss_scale)
+    _upper_controls(upper_db, upper_loss)
+    if not radiation and (upper_db or upper_loss != 1.):
+        raise ValueError('upper controls require radiation=True')
     if radiation_loss_scale != 1 and not radiation:
         raise ValueError('radiation_loss_scale requires radiation=True')
     if hammer_speed is not None:
@@ -102,6 +121,13 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
     # Blend a displacement-like modal readout above A2; A2 and below remain identical.
     register = float(np.clip(np.log2(freq / 110) / 2.6, 0, 1)) if radiation else 0.0
     bridge *= k ** (-1.2 * register)
+    if upper_db or upper_loss != 1.:
+        upper_weight = _upper_weight(frequencies, k)
+    # Keep compensation referenced to the original tap so it cannot
+    # undo an intentional change in the upper partials' readout gain.
+    unshaped = bridge
+    if upper_db:
+        bridge = bridge*10**(upper_weight*upper_db/20.)
     # A bounded onset-only lift; the accepted long-term spectral balance is unchanged.
     upper = float(np.clip(np.log2(freq / 261.625565) / 1.333333, 0, 1))
     onset_lift = 0.4 * attack_presence * upper * (1 - 1 / k)
@@ -118,7 +144,10 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
     c, s = np.cos(omega * dt), np.sin(omega * dt)
     t60 = sustain * (220 / freq) ** 0.28 / (1 + 0.045 * (k - 1) ** 1.2)
     # Frequency-dependent loss is additional to the original per-mode decay.
-    t60 /= 1 + radiation_loss_scale * register * (frequencies / 1400) ** 1.2
+    extra = radiation_loss_scale * register * (frequencies / 1400) ** 1.2
+    if upper_loss != 1.:
+        extra *= 1.+(upper_loss-1.)*upper_weight
+    t60 /= 1 + extra
     damping = np.exp(-np.log(1000) * dt / t60)
     contact_samples = min(n * factor, int(0.025 * rate))
     contact = np.zeros(contact_samples)
@@ -153,7 +182,7 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
     if (radiation_compensation or _audit is not None) and register:
         state_power = speed*speed+(omega*q)**2
         original_power = float(np.sum(np.sin(np.pi*k*.965)**2*state_power))
-        filtered_power = float(np.sum(bridge*bridge*state_power))
+        filtered_power = float(np.sum(unshaped*unshaped*state_power))
         if filtered_power > np.finfo(float).tiny:
             unit_compensation = np.sqrt(original_power/filtered_power)
             compensation = unit_compensation**radiation_compensation
