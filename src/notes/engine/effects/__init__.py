@@ -1,6 +1,7 @@
 """Built-in effects; importing this package registers them."""
 
 from notes.engine.effects.body import Body
+from notes.engine.effects.classical_pair import ClassicalPair
 from notes.engine.effects.dynamics import Compressor
 from notes.engine.effects.fader import Fader
 from notes.engine.effects.pedal import PedalDrive
@@ -10,4 +11,4 @@ from notes.engine.effects.spectral_guide import SpectralGuide
 from notes.engine.effects.tone import EQ, Cabinet, Drive, Filter, GuitarAmp
 
 __all__ = ["EQ", "Body", "Cabinet", "Chorus", "Compressor", "Delay", "Drive", "Fader", "Filter", "GuitarAmp",
-           "PedalDrive", "Reverb", "Room", "SpectralGuide"]
+           "ClassicalPair", "PedalDrive", "Reverb", "Room", "SpectralGuide"]

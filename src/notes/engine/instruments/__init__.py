@@ -1,6 +1,7 @@
 """Built-in instruments; importing this package registers them."""
 
 from notes.engine.instruments.acoustic import AcousticGuitar, NylonGuitar
+from notes.engine.instruments.classical import ClassicalGuitar
 from notes.engine.instruments.coupled_piano import CoupledPiano
 from notes.engine.instruments.drums import DrumKit
 from notes.engine.instruments.fm import FM, Bell, EPiano
@@ -24,6 +25,7 @@ __all__ = [
     "NylonGuitar",
     "Bass",
     "BassGuitar",
+    "ClassicalGuitar",
     "Bell",
     "BowedString",
     "Cello",
