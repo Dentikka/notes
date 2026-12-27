@@ -18,7 +18,7 @@ from notes import BassGuitar
 from notes.ears import MertEar
 from notes.engine import RenderContext, Voice, read_wav
 from notes.engine.bass import OPEN, STYLES
-from scipy.signal import butter, sosfiltfilt, stft, welch
+from scipy.signal import butter, sosfilt, sosfiltfilt, stft, welch
 
 SR = 44100
 SPAN = round(1.35*SR)
@@ -77,8 +77,8 @@ def render(case, variant, frequency, seed):
         slap = mode in ('thumb', 'pop')
         bass = BassGuitar(brightness=.8 if slap or mode == 'pick' else .4, clank=1. if slap else .3)
         params['palm_mute'] = mode == 'mute'
-    elif variant in ('common', 'articulated', 'neck_strike', 'round'):
-        bass = BassGuitar.articulated()
+    elif variant in ('common', 'articulated', 'neck_strike', 'round', 'studio'):
+        bass = BassGuitar.studio() if variant == 'studio' else BassGuitar.articulated()
         params['technique'] = 'finger' if variant == 'common' else mode
         if variant == 'neck_strike' and mode == 'thumb':
             params['pick_position'] = bass.pick_position*2.98
@@ -173,6 +173,61 @@ def locate(case, *, retry_onset=False):
     return x, start, hz, None
 
 
+def impact(y, frequency):
+    """Early and late levels, ten harmonics, and time of the high-frequency peak."""
+    y = normalized(y)
+    high = sosfilt(butter(3, (2750., 8000.), fs=SR, btype='bandpass', output='sos'), y[:round(.082*SR)])
+    window = np.ones(round(.003*SR))
+    peak_ms = float(np.argmax(np.convolve(high**2, window, mode='same')[:round(.07*SR)])*1000./SR)
+    return signature(y, frequency), peak_ms
+
+
+def compare_studio(cases, seed=919, *, retry_onset=False):
+    """Identify isolated gestures given the fret and string, without the label.
+
+    The competing takes share nominal pitch, velocity and random seed. Cache
+    only analysis vectors. Each distinct key has exactly five candidates per
+    instrument, independent of manifest order or which recordings were present.
+    """
+    cache = {}
+    seen = set()
+    rows = []
+    for case in cases:
+        row = {k: case[k] for k in ('mode', 'string', 'fret', 'pitch', 'bass', 'split')}
+        if case['sha256'] in seen:
+            raise ValueError('duplicate reference')
+        seen.add(case['sha256'])
+        rows.append(row)
+        x, start, hz, earlier = locate(case, retry_onset=retry_onset)
+        row.update(onset=start/SR, hz=hz, retried=earlier is not None)
+        if hz is None:
+            row['rejected'] = 'short window' if len(x) != SPAN else 'pitch unsupported'
+            continue
+        target, peak = impact(x, hz)
+        row.update(signature=target.tolist(), peak_ms=peak)
+        key = case['string'], case['fret']
+        prior = 440.*2**((case['pitch']-69)/12)
+        for name in ('articulated', 'studio'):
+            if (key, name) not in cache:
+                noise = seed + 25*key[0] + key[1]
+                cache[key, name] = {
+                    mode: impact(render(dict(case, mode=mode), name, prior, noise), prior)
+                    for mode in STYLES
+                }
+            bank = cache[key, name]
+            distances = {mode: float(abs(target-vector).mean()) for mode, (vector, _) in bank.items()}
+            predicted = min(distances, key=distances.get)
+            vector, timing = bank[case['mode']]
+            delta = vector-target
+            row[name] = dict(predicted=predicted, distances_db=distances, delta_db=delta.tolist(),
+                             peak_delta_ms=timing-peak, attack_db=float(abs(delta[:6]).mean()),
+                             harmonics_db=float(abs(delta[10:]).mean()), tail_db=float(abs(delta[9])),
+                             error_db=float(abs(delta).mean()))
+        if len(rows) % 50 == 0:
+            print(len(rows), case['member'], flush=True)
+    return dict(seed=seed, notes=rows)
+
+
 def audit(cases, output, ear=None, *, seed=271, controls=False, retry_onset=False):
     rows, seen = [], set()
     for case in cases:
@@ -221,10 +276,18 @@ if __name__ == '__main__':
     parser.add_argument('manifest', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--seed', type=int, default=271)
+    parser.add_argument('--compare-studio', action='store_true',
+                        help='compare studio and articulated at nominal pitch and infer playing technique')
     parser.add_argument('--checkpoint', type=Path)
     parser.add_argument('--controls', action='store_true', help='also test a neck-side slap and a darker Warwick DI')
     parser.add_argument('--retry-onset', action='store_true', help='retry at 30%% only after a failed pitch check')
     args = parser.parse_args()
+    if args.compare_studio:
+        if args.checkpoint or args.controls:
+            parser.error('--compare-studio is a nominal-pitch descriptor audit without checkpoint or controls')
+        result = compare_studio(json.loads(args.manifest.read_text()), args.seed, retry_onset=args.retry_onset)
+        args.output.write_text(json.dumps(result, indent=2, allow_nan=False)+'\n')
+        raise SystemExit
     ear = None
     if args.checkpoint:
         import torch
