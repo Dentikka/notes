@@ -22,6 +22,7 @@ from notes.ears.mert import MertEar
 from notes.ears.modal_pluck_fit import ModalPluckGeometryFit, ModalPluckObservation, ModalPluckTrial, fit_modal_pluck
 from notes.ears.note_onset import OnsetCheck, check_note_onset
 from notes.ears.note_profile import PartialDecay, harmonic_shape_distance, infer_expression_points, partial_decays
+from notes.ears.nylon_touch import NylonTouch, nylon_touch
 from notes.ears.partial_envelopes import PartialEnvelopes, PartialGainFit, fit_partial_gains, partial_envelopes
 from notes.ears.percussion import BandPeakTrajectory, band_peak_trajectory, compare_peak_trajectories
 from notes.ears.pick_gesture import PickGesture, pick_gesture
@@ -48,6 +49,8 @@ __all__ = [
     "TEMPLATES",
     "VOCABULARY",
     "Comparison",
+    "NylonTouch",
+    "nylon_touch",
     "DriveResponse",
     "drive_response",
     "ChordBalance",
