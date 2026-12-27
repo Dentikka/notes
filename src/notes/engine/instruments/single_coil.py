@@ -13,6 +13,7 @@ from notes.engine.coil import OPEN, PICKUPS, STIFFNESS, mode_parameters
 from notes.engine.coil_response import CoilResponse
 from notes.engine.dsp import filt, vel_gain
 from notes.engine.effects.pedal import PedalDrive
+from notes.engine.flatwound import flatwound_load
 from notes.engine.instruments.strings import ElectricGuitar, _gate, _pick_click, fret_scale
 from notes.engine.registry import register_instrument
 
@@ -80,6 +81,9 @@ class SingleCoilGuitar(Instrument):
     and adjusts release colour with velocity on ringing notes.
     The existing steel waveguide handles palm mutes. The summed pickup path
     uses the same amplifier or PedalDrive and cabinet as ElectricGuitar.
+    flatwound() sets up a bridge voice with a separate response for
+    each string before clipping and a close-miked combo. Its DI level
+    follows the calibration recordings and is lower than the base voice.
     """
     pickup: str = 'bridge'
     pickup_position: float | None = None
@@ -101,6 +105,14 @@ class SingleCoilGuitar(Instrument):
     tone: float = .5
     cabinet: str = 'greenback'
     damp_replucks: bool = True
+    voicing: str = 'standard'
+
+    @classmethod
+    def flatwound(cls, **overrides):
+        """Effective bridge sound for chord work. Set amplified=False for DI."""
+        options = dict(voicing='flatwound', response=CoilResponse.preset('egfx'),
+                       fret_damping=1., pickup='bridge', cabinet='combo')
+        return cls(**{**options, **overrides})
 
     def _chain(self) -> ElectricGuitar:
         return ElectricGuitar(pickup=self.pickup, amplified=self.amplified, drive_stage=self.drive_stage,
@@ -108,6 +120,10 @@ class SingleCoilGuitar(Instrument):
                               damp_replucks=self.damp_replucks)
 
     def __post_init__(self):
+        if self.voicing not in ('standard', 'flatwound'):
+            raise ValueError('voicing must be standard or flatwound')
+        if self.voicing == 'flatwound' and self.pickup != 'bridge':
+            raise ValueError('flatwound voicing requires bridge pickup')
         if not isinstance(self.amplified, bool):
             raise ValueError('amplified must be boolean')
         object.__setattr__(self, 'drive_stage', self._chain().drive_stage)
@@ -129,6 +145,8 @@ class SingleCoilGuitar(Instrument):
 
     def to_spec(self):
         spec = super().to_spec()
+        if self.voicing == 'standard':
+            spec.pop('voicing')
         if self.drive_stage is not None:
             spec['drive_stage'] = self.drive_stage.to_spec()
         if self.response is not None:
@@ -167,7 +185,8 @@ class SingleCoilGuitar(Instrument):
             muted = ElectricGuitar(amplified=False, pickup=self.pickup, pickup_width=width, pickup_position=pos,
                                    fretting=True, level=self.level, release=self.release,
                                    pick_position=pick or .15, brightness=hardness)
-            return muted.voice(v, ctx, rng)
+            y = muted.voice(v, ctx, rng)
+            return flatwound_load(y, i, ctx.sr) if self.voicing == 'flatwound' else y
         if any(key in params for key in ('mute_loss_tilt', 'mute_rise', 'mute_decay', 'mute_brightness')):
             raise ValueError('mute controls require palm_mute=True')
         legato = bool(params.get('legato', False))
@@ -252,4 +271,6 @@ class SingleCoilGuitar(Instrument):
                 scrape = filt(rng.normal(size=count), 'highpass', 1700., ctx.sr, .65)
                 strength = .68 if i < 4 else .35
                 y[:count] += self.pick_noise*strength*scrape*np.exp(-t[:count]/.008)
+        if self.voicing == 'flatwound':
+            y = flatwound_load(y, i, ctx.sr)
         return self.level*vel_gain(v.vel)*y*_gate(gate, n, ctx.sr, self.release)

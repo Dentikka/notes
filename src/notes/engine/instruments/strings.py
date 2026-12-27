@@ -181,8 +181,8 @@ class ElectricGuitar(Instrument):
     amp and cabinet.
 
     `drive` 0 is clean and 1 heavy distortion; `tone` darkens (0) or brightens (1) the amp and
-    cabinet; `cabinet` is the `Cabinet` model ('greenback' impulse response or the smoother
-    'filters'); `pickup` is 'neck' (round), 'middle' or 'bridge' (bright, nasal); `pick_noise`
+    cabinet; `cabinet` is the `Cabinet` model ('greenback', the smoother 'filters' or the
+    close-miked 'combo'); `pickup` is 'neck', 'middle' or 'bridge'; `pick_noise`
     is the level of the pick's click. The string: `sustain` is the T60 (s) of the fundamental
     at A3 (longer below, shorter above), `treble_decay` the T60 of partials near 4 kHz,
     `brightness` the hardness of the pick, `pick_position` where it strikes (fraction of the
