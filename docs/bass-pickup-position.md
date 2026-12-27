@@ -1,5 +1,45 @@
 # Bass pickup readout position
 
+## Articulated bass
+
+Use `BassGuitar.articulated()` for a four-string direct signal with two sensing
+points. The preset enables fret tracking and stops the previous note on the
+same explicitly assigned string. The other strings continue ringing.
+
+```python
+from notes import BassGuitar, Note, Song, Track, cat
+
+bass = Track("bass", BassGuitar.articulated())
+phrase = cat(
+    Note(33, .75, .8).param(string=3, technique="finger"),
+    Note(33, .75, .8).param(string=3, technique="pick"),
+    Note(33, .5, .6).param(string=3, technique="mute"),
+    Note(33, .5, .8).param(string=4, technique="thumb"),
+    Note(45, .5, .7).param(string=2, technique="pop", clank=.23),
+    Note(43, 1., .6).param(string=2, technique="finger", legato=True),
+)
+song = Song(bass(phrase), bpm=106, seed=271)
+```
+
+Strings 1 through 4 are G, D, A and E. An assigned note must lie within
+frets 0–24. The source infers the lowest available fret without an explicit
+string, but only explicit assignments trigger damping on repeated plucks.
+The preset's `pickup_position` is the sensing midpoint relative to open
+length. The sensing apertures and their separation scale with the fret.
+Constructor `pick_position` is a nominal distance modified by the gesture.
+A note's `pick_position` overrides that gesture distance directly, measured
+from the bridge in open-string lengths. It must lie on the vibrating part.
+
+The `mute` gesture and `palm_mute=True` use the same faster modal losses.
+`thumb` represents a downward slap and `pop` a pulled string striking
+the frets. The timing of the rebound depends on the note's period.
+Per-note `clank` ranges from 0 to 2. `legato=True` omits fret impacts and
+the pitch kick. These gestures are procedural approximations. The JSON
+score stores the technique and string choices. MIDI carries the notes and
+velocities. See [Turnaround](../examples/turnaround.py) for a longer example.
+
+## Legacy bass
+
 `BassGuitar(pickup_position=.17)` changes the effective sensing point as a fraction
 of this note's vibrating string length from the bridge. The default `.2` retains
 the original integer-delay comb readout and its fundamental normalization.

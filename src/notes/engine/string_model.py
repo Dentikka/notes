@@ -176,11 +176,19 @@ def _pluck(length: int, sr: int, pick: float, hardness: float, noise: float, rng
     return y / max(float(np.max(np.abs(y))), 1e-9)
 
 
-def _shape_excitation(burst: np.ndarray, gains: tuple[float, ...]) -> np.ndarray:
+def _shape_excitation(burst: np.ndarray, gains: tuple[float, ...], *,
+                      contact_width: float = 0., contact_edge: float = 0.) -> np.ndarray:
     count = min(len(gains), len(burst)//2)
-    if not count or all(gain == 1 for gain in gains[:count]):
+    rounded = contact_width > 0 and contact_edge < 1
+    if not rounded and (not count or all(gain == 1 for gain in gains[:count])):
         return burst
     spectrum = np.fft.rfft(burst)
+    if rounded:
+        # A Gaussian contact patch along a sinusoidal string mode. Preserve
+        # DC and let a fraction of the sharp edge bypass the spatial average.
+        index = np.arange(len(spectrum))
+        window = np.exp(-.5*(np.pi*contact_width*index)**2)
+        spectrum *= contact_edge+(1.-contact_edge)*window
     spectrum[1:count+1] *= gains[:count]
     return np.fft.irfft(spectrum, n=len(burst))
 
@@ -208,6 +216,8 @@ def steel_string(
     partial_pitch_cents: tuple[float, ...] = (),
     secondary_t60_scales: tuple[float, ...] = (),
     loss_tilt: float = 0.,
+    contact_width: float = 0.,
+    contact_edge: float = 0.,
 ) -> np.ndarray:
     """n samples of a string plucked at fraction `pick` of its length from the bridge.
 
@@ -235,6 +245,9 @@ def steel_string(
     No peak renormalization follows the shaping. Dispersion/fractional delays
     mean these are excitation-bin controls, not exact resonant-partial gains.
     Empty or unity controls retain the original samples and RNG stream exactly.
+    ``contact_width`` is a Gaussian contact standard deviation as a fraction
+    of the vibrating length. ``contact_edge`` bypasses this smoothing for part
+    of the excitation. Both are in [0,1]. Zero width preserves the original.
 
     ``pluck_sampling="spectral"`` evaluates a finite Fourier series at a continuous
     pick coordinate, avoiding integer-grid notches and jumps as the position moves.
@@ -260,6 +273,9 @@ def steel_string(
     Mode crossing/Nyquist violations are rejected; omitted/unavailable modes
     are unchanged. Empty/zero offsets retain the decay-only path exactly.
     """
+    for key, value in (('contact_width', contact_width), ('contact_edge', contact_edge)):
+        if isinstance(value, bool) or not isinstance(value, (float, int)) or not 0 <= value <= 1:
+            raise ValueError(f'{key} must be in [0, 1]')
     if isinstance(loss_tilt, bool) or not isinstance(loss_tilt, (float, int)) or not 0 <= loss_tilt <= .95:
         raise ValueError('loss_tilt must be in [0, .95]')
     if excitation not in ("velocity", "displacement"):
@@ -287,7 +303,7 @@ def steel_string(
         length, b, a = _loop(f0, sr, decay, decay_high, stiffness, dispersion_fit, loss_tilt)
         burst = (_pluck(length, sr, pick, hardness, noise, rng, excitation) if pluck_sampling == "grid"
                  else _pluck(length, sr, pick, hardness, noise, rng, excitation, sampling=pluck_sampling))
-        burst = _shape_excitation(burst, gains)
+        burst = _shape_excitation(burst, gains, contact_width=contact_width, contact_edge=contact_edge)
         impulse[:] = 0.0
         impulse[: min(length, n)] = burst[: min(length, n)]
         wave = feedback_delay(impulse, length, 1.0, b, a)

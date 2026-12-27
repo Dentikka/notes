@@ -11,6 +11,8 @@ import numpy as np
 
 from notes.engine.articulation import _partial_gains, _string_group, pitch_curve, variable_rate_read
 from notes.engine.base import Effect, Instrument, RenderContext, Voice
+from notes.engine.bass import STYLES, contact_tone, excitation, length_ratio, technique
+from notes.engine.bass import attack as bass_attack
 from notes.engine.dsp import adsr, delay, filt, karplus_strong, vel_gain
 from notes.engine.effects.spectral_guide import SpectralGuide
 from notes.engine.effects.tone import EQ, Cabinet, Drive, Filter, GuitarAmp
@@ -42,7 +44,7 @@ def _t60(sustain: float, freq: float) -> float:
     return sustain * (220.0 / freq) ** 0.3
 
 
-def _mute_control(name, value, maximum):
+def _bounded_control(name, value, maximum):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= maximum:
         raise ValueError(f"{name} must be in [0, {maximum}]")
     return value
@@ -311,10 +313,10 @@ class ElectricGuitar(Instrument):
             raise ValueError("damp_replucks must be boolean")
         if not isinstance(self.guide_muted, bool):
             raise ValueError("guide_muted must be boolean")
-        _mute_control("mute_loss_tilt", self.mute_loss_tilt, .95)
-        _mute_control("mute_rise", self.mute_rise, .1)
+        _bounded_control("mute_loss_tilt", self.mute_loss_tilt, .95)
+        _bounded_control("mute_rise", self.mute_rise, .1)
         if self.mute_reference_pitch is not None:
-            _mute_control("mute_reference_pitch", self.mute_reference_pitch, 127.)
+            _bounded_control("mute_reference_pitch", self.mute_reference_pitch, 127.)
         if isinstance(self.pickup_guide, Mapping):
             if self.pickup_guide.get("type") != "spectral_guide":
                 raise ValueError("pickup_guide needs a spectral_guide spec")
@@ -397,8 +399,8 @@ class ElectricGuitar(Instrument):
         legato = bool(v.params.get("legato", False))
         if not muted and ("mute_loss_tilt" in v.params or "mute_rise" in v.params):
             raise ValueError("per-note mute_loss_tilt and mute_rise require palm_mute=True")
-        tilt = _mute_control("mute_loss_tilt", v.params.get("mute_loss_tilt", self.mute_loss_tilt), .95)
-        rise = _mute_control("mute_rise", v.params.get("mute_rise", self.mute_rise), .1)
+        tilt = _bounded_control("mute_loss_tilt", v.params.get("mute_loss_tilt", self.mute_loss_tilt), .95)
+        rise = _bounded_control("mute_rise", v.params.get("mute_rise", self.mute_rise), .1)
         if muted and not losses and self.mute_reference_pitch is not None and v.pitch < self.mute_reference_pitch:
             losses = (2**min(1., (self.mute_reference_pitch-v.pitch)/12),)
         mute_decay, mute_brightness = self.mute_decay, self.mute_brightness
@@ -492,11 +494,24 @@ class BassGuitar(Instrument):
     ``partial_t60_scales`` supplies optional positive waveguide modal lifetime
     multipliers, also per note. Empty retains the original source. These change
     losses, not the excitation controls or gate; realism requires separate checks.
-    ``pickup_position`` sets the effective readout distance from the bridge as a
-    fraction of this note's vibrating length, also per note. The default 0.2
-    preserves the original readout. It is not automatically scaled by fret.
+    In legacy mode ``pickup_position`` sets the effective readout distance
+    from the bridge as a fraction of this note's vibrating length, also per
+    note. The default 0.2 preserves the original readout.
     ``secondary_t60_scales`` overrides the first N modal lifetime factors for
     the second vibration alone. Remaining factors inherit partial_t60_scales.
+    Optional technique selects finger, pick, mute, thumb slap ("thumb") or
+    pulled string ("pop"). Use BassGuitar.articulated() for a matching pickup
+    and longer sustain. The original source remains available as "legacy".
+    A note can change technique without changing its pitch or velocity.
+    In articulated modes pick_position is the nominal finger distance from
+    the bridge. Pickup, plucking distance and contact width are specified
+    relative to the open string and follow fretting.
+    Per-note pick_position directly sets the contact point as a fraction of
+    the open string, overriding the technique's usual location. Per-note
+    clank scales the collision independently of string excitation.
+    Explicit string=1..4 corresponds to G,D,A,E. Without an assignment the
+    lowest fret is used. palm_mute selects mute and legato omits impacts.
+    damp_replucks fades the previous sound on the same assigned string.
     """
 
     program: int | None = 33
@@ -514,11 +529,24 @@ class BassGuitar(Instrument):
     tone: float = 0.5
     drive: float = 0.1
     clank: float = 0.3
+    technique: str = 'legacy'
+    damp_replucks: bool = False
     cabinet: bool = False
     release: float = 0.08
     level: float = 0.19
 
+    @classmethod
+    def articulated(cls, **overrides):
+        """A four-string DI bass set up for mixed right-hand techniques."""
+        options = dict(technique='finger', damp_replucks=True, pickup_position=.115,
+                       pick_position=.115, sustain=10.5, treble_decay=.36, brightness=.5,
+                       tone=.85, drive=.035, dispersion_fit='bracketed')
+        return cls(**{**options, **overrides})
+
     def __post_init__(self) -> None:
+        technique(self.technique)
+        if not isinstance(self.damp_replucks, bool):
+            raise ValueError('damp_replucks must be boolean')
         object.__setattr__(self, 'partial_t60_scales', decay_scales(self.partial_t60_scales))
         object.__setattr__(self, 'pickup_position', _bass_pickup_position(self.pickup_position))
         object.__setattr__(self, 'secondary_t60_scales', decay_scales(self.secondary_t60_scales))
@@ -527,6 +555,14 @@ class BassGuitar(Instrument):
 
     def release_time(self) -> float:
         return self.release
+
+    def choke_group_for(self, pitch, params):
+        string = params.get("string")
+        if not self.damp_replucks or string is None:
+            return None
+        if type(string) is not int or not 1 <= string <= 4:
+            raise ValueError('bass string must be an integer from 1 to 4, G to E')
+        return f'bass-{string}'
 
     def inserts(self) -> tuple[Effect, ...]:
         chain: tuple[Effect, ...] = (Filter(kind="lowpass", cutoff=900.0 + 3000.0 * self.tone, q=0.8),)
@@ -549,9 +585,43 @@ class BassGuitar(Instrument):
         t60 = 0.4 if muted else _t60(self.sustain, v.freq)
         position = _bass_pickup_position(v.params.get('pickup_position', self.pickup_position))
         secondary = decay_scales(v.params.get('secondary_t60_scales', self.secondary_t60_scales))
+        mode = technique(v.params.get('technique', self.technique))
+        style = STYLES.get('mute' if muted and mode != 'legacy' else mode)
+        if not style and 'pick_position' in v.params:
+            raise ValueError('per-note bass pick_position requires an articulated technique')
+        clank = self.clank
+        if 'clank' in v.params:
+            clank = _bounded_control('clank', v.params['clank'], 2.)
+        if style:
+            ratio = length_ratio(v.pitch, v.params.get('string'))
+            if not np.isfinite(self.pick_position) or not 0 < self.pick_position < 1:
+                raise ValueError('articulated bass pick_position must be in (0, 1)')
+            contact = self.pick_position*style.position
+            if 'pick_position' in v.params:
+                contact = _bounded_control('pick_position', v.params['pick_position'], 1.)
+                if not 0 < contact < ratio:
+                    raise ValueError('pick_position must lie inside the vibrating string')
+            if 'stiffness' not in v.params:
+                stiffness /= ratio**2
+            if mode == 'mute' or muted:
+                t60 = .44*_t60(self.sustain, v.freq)
         lag = int(round(position * sr / v.freq))
 
         def string(m: int) -> np.ndarray:
+            if style:
+                from notes.engine.pickup import spatial_pickup
+
+                y = steel_string(v.freq, m, sr, rng, t60=t60, t60_high=min(self.treble_decay*style.treble, t60),
+                                 pick=_along(contact, ratio),
+                                 hardness=self.brightness*style.hardness, noise=.026,
+                                 stiffness=stiffness, second=self.polarization, dispersion_fit=self.dispersion_fit,
+                                 partial_t60_scales=losses, secondary_t60_scales=secondary,
+                                 excitation_gains=excitation(style, ratio),
+                                 contact_width=style.width/ratio, contact_edge=style.edge,
+                                 loss_tilt=.17 if style is STYLES['mute'] else 0., pluck_sampling='spectral')
+                center = _along(position, ratio)
+                return spatial_pickup(y, v.freq, sr, center, min(.018/ratio, center*.35),
+                                      min(.094/ratio, center*1.35))
             y = steel_string(v.freq, m, sr, rng, t60=t60, t60_high=min(self.treble_decay, t60),
                              pick=self.pick_position, hardness=self.brightness * (0.7 if muted else 1.0),
                              noise=0.05, stiffness=stiffness, second=self.polarization,
@@ -564,11 +634,17 @@ class BassGuitar(Instrument):
         curve = pitch_curve(v.params, n, sr, vibrato_shape="push", rng=rng)
         if self.pitch_attack and not legato:
             glide = self.pitch_attack / 100.0 * v.vel * np.exp(-np.arange(n) / (_TENSION_TAU * sr))
+            if style:
+                glide *= style.pitch
             curve = glide if curve is None else curve + glide
         y = string(n) if curve is None else variable_rate_read(
             string, curve, interpolation=v.params.get("pitch_interpolation", "linear"))
-        if self.clank and not legato:
+        if style and not legato:
+            y = bass_attack(y, sr, rng, v.freq, v.vel, style, clank)
+        elif clank and not legato:
             k = min(n, int(0.03 * sr))
             burst = filt(rng.uniform(-1.0, 1.0, k), "bandpass", 3000.0, sr, 0.9) * np.exp(-np.arange(k) / (0.005 * sr))
-            y[:k] += self.clank * v.vel * burst / max(float(np.max(np.abs(burst))), 1e-9) * float(np.max(np.abs(y)))
+            y[:k] += clank * v.vel * burst / max(float(np.max(np.abs(burst))), 1e-9) * float(np.max(np.abs(y)))
+        if style:
+            y = contact_tone(y, sr, style, v.vel)
         return self.level * vel_gain(v.vel) * y * _gate(gate, n, sr, self.release)
