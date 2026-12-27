@@ -75,6 +75,14 @@ def test_partial_palm_contact_preserves_more_ring_than_full_contact():
         assert np.linalg.norm(hit_at(0.5 + delta) - half) < 0.001 * np.linalg.norm(half)
 
 
+def test_fully_covered_head_does_not_recover_open_rim_energy():
+    kit = RockKit.acoustic(snare_model="club")
+    free = play(kit, rimshot=1.0)
+    covered = play(kit, snare_mute=1.0, rimshot=1.0)
+    np.testing.assert_allclose(covered, play(kit, snare_mute=1.0), atol=1e-12)
+    assert np.linalg.norm(covered) < np.linalg.norm(free)
+
+
 def test_legacy_and_unrelated_voices():
     original = RockKit()
     assert "snare_model" not in original.to_spec()

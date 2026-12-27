@@ -81,13 +81,12 @@ def force(model, velocity, position, wires, rim, damping):
     def at(k):
         return np.interp(v, _KNOTS, _LEVELS[k])
 
-    def contact(prefix):
-        normal = _mix(at(prefix or "club"), at("bare_side" if prefix else "side"), position)
-        name = "bare_" if prefix else ""
-        return _palm(normal, at(name + "half"), at(name + "mute"), damping)
-
-    active = _mix(contact(""), at("rim"), rim)
-    return _mix(contact("bare"), active, wires) - 2.5
+    # A rim accent cannot restore the resonance lost under the palm.
+    # Apply pressure last, in the same order as in the excitation bank.
+    open_head = _mix(at("club"), at("side"), position)
+    active = _palm(_mix(open_head, at("rim"), rim), at("half"), at("mute"), damping)
+    bare = _palm(_mix(at("bare"), at("bare_side"), position), at("bare_half"), at("bare_mute"), damping)
+    return _mix(bare, active, wires) - 2.5
 
 
 def _excitation(model, v, position, wires, rim, mute):
