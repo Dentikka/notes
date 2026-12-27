@@ -210,9 +210,9 @@ def build():
         hat_color=0.27,
         cymbal_model="bronze",
     )
-    music = Track("bass", BassGuitar.articulated(tone=0.54), gain=-5.4)(low)
-    music = music | Track("kit", kit, gain=-2.3)(percussion)
-    music = music | Track("electric", instrument, pan=0.1, gain=1.5, fx=effects)(lead())
+    music = Track("bass", BassGuitar.articulated(tone=0.54), gain=-4.5)(low)
+    music = music | Track("kit", kit, gain=-1.85)(percussion)
+    music = music | Track("electric", instrument, pan=0.1, gain=-2.1, fx=effects)(lead())
     return Song(
         music,
         bpm=123,
@@ -233,7 +233,7 @@ def build():
             (110, 130),
             (115, 122),
         ],
-        loudness=-19.8,
+        loudness=-21.2,
     )
 
 
