@@ -1,8 +1,7 @@
-"""Last Tram, an original electric trio in a slow 12/8.
+"""Last Tram. A piano tango in G minor, with matched keyboard takes.
 
-NOTES_TRAM=band, clean, previous, drive or hand.
-The isolated guitar masters are level matched. 'previous' changes the
-source alone. 'hand' plays three closure times on each of three strings.
+NOTES_TRAM = stage, dry, strings, previous, no_pedal, study or old_study.
+All attacks, note-offs, velocities and tempo changes are fixed in the score.
 """
 
 from __future__ import annotations
@@ -10,210 +9,230 @@ from __future__ import annotations
 import os
 from fractions import Fraction
 
-from notes import BassGuitar, Cabinet, Delay, Note, PedalDrive, RockKit, Room, SingleCoilGuitar, Song, Track, place
-from notes.ir import GM_DRUMS
+from notes import Fader, Note, Piano, Room, Song, Track, place
 
-TUNING = (64, 59, 55, 50, 45, 40)
-# bar, eighth, pitch and gate in eighths. Guitar and bass share this clock.
-ROOTS = (36, 41, 34, 39, 32, 38, 31, 31, 41, 34, 39, 32, 36, 41, 38, 31, 36)
+# Durations in sixteenths. Dot = detached, > = accent, dash = rest.
+# The opening knock moves from D to G. In the middle eight it passes
+# to the left hand under a long, rising line in the relative major.
+BARS = [
+    ((43, 50, 58), "74.>:2 74.:1 -:1 70:2 69:2 67>:5 -:1 62:2"),
+    ((39, 51, 58), "67:3 70.:1 74:5 72:1 70:2 67.:2 -:2"),
+    ((45, 51, 60), "-:2 72.>:2 72.:1 70:1 69:3 67:1 66:2 67:4"),
+    ((38, 54, 60), "69:5 66:1 62.:2 -:4 69.:2 72.:2"),
+    ((43, 50, 58), "74.>:2 74.:1 -:1 70:2 69:2 67>:4 69:2 70:2"),
+    ((41, 53, 57), "72:3 70:1 69:2 65:3 69:1 72:2 77:4"),
+    ((39, 51, 55), "79:5 77:1 75:2 74:4 70:2 67:2"),
+    ((38, 54, 60), "69.:2 70.:2 72:2 75:2 74:5 -:3"),
+    ((46, 53, 62), "-:2 65:2 70:6 72:2 74:4"),
+    ((41, 53, 57), "77:8 72:2 69:2 65:2 67:2"),
+    ((43, 50, 58), "70:6 69:1 70:1 74:5 72:1 70:2"),
+    ((36, 51, 58), "75:8 74:3 72:1 67:4"),
+    ((39, 51, 58), "-:2 70:2 75:6 77:2 79:4"),
+    ((46, 53, 62), "82>:5 81:1 77:2 74:4 77:2 82:2"),
+    ((45, 51, 60), "84:4 82:2 81:2 79:3 75:1 72:2 69:2"),
+    ((38, 54, 60), "66:2 69:2 72:2 75:2 78>:5 -:3"),
+    ((43, 50, 58), "86.>:2 86.:1 -:1 82:2 81:2 79>:5 -:1 74:2"),
+    ((39, 51, 58), "79:3 82.:1 86:4 91:3 89:1 87:2 86:2"),
+    ((45, 51, 60), "84.>:2 84.:1 82:1 81:2 79:2 75:3 72:1 69:2 67:2"),
+    ((38, 54, 60), "66:4 69:2 72:2 74:4 -:4"),
+    ((43, 50, 58), "74.:2 74.:1 -:1 70:2 69:2 67:6 62:2"),
+    ((36, 51, 58), "63:5 67:1 72:4 70:2 67:4"),
+    ((38, 54, 60), "69.:2 70.:2 72:2 66:2 69:4 62:2 -:2"),
+    ((31, 50, 58), "67>:10 -:2 79.:2 -:2"),
+]
 TEMPO = [
-    (0, 104),
-    (6, 101),
-    (12, 106),
+    (0, 111),
+    (8, 115),
+    (14, 109),
+    (16, 116),
+    (24, 119),
+    (29, 106),
+    (31, 91),
+    (32, 103),
     (36, 109),
-    (45, 98),
-    (48, 111),
-    (66, 114),
-    (72, 106),
+    (44, 104),
+    (48, 112),
+    (52, 117),
+    (56, 121),
+    (61, 111),
+    (63, 90),
+    (64, 118),
+    (68, 120),
+    (74, 115),
+    (78, 98),
+    (80, 105),
     (84, 102),
-    (90, 94),
-    (95, 79),
-    (96, 69),
+    (88, 96),
+    (90, 86),
+    (91, 75),
+    (92, 68),
+    (95, 57),
 ]
-CALL = [(0, 67, 2.52), (2.95, 70, 1.94), (5, 72, 3.8), (9, 70, 0.85), (10, 67, 1.56)]
-ANSWER = [(0.02, 65, 4.62), (5, 68, 0.79), (6, 72, 2.68), (9, 75, 1.78), (11, 72, 0.86)]
-LINES = [
-    CALL,
-    ANSWER,
-    [(0, 69, 2.79), (3, 65, 1.82), (5, 62, 3.88), (10, 65, 1.76)],
-    [(0, 67, 5.15), (8, 65, 0.93), (9, 63, 2.46)],
-    [(0, 60, 2.4), (3, 63, 1.81), (5, 67, 3.81), (9, 68, 1.91), (11, 67, 0.83)],
-    [(0.06, 65, 2.57), (3, 62, 4.7), (8, 65, 1.0), (9.1, 68, 2.64)],
-    [(0, 67, 2.65), (3, 65, 0.91), (4, 62, 1.85), (6, 59, 3.41)],
-    [(6, 62, 1.81), (8, 65, 1.0), (9.05, 67, 1.81), (11, 70, 0.81)],
-    [(0, 72, 4.66), (5, 75, 0.86), (6, 77, 2.75), (9, 75, 1.76), (11, 72, 0.87)],
-    [(0, 74, 2.75), (3, 72, 1.87), (5, 70, 1.0), (6.09, 65, 4.71)],
-    [(0, 67, 1.76), (2, 70, 0.78), (3, 75, 2.8), (6, 77, 4.79)],
-    [(0, 79, 2.87), (3, 77, 1.71), (5, 75, 1.0), (6.08, 72, 2.87), (9, 68, 2.62)],
-    CALL,
-    [(0, 65, 2.58), (3, 68, 1.74), (5, 72, 2.76), (8, 70, 0.83), (9, 68, 2.73)],
-    [(0, 65, 2.41), (3, 62, 3.72), (8, 60, 0.85), (9, 62, 2.78)],
-    [(0, 59, 2.82), (3, 62, 1.75), (5, 65, 2.84), (9, 71, 2.82)],
-    [(0, 72, 9.13)],
-]
+WEIGHT = (
+    0.91,
+    0.92,
+    1.0,
+    0.86,
+    0.99,
+    1.0,
+    1.09,
+    0.98,
+    0.79,
+    0.86,
+    0.92,
+    0.89,
+    0.98,
+    1.04,
+    1.07,
+    1.12,
+    1.03,
+    1.04,
+    1.08,
+    0.94,
+    0.77,
+    0.81,
+    0.9,
+    0.83,
+)
 
 
-def time_at(i, tick):
-    return 6 * i + Fraction(str(tick)) / 2
+def phrase():
+    events, pedal = [], []
+
+    def key(beat, pitch, dur, vel, gain=0.0):
+        note = Note(pitch, Fraction(str(round(dur, 5))), vel).param(source_gain_db=gain)
+        events.append((Fraction(str(round(beat, 5))), note))
+
+    for i, ((root, fifth, top), line) in enumerate(BARS):
+        bar = 4 * i
+        w = WEIGHT[i]
+        # Bass and inner voices. The short 3+3+2 pattern opens up for
+        # the cantabile section, then vanishes before the high return.
+        if i == 23:
+            for j, p in enumerate((root, 43, fifth, top)):
+                key(bar + j * 0.043, p, 2.2 - j * 0.043, (0.55, 0.45, 0.4, 0.46)[j], -7.0)
+            key(bar + 3.0, 43, 0.17, 0.55, -4.0)
+            key(bar + 3.028, 58, 0.12, 0.48, -5.0)
+        elif 8 <= i <= 14:
+            key(bar, root, 1.33, 0.5 * w, -5.0)
+            key(bar + 0.52, fifth, 1.24, 0.39 * w, -4.0)
+            key(bar + 1.01, top, 0.82, 0.46 * w, -4.0)
+            key(bar + 2.0, fifth, 0.33, 0.51 * w, -4.0)
+            key(bar + 2.49, fifth, 0.16, 0.41 * w, -5.0)
+            if i != 14:
+                key(bar + 3.03, top, 0.78, 0.39 * w, -5.0)
+        elif i in (3, 7, 15, 19, 22):
+            key(bar, root, 0.39, 0.61 * w, -4.0)
+            key(bar + 0.75, root + 12, 0.21, 0.46 * w, -6.0)
+            if i != 19:
+                key(bar + 1.49, fifth, 0.32, 0.5 * w, -5.0)
+                key(bar + 1.52, top, 0.29, 0.45 * w, -4.0)
+            key(bar + 2.0, root, 1.02 if i != 3 else 0.25, 0.56 * w, -4.0)
+        else:
+            key(bar, root, 0.55, 0.57 * w, -5.0)
+            if i not in (0, 20):
+                key(bar + 0.78, fifth, 0.21, 0.41 * w, -5.0)
+            key(bar + 1.485, fifth, 0.32, 0.57 * w, -4.0)
+            key(bar + 1.506, top, 0.28, 0.52 * w, -3.0)
+            if i in (4, 5, 6, 16, 17, 18):
+                key(bar + 2.29, root + 12, 0.19, 0.44 * w, -6.0)
+            if i != 2:
+                key(bar + 3.0, root, 0.36 if i not in (1, 21) else 0.72, 0.53 * w, -5.0)
+                if i in (4, 6, 16, 18):
+                    key(bar + 3.019, fifth, 0.35, 0.39 * w, -6.0)
+        pos = 0
+        for token in line.split():
+            code, duration = token.split(":")
+            ticks = int(duration)
+            if code != "-":
+                pitch = int(code.rstrip(".>"))
+                late = (0.016 if pos % 4 else 0.008) + (0.014 if 8 <= i <= 14 else 0.0)
+                if i == 23 and not pos:
+                    late = 0.182
+                vel = (
+                    0.67
+                    + (0.068 if ">" in code else 0.0)
+                    + (0.035 if pos in (0, 6, 12) else 0.0)
+                    - (0.075 if ticks == 1 else 0.0)
+                    - (0.045 if i == 23 and pos else 0.0)
+                ) * w
+                gate = ticks / 4 * (0.45 if "." in code else 0.98) - 0.008
+                key(bar + pos / 4 + late, pitch, gate, vel, 0.6 if pitch < 80 else -0.3)
+                # Occasional lower sixth or octave at the crest.
+                if (i, pos) in ((6, 0), (13, 0), (14, 0), (15, 8), (16, 0), (17, 8), (18, 0)):
+                    key(bar + pos / 4 + 0.002, pitch - 12, gate * 0.82, 0.51 * w, -2.5)
+            pos += ticks
+        assert pos == 16, (i, pos)
+        if 8 <= i <= 14:
+            pedal.extend([(bar + 0.085, 0.94), (bar + 1.94, 0.0), (bar + 2.84, 0.77), (bar + 3.88, 0.0)])
+        elif i in (1, 5, 6, 17, 21):
+            pedal.extend([(bar + 0.09, 0.85), (bar + 1.45, 0.0)])
+        elif i in (7, 15, 19, 23):
+            pedal.extend([(bar + (0.11 if i == 23 else 2.06), 1.0), (bar + (2.53 if i == 23 else 3.08), 0.0)])
+    return place(events, length=96), pedal
 
 
-def guitar():
-    events = []
-    slides = {(0, 0), (1, 6), (4, 0), (7, 6), (8, 0), (10, 3), (12, 0), (13, 5), (16, 0)}
-    hammers = {(0, 5), (1, 11), (4, 11), (8, 6), (9, 5), (10, 2), (11, 3), (12, 5), (13, 9)}
-    for bar, line in enumerate(LINES):
-        gain = (0.94, 0.97, 0.98, 0.90, 0.96, 1.0, 0.92, 0.93, 1.02, 1.04, 1.08, 1.07, 1.02, 0.97, 0.89, 0.86, 0.9)[bar]
-        for j, (k, p, span) in enumerate(line):
-            string = 1 if p >= 74 else 2 if p >= 67 else 3 if p >= 61 else 4
-            if (bar, k) == (1, 9):
-                string = 2
-            assert 0 <= p - TUNING[string - 1] <= 17
-            v = (0.78 if j == 0 else 0.76 if span > 2.5 else 0.65) * gain
-            params = dict(string=string)
-            if (bar, k) in slides:
-                params.update(slide=-2.0, slide_time=0.088)
-            if (bar, k) in hammers:
-                params.update(legato=True, source_gain_db=2.6)
-            if (bar, k) == (10, 6):
-                params.update(bend=2.0, bend_start=0.12, bend_time=0.39, vibrato=0.097, vibrato_delay=0.56)
-            elif span >= 3.0:
-                params.update(vibrato=0.093 if bar != 16 else 0.069, vibrato_delay=0.32)
-            note = Note(p, Fraction(str(span)) / 2, v).param(**params)
-            events.append((time_at(bar, k), note))
-    return place(events, length=102)
-
-
-def rhythm():
-    bass, drums = [], []
-    for i, base in enumerate(ROOTS):
-        if i < 2:
-            continue
-
-        def hit(k, name, v, *, bar=i, **motion):
-            note = Note(GM_DRUMS[name], 0.12, v).param(sound=name, **motion)
-            drums.append((time_at(bar, k), note))
-
-        if i == 16:
-            bass.append((96, Note(36, 4.65, 0.66)))
-            hit(0, "kick", 0.6)
-            hit(0, "crash", 0.46)
-            break
-        fifth = base + 6 if i in (5, 14) else base + 7
-        approach = ROOTS[i + 1] + (1 if ROOTS[i + 1] < base else -1)
-        line = [(0, base, 4.54, 0.73), (5, fifth, 0.78, 0.54), (6, base, 3.6, 0.65), (11, approach, 0.78, 0.52)]
-        if i in (3, 6, 9, 13, 15):
-            line = [(0, base, 5.46, 0.7), (6, fifth, 2.76, 0.66), (9, approach, 1.81, 0.58)]
-        if i == 7:
-            line = [
-                (0, 31, 1.7, 0.74),
-                (2, 34, 0.86, 0.63),
-                (3, 35, 1.71, 0.69),
-                (5, 38, 0.85, 0.66),
-                (6, 41, 1.58, 0.72),
-                (8, 38, 0.84, 0.63),
-                (9, 35, 1.9, 0.68),
-            ]
-        if i == 11:
-            line = [
-                (0, 32, 3.8, 0.72),
-                (5, 39, 0.73, 0.6),
-                (6, 44, 2.56, 0.74),
-                (9, 39, 1.17, 0.57),
-                (11, 35, 0.76, 0.58),
-            ]
-        for t, p, size, v in line:
-            tone = Note(p, Fraction(str(size)) / 2, v).param(technique="mute" if size < 1.0 else "finger")
-            bass.append((time_at(i, t), tone))
-        hit(0, "kick", 0.73 if i < 8 else 0.8)
-        if i in (2, 8, 12):
-            hit(0, "crash", 0.42 if i == 2 else 0.57)
-        if i not in (7, 15):
-            hit(6, "kick", 0.66)
-        if i in (4, 8, 10, 12):
-            hit(5, "kick", 0.51)
-        fill = i in (7, 11, 15)
-        for k in (3, 9):
-            if k == 9 and fill:
-                continue
-            hit(k + 0.061, "snare" if 8 <= i <= 13 else "rim", 0.73 if 8 <= i <= 13 else 0.57)
-        if i != 7:
-            for k in (0, 2, 3, 5, 6, 8, 9, 11):
-                if (k == 0 and i in (2, 8, 12)) or (k >= 9 and fill):
-                    continue
-                if 8 <= i < 12:
-                    hit(k, "ride", 0.48 if k % 3 == 0 else 0.36, ride_position=0.72)
-                else:
-                    hit(k, "hat", 0.46 if k % 3 == 0 else 0.31, hat_openness=0.22 if k == 11 else 0.075)
-        if fill:
-            for j, name in enumerate(("tom_hi", "tom_mid", "tom_lo")):
-                hit(9 + j, name, 0.51 + 0.065 * j)
-    return place(bass, length=102), place(drums, length=102)
-
-
-def hand():
-    events = []
-    for i, (string, fret) in enumerate(((4, 5), (3, 5), (2, 8))):
-        for j, seconds in enumerate((0.045, 0.108, 0.216)):
-            p = TUNING[string - 1] + fret
-            note = Note(p, 1.0, 0.68).param(string=string, palm_mute=True, palm_close=seconds)
-            events.append((3.75 * i + 1.25 * j, note))
-    voice = SingleCoilGuitar.nickel_neck(amplified=False)
-    return Song(
-        Track("neck", voice)(place(events, length=12)),
-        title="Closing the hand",
-        bpm=75,
-        sample_rate=44100,
-        seed=738,
-        loudness=-24.0,
+def build(mode="stage"):
+    if mode not in ("stage", "dry", "strings", "previous", "no_pedal", "study", "old_study"):
+        raise ValueError("unknown NOTES_TRAM version")
+    old = mode in ("previous", "old_study")
+    piano = Piano.grand(
+        register_model="balanced",
+        damper_model="felt" if old else "graded",
+        key_return=0.0 if old or mode == "strings" else 1.0,
     )
-
-
-def build(mode="band"):
-    if mode == "hand":
-        return hand()
-    if mode not in ("band", "clean", "previous", "drive"):
-        raise ValueError("unknown NOTES_TRAM setting")
-    source = SingleCoilGuitar.nickel_neck(amplified=False)
-    if mode == "previous":
-        source = SingleCoilGuitar(pickup="neck", amplified=False, palm_model="contact")
-    fx = (Cabinet(model="practice", room=0.0), Room.combo_mic())
-    if mode == "drive":
-        fx = (PedalDrive.rodent(0.54, 0.65), *fx)
-    if mode == "band":
+    if mode in ("study", "old_study"):
+        # Short/long pairs at the same touch, then a short repeated-key phrase.
+        ev = []
+        for i, k in enumerate((38, 57, 74, 91)):
+            ev.extend([(i * 4, Note(k, 0.14, 0.65)), (i * 4 + 1.5, Note(k, 1.28, 0.65))])
+        for beat, gate, vel in [(16.0, 0.23, 0.7), (16.5, 0.1, 0.54), (16.75, 0.11, 0.5), (17.0, 0.62, 0.65)]:
+            ev.append((beat, Note(62, gate, vel)))
+        return Song(
+            Track("piano", piano)(place(ev, length=18)),
+            bpm=65,
+            seed=143,
+            title="Short and long",
+            sample_rate=44100,
+            loudness=-23.0,
+        )
+    music, pedal = phrase()
+    fx = ()
+    if mode == "stage":
         fx = (
-            fx[0],
-            Delay(time=0.75, feedback=0.20, mix=0.10, tone=2500),
-            Room(size=0.56, decay=0.89, damp=0.58, mix=0.13),
+            Fader(
+                points=[
+                    (0, -0.8),
+                    (9, 0.5),
+                    (14, -0.4),
+                    (16, 0.0),
+                    (26, 1.0),
+                    (31, -1.7),
+                    (32, -1.2),
+                    (49, 0.15),
+                    (60, 1.0),
+                    (64, 0.65),
+                    (75, 0.3),
+                    (79, -1.6),
+                    (80, -1.9),
+                    (89, -0.7),
+                    (94, -2.8),
+                ]
+            ),
+            Room(size=0.46, decay=0.83, damp=0.51, mix=0.136),
         )
-    lead = Track("neck", source, gain=16.0 if mode == "band" else 0.0, fx=fx)(guitar())
-    music = lead
-    if mode == "band":
-        low, beat = rhythm()
-        kit = RockKit(
-            cymbal_model="bronze",
-            hat_model="plates",
-            hat_color=0.33,
-            resonant_snare=True,
-            wire_brightness=0.42,
-            rimshot=0.1,
-            click=0.35,
-        )
-        music = (
-            music
-            | Track("bass", BassGuitar.articulated(tone=0.54), gain=-5.0)(low)
-            | Track("kit", kit, gain=-3.0)(beat)
-        )
+    track = Track("piano", piano, sustain_pedal=() if mode == "no_pedal" else pedal, fx=fx)
     return Song(
-        music,
-        title="Last Tram",
-        key="C minor",
-        meter="12/8",
-        bpm=104,
+        track(music),
         tempo=TEMPO,
+        bpm=111,
+        key="G minor",
+        meter="4/4",
         sample_rate=44100,
-        seed=736,
-        loudness=-22.0,
+        seed=143,
+        title="Last Tram",
+        loudness=-21.8,
     )
 
 
-song = build(os.environ.get("NOTES_TRAM", "band"))
+song = build(os.environ.get("NOTES_TRAM", "stage"))
