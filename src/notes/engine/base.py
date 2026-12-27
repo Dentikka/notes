@@ -41,6 +41,8 @@ class Voice:
     dur: float
     vel: float
     params: Mapping[str, Any]
+    # Seconds after key release and effective damper lift (0..1).
+    damper_motion: tuple[tuple[float, float], ...] = ()
 
 
 class _Spec:

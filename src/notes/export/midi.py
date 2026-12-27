@@ -77,6 +77,11 @@ def write_midi(score: Score, path: str | Path, ppq: int = 480) -> Path:
         msgs = [(0, 0, _meta(0x03, spec.name.encode("utf-8")))]
         if not drums:
             msgs.append((0, 1, bytes([0xC0 | ch, _program(spec) & 0x7F])))
+        if drums and spec.sustain_pedal:
+            raise ValueError('sustain_pedal cannot be exported on the drum channel')
+        # CC64 precedes a simultaneous note-off. Never stretch the key gate.
+        for beat, lift in spec.sustain_pedal:
+            msgs.append((round(beat*ppq), 1, bytes((0xB0 | ch, 64, round(127*lift)))))
         for e in events:
             key = min(127, max(0, round(e.pitch)))
             vel = min(127, max(1, round(e.vel * 127)))

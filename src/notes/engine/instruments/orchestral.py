@@ -1,7 +1,7 @@
 """Procedural piano and bowed strings; no recorded samples required."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy.signal import lfilter
@@ -18,6 +18,7 @@ from notes.engine.bow_phrase import (
     soften_changes,
     vibrato_profile,
 )
+from notes.engine.dampers import render_release
 from notes.engine.dsp import adsr, biquad, filt, vel_gain
 from notes.engine.hammer import _radiation_loss_scale, _upper_controls
 from notes.engine.piano_impact import _impact_controls, impact_duration, piano_impact
@@ -121,7 +122,12 @@ class Piano(Instrument):
     """Hammered inharmonic strings, unison beating and velocity-dependent felt.
 
     sustain is fundamental T60 at A3. Per-note pedal=True lets the string ring
-    after key release; it is a fixed per-note pedal, not a continuous MIDI pedal.
+    after key release. Track.sustain_pedal schedules lift and release independently
+    of the key gate. The original per-note pedal=True still forces a free ring.
+    damper_model="felt" adds register-dependent damping after release. The
+    release control scales its time constants relative to .18 s. undamped_from
+    optionally selects the first key with no damper. Per-note undamped=False
+    overrides this threshold. These controls do not add sympathetic strings.
     Per-note undamped=True also free-rings without a pedal event; it models the
     absence of a key damper, not sympathetic resonance or a universal key range.
     brightness controls hammer hardness, detune is unison spread in cents.
@@ -190,8 +196,15 @@ class Piano(Instrument):
     impact_color: float = .5
     impact_velocity_power: float = 1.0
     impact_delay: float = 0.0
+    damper_model: str = 'legacy'
+    undamped_from: int | None = None
 
     def __post_init__(self) -> None:
+        if self.damper_model not in ('legacy', 'felt'):
+            raise ValueError('damper_model must be legacy or felt')
+        if self.undamped_from is not None and (
+                type(self.undamped_from) is not int or not 0 <= self.undamped_from <= 127):
+            raise ValueError('undamped_from must be a MIDI key or None')
         object.__setattr__(self, 'partial_gain_points', _partial_gain_points(self.partial_gain_points))
         object.__setattr__(self, 'unison_strings', _unison_strings(self.unison_strings))
         object.__setattr__(self, 'hammer_speed_points', _hammer_speed_points(self.hammer_speed_points))
@@ -284,6 +297,15 @@ class Piano(Instrument):
             raise ValueError('radiation_compensation must be between 0 and 1')
 
     def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
+        if not self._free_ring(v):
+            if self.undamped_from is not None and v.pitch >= self.undamped_from and 'undamped' not in v.params:
+                v = replace(v, damper_motion=((0., 1.),))
+            if v.damper_motion or self.damper_model == 'felt':
+                return render_release(self._render_key, v, ctx, rng, limit=self.release_time(),
+                                      release=self.release, felt=self.damper_model == 'felt')
+        return self._render_key(v, ctx, rng)
+
+    def _render_key(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
         points = _partial_gain_points(v.params.get('partial_gain_points', self.partial_gain_points))
         strings = _unison_strings(v.params.get('unison_strings', self.unison_strings))
         speeds = _hammer_speed_points(v.params.get('hammer_speed_points', self.hammer_speed_points))

@@ -8,6 +8,7 @@ import numpy as np
 
 from notes.engine.articulation import pitch_curve
 from notes.engine.base import Instrument, RenderContext, Voice
+from notes.engine.dampers import render_release
 from notes.engine.dsp import adsr
 from notes.engine.instruments.orchestral import _hammer_speed_points
 from notes.engine.piano_unison import _number, _Parameters, struck_unisons
@@ -44,8 +45,8 @@ class CoupledPiano(Instrument):
     A nonoscillatory or nonconvergent configuration raises instead of silently
     returning an unverified pitch. Dynamic pitch contours are unsupported.
     `pedal` or `undamped` notes ring for the explicit finite `ring_time` after
-    their gate. This is not sympathetic resonance, continuous pedal or a physical
-    key-damper model. `release` and `ring_time` also accept note overrides.
+    their gate. Track.sustain_pedal steps support re-pedalling over this same
+    finite ring. `release` and `ring_time` also accept note overrides.
     """
 
     program: int | None = 0
@@ -91,6 +92,12 @@ class CoupledPiano(Instrument):
                    for name in ['release', 'ring_time'])
 
     def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
+        if v.damper_motion and v.dur > 0 and not (v.params.get('pedal') or v.params.get('undamped')):
+            return render_release(self._render_key, v, ctx, rng, limit=self.release_time_for(v.params),
+                                  release=v.params.get('release', self.release), felt=False)
+        return self._render_key(v, ctx, rng)
+
+    def _render_key(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
         options = self._settings(v.params)
         release = _number(v.params.get('release', self.release), 'release', 0, 120, positive=True)
         ring = _number(v.params.get('ring_time', self.ring_time), 'ring_time', 0, 120, positive=True)
