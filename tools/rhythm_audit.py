@@ -90,7 +90,7 @@ def compare(signals, ear):
     return output
 
 
-def audit(case, direct, distorted, controls, ear):
+def audit(case, direct, distorted, controls, ear, *, bass=False):
     x = load(checked(case, 'audio'), sr=SR).mean(0)
     part = idmt_music(checked(case, 'annotation'))
     guitar = ElectricGuitar(drive=.65, tone=.5, level=.5, fretting=True, pickup_position=.06,
@@ -122,6 +122,9 @@ def audit(case, direct, distorted, controls, ear):
         signals['rise'] = pickup.process(voices(replace(guitar, mute_rise=.024)), CTX)
         signals['palm'] = pickup.process(voices(replace(tilted, mute_rise=.024)), CTX)
         signals['both'] = shape(direct, signals['palm'])
+        if bass and events[0].pitch < 50:
+            low = replace(tilted, mute_rise=.024, mute_reference_pitch=50.)
+            signals['fundamental'] = pickup.process(voices(low), CTX)
     gains = {key: rms(wave[0, region]) for key, wave in signals.items()}
     row = dict(id=case['id'], group=group, pitch=[e.pitch for e in events], input_rms=gains)
     row['dry'] = compare({k: w[0, region] for k, w in signals.items()}, ear)
@@ -139,6 +142,7 @@ if __name__ == '__main__':
     for key in ('manifest', 'dry_bank', 'wet_bank', 'controls', 'output'):
         parser.add_argument(key, type=Path)
     parser.add_argument('--checkpoint', type=Path)
+    parser.add_argument('--bass', action='store_true', help='also extrapolate the muted fundamental below D3')
     args = parser.parse_args()
     ear = None
     if args.checkpoint:
@@ -151,7 +155,7 @@ if __name__ == '__main__':
     controls = json.loads(args.controls.read_text())['controls']
     rows = []
     for case in json.loads(args.manifest.read_text()):
-        row = audit(case, direct, distorted, controls, ear)
+        row = audit(case, direct, distorted, controls, ear, bass=args.bass)
         rows.append(row)
         print(row['id'], {k: round(v['sc'], 3) for k, v in row['amp10'].items()}, flush=True)
         args.output.write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')

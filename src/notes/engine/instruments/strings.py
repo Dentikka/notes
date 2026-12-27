@@ -252,6 +252,11 @@ class ElectricGuitar(Instrument):
     frequency-dependent damping, preserving loss per cycle at the fundamental.
     ``mute_rise`` (0..0.1 seconds) softens the front of the muted stroke,
     including its click, without moving the note. Both accept per-note overrides.
+    ``mute_reference_pitch`` sets the lowest MIDI pitch calibrated with
+    mute_decay. Below this anchor the fundamental T60 alone grows inversely
+    with frequency, up to twice its value at one octave down. This optional
+    extrapolation leaves higher modes alone. An explicit first entry in
+    partial_t60_scales takes priority.
     ``legato=True`` for a note sounded by the
     fretting hand (hammer-on, pull-off, the end of a slide): no pick click, a softer and
     quieter start, no pitch kick; ``string=1..6`` (high e to low E) for which string a note
@@ -297,6 +302,7 @@ class ElectricGuitar(Instrument):
     mute_brightness: float = 0.75
     mute_loss_tilt: float = 0.
     mute_rise: float = 0.
+    mute_reference_pitch: float | None = None
     release: float = 0.06
     level: float = 0.5
 
@@ -307,6 +313,8 @@ class ElectricGuitar(Instrument):
             raise ValueError("guide_muted must be boolean")
         _mute_control("mute_loss_tilt", self.mute_loss_tilt, .95)
         _mute_control("mute_rise", self.mute_rise, .1)
+        if self.mute_reference_pitch is not None:
+            _mute_control("mute_reference_pitch", self.mute_reference_pitch, 127.)
         if isinstance(self.pickup_guide, Mapping):
             if self.pickup_guide.get("type") != "spectral_guide":
                 raise ValueError("pickup_guide needs a spectral_guide spec")
@@ -396,6 +404,8 @@ class ElectricGuitar(Instrument):
             raise ValueError("per-note mute_loss_tilt and mute_rise require palm_mute=True")
         tilt = _mute_control("mute_loss_tilt", v.params.get("mute_loss_tilt", self.mute_loss_tilt), .95)
         rise = _mute_control("mute_rise", v.params.get("mute_rise", self.mute_rise), .1)
+        if muted and not losses and self.mute_reference_pitch is not None and v.pitch < self.mute_reference_pitch:
+            losses = (2**min(1., (self.mute_reference_pitch-v.pitch)/12),)
         mute_decay, mute_brightness = self.mute_decay, self.mute_brightness
         for name in ("mute_decay", "mute_brightness"):
             if name not in v.params:

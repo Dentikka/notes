@@ -66,7 +66,7 @@ def test_inactive_path_matches_legacy_and_invalid_settings_fail():
     muted = replace(GUIDE, amount=0)
     baseline = score(ElectricGuitar(), note)
     old = baseline.to_dict()
-    for key in ('damp_replucks', 'pickup_guide', 'mute_loss_tilt', 'mute_rise', 'guide_muted'):
+    for key in ('damp_replucks', 'pickup_guide', 'mute_loss_tilt', 'mute_rise', 'guide_muted', 'mute_reference_pitch'):
         del old['tracks'][0]['instrument'][key]
     with_bypass = score(ElectricGuitar(pickup_guide=muted), note)
     np.testing.assert_array_equal(render_score(Score.from_dict(old)).audio, render_score(with_bypass).audio)
@@ -139,3 +139,22 @@ def test_muted_controls_are_local_and_round_trip(name, valid, invalid):
             replace(GUITAR, **{name: value})
     with pytest.raises(ValueError, match=name):
         render(muted.param(**{name: invalid}))
+
+
+@pytest.mark.parametrize('pitch,anchor', [(40, 50), (45, 50), (45, 62), (50, 50), (60, 50)])
+def test_muted_bass_extrapolation_is_bounded_and_only_changes_fundamental(pitch, anchor):
+    note = Note(pitch, .5)
+    muted = note.param(palm_mute=True)
+    guitar = replace(GUITAR, mute_loss_tilt=.18, mute_rise=.024)
+    low = replace(guitar, mute_reference_pitch=anchor)
+
+    def wave(inst, part):
+        return render_score(Score.from_json(score(inst, part).to_json())).audio
+
+    ratio = min(2., max(1., 2**((anchor-pitch)/12)))
+    np.testing.assert_array_equal(wave(low, muted), wave(guitar, muted.param(partial_t60_scales=(ratio,))))
+    np.testing.assert_array_equal(wave(low, note), wave(guitar, note))
+    custom = muted.param(partial_t60_scales=(1.1, .9))
+    np.testing.assert_array_equal(wave(low, custom), wave(guitar, custom))
+    with pytest.raises(ValueError, match='mute_reference_pitch'):
+        replace(guitar, mute_reference_pitch=float('nan'))

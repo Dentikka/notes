@@ -83,7 +83,7 @@ def play(path=None, *, baseline=False):
         bank = json.loads(Path(path).read_text())
         guide = SpectralGuide(bank=build_instrument({**bank, 'formant_mix': .8}))
     new = {} if baseline else dict(damp_replucks=True, pickup_guide=guide, guide_muted=False,
-                                   mute_loss_tilt=.18, mute_rise=.024)
+                                   mute_loss_tilt=.18, mute_rise=.024, mute_reference_pitch=50.)
     guitar = ElectricGuitar(drive=.65, tone=.5, level=.155, fretting=True,
                             pickup_position=.06, pickup_width=.04, pickup_q=.7, **new)
     return Song(Track('guitar', guitar)(phrase()), bpm=114, seed=271, sample_rate=44100,
