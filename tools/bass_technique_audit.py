@@ -69,7 +69,7 @@ def tuning(x, prior):
     return float(np.median(estimates)) if len(estimates) >= 3 else None
 
 
-def render(case, variant, frequency, seed, *, profile=()):
+def render(case, variant, frequency, seed, *, profile=(), strike_model='fixed'):
     mode = case['mode']
     params = {'string': case['string']}
     if variant == 'legacy':
@@ -79,7 +79,8 @@ def render(case, variant, frequency, seed, *, profile=()):
         bass = BassGuitar(brightness=.8 if slap or mode == 'pick' else .4, clank=1. if slap else .3)
         params['palm_mute'] = mode == 'mute'
     elif variant in ('common', 'articulated', 'neck_strike', 'round', 'studio'):
-        bass = BassGuitar.studio(bass_profile=profile) if variant == 'studio' else BassGuitar.articulated()
+        bass = (BassGuitar.studio(bass_profile=profile, strike_model=strike_model)
+                if variant == 'studio' else BassGuitar.articulated())
         params['technique'] = 'finger' if variant == 'common' else mode
         if variant == 'neck_strike' and mode == 'thumb':
             params['pick_position'] = bass.pick_position*2.98
