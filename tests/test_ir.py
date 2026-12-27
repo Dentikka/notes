@@ -1,8 +1,7 @@
 from fractions import Fraction
 
 import pytest
-
-from notes import DrumKit, ElectricGuitar, Reverb, Song, Track, melody, steps
+from notes import DrumKit, ElectricGuitar, Note, Reverb, RockKit, Song, Track, melody, steps
 from notes.ir import Score, TempoMap
 
 
@@ -30,6 +29,17 @@ def test_json_round_trip_is_exact(tmp_path):
     assert again == score
     assert Score.from_json(score.to_json()) == score
     assert any(e.dur == Fraction(1, 3) for e in again.events)
+
+
+def test_nested_mode_arrays_survive_kit_and_note_roundtrip():
+    modes = [[344., .29, .15], [593., .17, .18]]
+    kit = RockKit(cymbal_model='bronze', snare_modes=modes)
+    part = Note(38, .25, params={'snare_modes': modes}) + Note(53, 1).param(cymbal_choke=True)
+    score = Song(Track('kit', kit)(part)).compile()
+    modes[0][0] = 900.
+    assert score.events[0].param('snare_modes') == kit.snare_modes
+    assert Score.from_json(score.to_json()) == score
+    assert Score.from_dict(score.to_dict()) == score
 
 
 def test_tempo_map_is_piecewise_constant():

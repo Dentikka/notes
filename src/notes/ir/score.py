@@ -25,6 +25,20 @@ IR_VERSION = 1
 Spec = dict[str, Any]
 
 
+def _parameter_value(value: Any) -> Any:
+    """Keep control arrays as tuples in memory across JSON round trips.
+
+    JSON has only one array type. The DSL and decoded scores must agree on
+    the representation of nested arrays such as modes and pitch curves.
+    Preserve scalar types, including the integer/float distinction in seeds.
+    """
+    if isinstance(value, (tuple, list)):
+        return tuple(_parameter_value(v) for v in value)
+    if isinstance(value, dict):
+        return {key: _parameter_value(v) for key, v in value.items()}
+    return value
+
+
 def _dump_rational(x: Fraction) -> int | str:
     return int(x) if x.denominator == 1 else f"{x.numerator}/{x.denominator}"
 
@@ -52,6 +66,10 @@ class NoteEvent:
     track: str
     params: tuple[tuple[str, Any], ...] = ()
     path: str = ""
+
+    def __post_init__(self):
+        if self.params:
+            object.__setattr__(self, 'params', tuple((key, _parameter_value(v)) for key, v in self.params))
 
     @property
     def end(self) -> Fraction:
@@ -113,6 +131,10 @@ class TrackSpec:
     fx: tuple[Spec, ...] = ()
     gain_db: float = 0.0
     pan: float = 0.0
+
+    def __post_init__(self):
+        object.__setattr__(self, 'instrument', _parameter_value(self.instrument))
+        object.__setattr__(self, 'fx', _parameter_value(self.fx))
 
     def to_dict(self) -> dict[str, Any]:
         return {
