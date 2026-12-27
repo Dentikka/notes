@@ -2,6 +2,7 @@
 measures up against a reference recording (`compare`, numpy and scipy only)."""
 
 from notes.ears.aesthetics import AestheticsEar, fetch_aesthetics
+from notes.ears.chord_balance import ChordBalance, chord_balance
 from notes.ears.clap import CLAP_SAMPLE_RATE, DEFAULT_MODEL, Ear, Tag, cosine, format_report, to_clap_rate, windows
 from notes.ears.compare import ANALYSIS_RATE, Comparison, compare, format_comparison, listening, load
 from notes.ears.excitation_fit import ExcitationBasis, ExcitationGainFit, excitation_basis, fit_excitation_gains
@@ -44,6 +45,7 @@ __all__ = [
     "TEMPLATES",
     "VOCABULARY",
     "Comparison",
+    "ChordBalance",
     "PickGesture",
     "pick_gesture",
     "BandPeakTrajectory",
@@ -73,6 +75,7 @@ __all__ = [
     "Tag",
     "TemplateTrack",
     "compare",
+    "chord_balance",
     "band_peak_trajectory",
     "compare_peak_trajectories",
     "check_note_onset",
