@@ -1092,6 +1092,10 @@ simulate tension changes during bends. The length dependence follows the
 For amplified guitars, instrument `level` is an excitation gain before the amp;
 changing it changes saturation even after loudness matching. Use `Track.gain` or
 master loudness for output-volume changes that preserve the amp operating point.
+[`Fader`](docs/guitar-transitions.md) follows gain points in score beats, including
+tempo changes. [Red Dial](examples/red_dial.py) uses it behind the pedal. The
+nickel guitar also supports independent palm timing and preparation for the
+next pluck via `palm_span` and `pick_return`.
 
 [`SingleCoilGuitar`](docs/single-coil-guitar.md) models the pickup position,
 the winding contact and the change in partial lifetimes along each string.
