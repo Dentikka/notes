@@ -1135,6 +1135,10 @@ relative harmonic motion. [Blue Hour](examples/blue_hour.py) compares
 these profiles, pedal switch settings and the level before clipping.
 [Willow Lane](examples/willow_lane.py) uses the [responsive steel guitar](docs/steel-motion.md)
 with a finite pluck, pitch relaxation and linked same-string fingering.
+[Cedar Bridge](examples/cedar_bridge.py) pairs
+[`SteelGuitar.concert()` with directional strums](docs/steel-voicing.md).
+Select `stroke="brush"` or `stroke="quick"` for shaped contact spacing,
+string accents and a brief acoustic response.
 [Crimson Bay](examples/crimson_bay.py) compares the optional
 [two-stage drive and extended string response](docs/two-stage-drive.md)
 on one lead performance, both solo and in a quartet.
