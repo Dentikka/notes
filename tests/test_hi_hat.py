@@ -145,3 +145,20 @@ def test_long_ring_is_continuous_across_nearby_gaps_and_can_be_choked():
     y = render_score(score).audio
     assert y.shape[1] < 16000
     np.testing.assert_array_equal(y, render_score(Score.from_json(score.to_json())).audio)
+
+
+def test_diffuse_tail_reduces_line_concentration_and_leaves_closed_hits_alone():
+    dry = replace(KIT, hat_model='long_ring')
+    diffuse = replace(dry, hat_diffusion=1.)
+    np.testing.assert_array_equal(hit(42, dry), hit(42, diffuse))
+    np.testing.assert_array_equal(hit(44, dry), hit(44, diffuse))
+
+    def concentration(kit):
+        x = hit(46, kit, sr=22050, hat_openness=.75)[22050:33075]
+        power = abs(np.fft.rfft(x*np.hanning(len(x))))**2
+        return np.sort(power)[-32:].sum()/power.sum()
+
+    assert concentration(diffuse) < .6*concentration(dry)
+    for model, value in [('legacy', .2), ('plates', .2), ('long_ring', -1.), ('long_ring', np.nan)]:
+        with pytest.raises(ValueError, match='hat_diffusion'):
+            replace(KIT, hat_model=model, hat_diffusion=value)

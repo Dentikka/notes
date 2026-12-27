@@ -112,7 +112,23 @@ def _response(sr, tune, gap, color, vel, *, loose=False):
     return filters/max(1e-12, np.linalg.norm(filters.sum(axis=0)))
 
 
-def _ring(t, sr, rng, tune, decay, gap, vel):
+def _diffuse(n, sr, rng, tune, gap):
+    """Unresolved modes between the sparse low resonances of the plates."""
+    size = 2**round(np.log2(max(256., .048*sr)))
+    hz = np.fft.rfftfreq(size, 1./sr)/tune
+    hi = np.interp(gap, [.5, .75, .875, 1.], [14800., 14300., 11600., 6100.])
+    lo = min(1100., .18*sr/tune)
+    shape = (hz**2/(hz**2+lo**2))/(1.+(hz/hi)**6)
+    for center, level in ((1800., 1.), (2510., 1.4), (3490., 1.6), (3870., 2.2),
+                          (4240., 1.8), (4820., 1.5), (10120., 1.)):
+        shape *= 1.+level/(1.+((hz-center)/53.)**2)
+    shape *= np.clip((.49-hz*tune/sr)/.05, 0., 1.)
+    kernel = np.roll(np.fft.irfft(shape), size//2)*np.hanning(size)
+    kernel /= max(1e-12, np.linalg.norm(kernel))
+    return oaconvolve(rng.standard_normal(n+size-1), kernel, mode='valid')
+
+
+def _ring(t, sr, rng, tune, decay, gap, vel, diffusion):
     """Two low plate modes and a cloud of weaker, faster flexural modes."""
     out = np.zeros_like(t)
     if gap <= .5:
@@ -135,10 +151,17 @@ def _ring(t, sr, rng, tune, decay, gap, vel):
         partner = pair+rng.uniform(1., 3.)
         mode = np.sin(2*np.pi*pair*t+phase[0])+.45*np.sin(2*np.pi*partner*t+phase[1])
         out += amplitude*mode*np.exp(-alpha*t)
+    if diffusion:
+        # A part-open pair sustains a wide rattle. At full separation the
+        # faster high losses expose more of the low beating modes.
+        amount = diffusion*np.interp(gap, [.5, .75, .875, 1.], [.82, .78, .65, .38])
+        noise = _diffuse(len(t), sr, rng, tune, gap)
+        noise *= .78*np.exp(-1.12*t/(tau*decay))
+        out = np.sqrt(1.-amount)*out+np.sqrt(amount)*noise
     return out*(1.-np.exp(-t/.027))*strength*(1.15+.4*vel)
 
 
-def plate_hat(sr, rng, vel, tune, decay, gap, color, *, pedal=False, loose=False):
+def plate_hat(sr, rng, vel, tune, decay, gap, color, *, pedal=False, loose=False, diffusion=0.):
     """Filtered stochastic modes driven by a fresh broadband contact."""
     if pedal:
         gap, tune, decay = 0., 1., 1.
@@ -166,7 +189,7 @@ def plate_hat(sr, rng, vel, tune, decay, gap, color, *, pedal=False, loose=False
         tau *= .72+.56*vel
         rise = 1.-np.exp(-t/(.0005+.0015*gap))
         burst = (bass+metal)*rise*np.exp(-u/tau)
-        return burst+.8*strike+_ring(t, sr, modes, tune, decay, gap, vel)
+        return burst+.8*strike+_ring(t, sr, modes, tune, decay, gap, vel, diffusion)
     tau = (.033+.011*vel)+(.14+.15*vel)*gap**1.65
     if pedal:
         tau = .031

@@ -232,7 +232,8 @@ class RockKit(Instrument):
     previous voices from that instant. hat_color (0 dark to 1 bright) selects
     the spectral balance of the cymbal pair. All controls are procedural.
     "long_ring" adds slow beating modes above half opening, a brighter
-    contact and a separate foot-closing envelope.
+    contact and a separate foot-closing envelope. Its optional hat_diffusion
+    (0..1) replaces part of the narrow modal energy with a dense metallic tail.
     ``tom_glide`` sets the initial relative frequency lift at full strength,
     ``tom_glide_time`` its relaxation time, separately from amplitude decay.
     ``tom_velocity_glide`` mixes fixed strength (0) with nominal velocity (1).
@@ -269,11 +270,15 @@ class RockKit(Instrument):
     snare_modes: tuple[tuple[float, float, float], ...] = ()
     hat_model: str = "legacy"
     hat_color: float = 0.
+    hat_diffusion: float = 0.
 
     def __post_init__(self) -> None:
         if self.hat_model not in ('legacy', 'plates', 'long_ring'):
             raise ValueError('hat_model must be legacy, plates or long_ring')
         object.__setattr__(self, 'hat_color', unit(self.hat_color, 'hat_color'))
+        object.__setattr__(self, 'hat_diffusion', unit(self.hat_diffusion, 'hat_diffusion'))
+        if self.hat_diffusion and self.hat_model != 'long_ring':
+            raise ValueError('hat_diffusion requires long_ring')
         if self.hat_color and self.hat_model == 'legacy':
             raise ValueError('hat_color requires plates or long_ring')
         object.__setattr__(self, 'snare_modes', _snare_modes(self.snare_modes))
@@ -396,7 +401,8 @@ class RockKit(Instrument):
         gap = opening(v.pitch, v.params) if kit.hat_model != 'legacy' else None
         if gap is not None:
             y = plate_hat(ctx.sr, rng, float(np.clip(v.vel, 0., 1.)), 2.**(kit.tune/12.),
-                          kit.decay, gap, kit.hat_color, pedal=name == 'pedal_hat', loose=kit.hat_model == 'long_ring')
+                          kit.decay, gap, kit.hat_color, pedal=name == 'pedal_hat',
+                          loose=kit.hat_model == 'long_ring', diffusion=kit.hat_diffusion)
             peak = .22 if name == 'pedal_hat' else .28+.02*gap
         else:
             y = make(rng)

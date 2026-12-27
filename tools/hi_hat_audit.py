@@ -45,10 +45,10 @@ def closure(x):
 
 
 def synth(art, velocity, kit, mode, seed, cue, *, opening=None, full_tail=False):
-    plates = mode in ('neutral', 'plates', 'long_ring')
+    plates = mode in ('neutral', 'plates', 'long_ring', 'diffuse')
     color = .5 if mode == 'neutral' else float(kit == 'colomboADK')
-    model = 'long_ring' if mode == 'long_ring' else 'plates'
-    source = RockKit(hat_model=model, hat_color=color) if plates else RockKit()
+    model = 'long_ring' if mode in ('long_ring', 'diffuse') else 'plates'
+    source = RockKit(hat_model=model, hat_color=color, hat_diffusion=float(mode == 'diffuse')) if plates else RockKit()
     gap = {'closed': 0., 'foot': 0., 'half': .5}.get(art, 1.) if opening is None else opening
     # Use the old open voice with a shorter ring for half-open, and also
     # compare an old-voice control with approximate matched durations.
@@ -98,7 +98,15 @@ def tail_times(x):
     return np.searchsorted(energy, np.array([.50, .95, .99])*energy[-1])*1000./SR
 
 
-def measure(case, raw, ear=None, *, full_tail=False):
+def texture(x):
+    """Fraction of power in the 18 largest bins and power centroid at 10.77 Hz/bin."""
+    f, p = welch(x, SR, nperseg=4096, noverlap=3072)
+    if p.sum() < 1e-20:
+        raise ValueError('silent texture interval')
+    return np.array([np.partition(p, -18)[-18:].sum()/p.sum(), f@p/p.sum()])
+
+
+def measure(case, raw, ear=None, *, full_tail=False, compare_texture=False):
     ref, start = align(raw)
     art = case['art']
     cue = closure(ref) if art == 'close' else None
@@ -114,7 +122,15 @@ def measure(case, raw, ear=None, *, full_tail=False):
     row.update(opening=case.get('opening'), file=Path(case.get('path', '')).name)
     if full_tail:
         row['full_ms'] = tail_times(ref).tolist()
-    for mode in (*MODES, 'long_ring') if full_tail else MODES:
+    modes = (*MODES, 'long_ring') if full_tail else MODES
+    windows = {'middle': slice(24255, SR), 'late': slice(SR, 77175)}
+    if compare_texture:
+        if not full_tail or not transfer or len(ref) < 77175:
+            raise ValueError('texture needs a full 1.75 s Salamander tail')
+        modes = ('long_ring', 'diffuse')
+        for key, sl in windows.items():
+            row[key] = texture(ref[sl]).tolist()
+    for mode in modes:
         if transfer and mode == 'plates':
             continue  # The independent kit has no fitted color.
         row[mode] = []
@@ -133,6 +149,11 @@ def measure(case, raw, ear=None, *, full_tail=False):
                 score['full_ms'] = times.tolist()
                 for percent, error in zip((50, 95, 99), abs(times-row['full_ms']), strict=True):
                     score[f'full{percent}_ms'] = float(error)
+            if compare_texture:
+                for key, sl in windows.items():
+                    shape = texture(y[sl])
+                    score[key] = shape.tolist()
+                    score[key+'_mae'] = abs(shape-row[key]).tolist()
             if cue is not None:
                 # The 10 ms frame containing the cue and twelve subsequent frames.
                 i = int(cue*100)
@@ -141,7 +162,7 @@ def measure(case, raw, ear=None, *, full_tail=False):
     return row
 
 
-def audit(cases, output, ear=None, *, full_tail=False):
+def audit(cases, output, ear=None, *, full_tail=False, compare_texture=False):
     seen = set()
     rows = []
     for case in cases:
@@ -154,7 +175,8 @@ def audit(cases, output, ear=None, *, full_tail=False):
         if digest in seen:
             raise ValueError(f'duplicate decoded hit {path.name}')
         seen.add(digest)
-        row = measure(case, raw, ear if case['role'] == 'check' else None, full_tail=full_tail)
+        row = measure(case, raw, ear if case['role'] == 'check' else None,
+                      full_tail=full_tail, compare_texture=compare_texture)
         rows.append(row)
         print(path.name, row['cue'], round(row['seconds'], 3), flush=True)
         output.write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
@@ -166,6 +188,7 @@ if __name__ == '__main__':
     parser.add_argument('output', type=Path)
     parser.add_argument('--checkpoint', type=Path)
     parser.add_argument('--full-tail', action='store_true', help='measure full energy times and long-ring hats')
+    parser.add_argument('--texture', action='store_true', help='compare late texture of freely ringing Salamander hits')
     args = parser.parse_args()
     ear = None
     if args.checkpoint:
@@ -173,4 +196,7 @@ if __name__ == '__main__':
 
         torch.set_num_threads(2)
         ear = MertEar(args.checkpoint)
-    audit(json.loads(args.manifest.read_text()), args.output, ear, full_tail=args.full_tail)
+    cases = json.loads(args.manifest.read_text())
+    if args.texture:
+        cases = [case for case in cases if case['art'] in ('open', 'half') and case['opening'] >= .75]
+    audit(cases, args.output, ear, full_tail=args.full_tail or args.texture, compare_texture=args.texture)

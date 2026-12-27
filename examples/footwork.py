@@ -80,6 +80,7 @@ def footwork(model):
     stick(7, 2., .88, 1.)
     foot(7, 3.5, .74)
     kit = RockKit(hat_model=model, hat_color=.5 if model == 'plates' else 0.,
+                  hat_diffusion=1. if model == 'long_ring' else 0.,
                   resonant_snare=True, wire_brightness=.6, wire_tau=.085, rimshot=.15)
     return Song(Track('kit', kit)(place(strokes, length=32)), bpm=104, seed=271,
                 sample_rate=44100, title='Footwork', loudness=-22.)
