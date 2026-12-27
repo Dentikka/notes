@@ -32,6 +32,8 @@ REPEATS = ("felt", "graded", "lift", "action")
 def jobs(root, split, groups):
     for group in groups:
         folder = root / ("ENSTDk" + group[:2]) / group[3:]
+        if not folder.exists():
+            folder = folder.parent / "ISOL" / folder.name
         index = folder / "index.json"
         hashes = json.loads(index.read_text()) if index.exists() else {}
         paths = sorted(folder.glob("MAPS_ISOL_*.mid"))
@@ -208,6 +210,56 @@ def summary(rows):
                 print(field, "all" if pedal is None else int(pedal), len(data), np.round(np.mean(data, axis=0), 2))
 
 
+def per_key(rows, groups, fields):
+    """Equal weight per keyboard key. A missing band never scores as zero error."""
+    by_pitch = {}
+    for row in rows:
+        if row["group"] not in groups:
+            continue
+        scores = [row[f] for f in fields if f in row]
+        if scores:
+            by_pitch.setdefault(row["key"], []).append(np.mean(scores, axis=0))
+    if not by_pitch:
+        return None
+    pitches = sorted(by_pitch)
+    means = np.array([np.mean(by_pitch[k], axis=0) for k in pitches])
+    delta = means[:, 0] - means[:, -1]
+    ids = np.random.default_rng(954).integers(len(pitches), size=(12000, len(pitches)))
+    interval = np.percentile(delta[ids].mean(axis=1), [2.5, 97.5])
+    # Keep both the greatest remaining mismatch and the largest regression.
+    cases = sorted(
+        (
+            dict(key=k, n=len(by_pitch[k]), errors_db=s.tolist(), improvement_db=float(v))
+            for k, s, v in zip(pitches, means, delta, strict=True)
+        ),
+        key=lambda case: case["errors_db"][-1],
+        reverse=True,
+    )
+    return dict(
+        n=sum(map(len, by_pitch.values())),
+        keys=len(pitches),
+        means=means.mean(axis=0).tolist(),
+        paired_delta_ci=interval.tolist(),
+        wins=int(sum(delta > 0)),
+        largest_loss=min(cases, key=lambda case: case["improvement_db"])["key"],
+        cases=cases,
+    )
+
+
+def diagnose(rows):
+    result = {}
+    for group in ("Cl-ST", "Cl-NO", "Cl-ST+Cl-NO", "Am-ST", "Cl-RE", "Am-RE"):
+        groups = group.split("+")
+        if not set(groups).issubset({r["group"] for r in rows}):
+            continue
+        tests = {"strike": ("strike",), "gap": ("gap",)} if group.endswith("RE") else {"release": ("H1", "upper")}
+        for label, fields in tests.items():
+            report = per_key(rows, groups, fields)
+            if report is not None:
+                result[group + " " + label] = report
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
@@ -226,7 +278,11 @@ def main():
     if not rows:
         raise ValueError("No matching notes")
     a.out.write_text(
-        json.dumps(dict(split=a.split, isolated=NAMES, repeated=REPEATS, rows=rows), indent=2, allow_nan=False)
+        json.dumps(
+            dict(split=a.split, isolated=NAMES, repeated=REPEATS, rows=rows, by_key=diagnose(rows)),
+            indent=2,
+            allow_nan=False,
+        )
     )
     summary(rows)
 
