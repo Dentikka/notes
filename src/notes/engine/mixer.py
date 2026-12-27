@@ -30,7 +30,7 @@ from notes.engine.dsp import db_to_gain, stable_seed
 from notes.engine.effects.spectral_guide import SpectralGuide
 from notes.engine.hi_hat import damp_plate, opening, pedal_motion
 from notes.engine.instruments.coupled_piano import CoupledPiano
-from notes.engine.instruments.orchestral import BowedString, Piano
+from notes.engine.instruments.orchestral import BowedString, Piano, Violin
 from notes.engine.instruments.rock_drums import RockKit
 from notes.engine.instruments.strings import ElectricGuitar
 from notes.engine.loudness import limit, lufs, peak_db
@@ -93,7 +93,8 @@ def _render_voices(
     """Sum of all voices into a buffer of `n` samples that starts `offset` samples into the song."""
     out = np.zeros(n)
     if isinstance(instrument, BowedString) and any(e.param('bow_group') is not None for e in events):
-        events = bow_phrases(events, tempo)
+        fingerings = isinstance(instrument, Violin) and instrument.violin_model == "concert"
+        events = bow_phrases(events, tempo, fingerings=fingerings)
     choke = instrument if choke_source is None else choke_source
     plates = isinstance(instrument, RockKit) and instrument.hat_model != 'legacy'
     pedal = pedal_motion(events, tempo, ctx) if plates else ()
