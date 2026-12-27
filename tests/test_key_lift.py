@@ -2,7 +2,6 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-
 from notes import Note, Piano, Song, Track
 from notes.engine import RenderContext, Voice, build_instrument
 from notes.engine.dampers import damper_motions, graded_curves

@@ -12,14 +12,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
-from scipy.io import wavfile
-from scipy.ndimage import uniform_filter1d
-from scipy.signal import butter, sosfilt
-
 from notes import Piano
 from notes.engine import RenderContext, Voice, key_return
 from notes.engine.dampers import damper_motions, render_graded, render_release
 from notes.performance import read_midi_performance
+from scipy.io import wavfile
+from scipy.ndimage import uniform_filter1d
+from scipy.signal import butter, sosfilt
 
 SR = 44100
 CTX = RenderContext(SR, 60.0)

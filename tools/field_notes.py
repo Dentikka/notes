@@ -16,13 +16,12 @@ from pathlib import Path
 
 import imageio_ffmpeg
 import numpy as np
-from scipy.signal import resample_poly
-
 from notes.engine import read_wav
 from notes.engine.loudness import lufs
 from notes.engine.mixer import _render_track
 from notes.ir import Score
 from notes.performance import read_midi_performance
+from scipy.signal import resample_poly
 
 # Key, genre, metre, beat number and label of each section.
 PROGRAM = {
