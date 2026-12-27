@@ -91,6 +91,21 @@ def test_bad_switch():
             PedalDrive.rodent(mode=value)
 
 
+@pytest.mark.parametrize("mode", ["normal", "turbo", "solo"])
+def test_input_pad_is_applied_to_the_whole_pedal(mode):
+    p = PedalDrive.rodent(mode=mode)
+    assert "input_db" not in p.to_spec()
+    ctx = RenderContext(44100, 90)
+    x = 0.12 * np.sin(np.arange(24000) * 2.0 * np.pi * 247 / ctx.sr)
+    y = replace(p, input_db=-23.0)
+    np.testing.assert_array_equal(y.process(x, ctx), p.process(x * 10.0 ** (-23.0 / 20.0), ctx))
+    assert build_effect(y.to_spec()) == y
+    assert not np.allclose(replace(p, trim_db=p.trim_db - 23.0).process(x, ctx), y.process(x, ctx))
+    for bad in (-61.0, 25.0, np.inf, True):
+        with pytest.raises(ValueError):
+            replace(p, input_db=bad)
+
+
 @pytest.mark.parametrize("factory", [SingleCoilGuitar.round_pick, SingleCoilGuitar.wide_pick])
 def test_guitar_roundtrip_and_palm_control(factory):
     v = factory(pick_return=1.0, drive_stage=PedalDrive.rodent(mode="turbo"))

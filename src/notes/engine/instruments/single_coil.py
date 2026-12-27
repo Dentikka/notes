@@ -147,9 +147,14 @@ class SingleCoilGuitar(Instrument):
 
     @classmethod
     def round_pick(cls, **overrides):
-        """Middle pickup for ringing notes, calibrated at velocity .75."""
+        """Middle pickup for ringing notes, calibrated at velocity .75.
+
+        For moderate breakup the stock pedal pads the DI by 23 dB. Pass
+        drive_stage=PedalDrive.rodent() for the unattenuated test level.
+        The amplifier-off path is independent of this setting.
+        """
         options = dict(voicing='round', pickup='middle', palm_model='contact', harmonic_motion=1.,
-                       drive_stage=PedalDrive.rodent(), cabinet='combo')
+                       drive_stage=PedalDrive.rodent(input_db=-23.), cabinet='combo')
         return cls(**{**options, **overrides})
 
     @classmethod

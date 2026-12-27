@@ -106,7 +106,8 @@ class PedalDrive(Effect):
     from logarithmic soft saturation (0) to a limiting tanh (1). bias controls
     asymmetry. direct adds a parallel, unclipped AC-coupled signal.
     The presence shelf and output filter act on the resulting harmonics.
-    trim_db determines the final output level without affecting distortion.
+    input_db adjusts the signal entering both paths. trim_db determines
+    the final output level without affecting distortion.
     With integrated=True the nonlinear stage averages across each sample
     interval at the oversampled rate to reduce foldback at large gains.
 
@@ -125,6 +126,13 @@ class PedalDrive(Effect):
     cutoff_hz: float = 6500.
     trim_db: float = -20.
     integrated: bool = False
+    input_db: float = 0.
+
+    def to_spec(self):
+        spec = super().to_spec()
+        if not self.input_db:
+            spec.pop('input_db')
+        return spec
 
     @classmethod
     def rodent(cls, distortion: float = .5, filter_position: float = .5, *,
@@ -199,7 +207,7 @@ class PedalDrive(Effect):
             ('gain_db', -24., 84.), ('tight_hz', 20., 6000.), ('bass_db', -42., 12.),
             ('bandwidth_hz', 200., 24000.), ('compression', 0., 1.), ('bias', -1., 1.),
             ('direct', 0., 12.), ('presence_hz', 50., 18000.), ('presence_db', -30., 18.),
-            ('cutoff_hz', 150., 24000.), ('trim_db', -80., 24.)
+            ('cutoff_hz', 150., 24000.), ('trim_db', -80., 24.), ('input_db', -60., 24.)
         ):
             value = getattr(self, name)
             if (isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating))
@@ -231,6 +239,8 @@ class PedalDrive(Effect):
         if not x.size:
             return x.copy()
         sr = ctx.sr
+        if self.input_db:
+            x = x*db_to_gain(self.input_db)
         direct = x-_pole(x, sr, 22.)
         pre = direct+(db_to_gain(self.bass_db)-1.)*_pole(direct, sr, self.tight_hz)
         wet = self._clip(_pole(pre, sr, self.bandwidth_hz), factor)
