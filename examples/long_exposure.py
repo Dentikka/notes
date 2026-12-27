@@ -1,6 +1,6 @@
 """Long Exposure. A clean electric line, piano answers and a single bowed bass line.
 
-NOTES_COIL_TONE selects stock, fsbs or egfx. NOTES_TRIO=0 isolates the
+NOTES_COIL_TONE selects stock, fsbs, fsbs-even or egfx. NOTES_TRIO=0 isolates the
 pickup, without space or accompaniment. The guitar events never change.
 """
 from __future__ import annotations
@@ -126,19 +126,22 @@ def cello_part():
     return cat(*strokes)
 
 
-def build(tone='fsbs', trio=True):
-    profile = None if tone == 'stock' else CoilResponse.preset(tone)
+def build(tone='fsbs-even', trio=True):
+    if tone == 'fsbs-even':
+        profile = CoilResponse.preset('fsbs', secondary=1.)
+    else:
+        profile = None if tone == 'stock' else CoilResponse.preset(tone)
     source = SingleCoilGuitar(pickup='bridge', amplified=False, fret_damping=1., response=profile)
     space = [Delay(time=.75, feedback=.20, mix=.085, tone=2600), Reverb(size=.52, mix=.17)] if trio else []
     music = Track('electric', source, fx=space)(guitar_part())
     if trio:
-        piano = Track('piano', Piano(model='hammer_damped', release=.17), gain=20., pan=.21,
+        piano = Track('piano', Piano(model='hammer_damped', release=.17), gain=19., pan=.21,
                       fx=[Filter(kind='highpass', cutoff=100), Reverb(size=.45, damp=.57, mix=.16)])
-        cello = Track('cello', Cello(pressure=.46, vibrato=.065, bow_noise=.032, release=.23),
-                      pan=-.2, gain=-3., fx=[Reverb(size=.45, damp=.55, mix=.135)])
+        cello = Track('cello', Cello(pressure=.46, vibrato=.065, bow_noise=.032, release=.23, bow_noise_lowpass=4000.),
+                      pan=-.2, gain=-1.2, fx=[Reverb(size=.45, damp=.55, mix=.135)])
         music = music | piano(piano_part()) | cello(cello_part())
     tempo = [(0, 74), (8, 77), (16, 80), (32, 83), (44, 77), (48, 74), (56, 68), (59, 60), (60, 55)]
     return Song(music, title='Long Exposure', key='E major', tempo=tempo, sample_rate=44100, seed=571, loudness=-21.)
 
 
-song = build(os.environ.get('NOTES_COIL_TONE', 'fsbs'), os.environ.get('NOTES_TRIO', '1') == '1')
+song = build(os.environ.get('NOTES_COIL_TONE', 'fsbs-even'), os.environ.get('NOTES_TRIO', '1') == '1')
