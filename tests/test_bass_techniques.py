@@ -128,3 +128,23 @@ def test_contact_override_is_open_length_and_clank_can_be_silenced():
             voice(**params, pick_position=bad)
     with pytest.raises(ValueError, match='clank'):
         voice(**params, clank=np.nan)
+
+
+def test_retry_skips_false_pre_attack_only_after_pitch_failure(monkeypatch):
+    audit = runpy.run_path(str(Path(__file__).parents[1]/'tools'/'bass_technique_audit.py'))
+    sr = audit['SR']
+    wave = np.zeros(3*sr)
+    t = np.arange(sr)/sr
+    wave[:sr] = .15*np.sin(2*np.pi*290*t)
+    wave[sr:] = np.sin(2*np.pi*110*np.arange(2*sr)/sr)
+    locate = audit['locate']
+    monkeypatch.setitem(locate.__globals__, 'read', lambda case, **opts: audit['align'](wave, **opts))
+    assert locate({'pitch': 45})[2] is None
+    _, at, hz, previous = locate({'pitch': 45}, retry_onset=True)
+    # One sinusoid resolves to the closest bin of the 65536-point spectrum.
+    expected = pytest.approx(110., abs=sr/65536/2)
+    assert previous == 0 and at/sr == pytest.approx(1., abs=.005) and hz == expected
+    # A softer but correct first note must not be replaced by a louder one.
+    wave[:sr] = .15*np.sin(2*np.pi*110*t)
+    _, at, hz, previous = locate({'pitch': 45}, retry_onset=True)
+    assert at == 0 and previous is None and hz == expected

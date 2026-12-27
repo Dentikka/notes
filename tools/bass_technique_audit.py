@@ -27,17 +27,17 @@ WINDOWS = {'attack': (0., .08), 'early': (.12, .5), 'tail': (.75, 1.35)}
 VARIANTS = ('legacy', 'common', 'articulated')
 
 
-def align(wave):
+def align(wave, *, threshold=.1):
     y = sosfiltfilt(butter(2, 25., fs=SR, btype='highpass', output='sos'), wave)
     frames = y[:len(y)//98*98].reshape(-1, 98)
     rms = np.sqrt(np.mean(frames**2, axis=1))
     if not np.isfinite(rms).all() or rms.max() < 1e-8:
         raise ValueError('invalid audio or silence')
-    i = max(0, int(np.argmax(rms > .1*rms.max()))-1)*98
+    i = max(0, int(np.argmax(rms > threshold*rms.max()))-1)*98
     return y[i:i+SPAN], i
 
 
-def read(case):
+def read(case, *, threshold=.1):
     path = Path(case['path'])
     if hashlib.sha256(path.read_bytes()).hexdigest() != case['sha256']:
         raise ValueError('incorrect reference hash')
@@ -47,7 +47,7 @@ def read(case):
     x, rate = read_wav(path)
     if rate != SR:
         raise ValueError('expected 44100 Hz')
-    return align(x.mean(0))
+    return align(x.mean(0), threshold=threshold)
 
 
 def tuning(x, prior):
@@ -154,7 +154,26 @@ def pairs(rows):
             yield row
 
 
-def audit(cases, output, ear=None, *, seed=271, controls=False):
+def locate(case, *, retry_onset=False):
+    """Keep the original alignment unless it fails the known-pitch test.
+
+    On failure only, a stronger threshold can bypass a quiet preceding
+    noise. The later candidate must still meet the same pitch criterion.
+    No synthetic audio or comparison score is involved in this choice.
+    """
+    prior = 440.*2**((case['pitch']-69)/12)
+    x, start = read(case)
+    hz = tuning(x, prior) if len(x) == SPAN else None
+    if retry_onset and hz is None and len(x) == SPAN:
+        candidate, later = read(case, threshold=.30)
+        if later > start and len(candidate) == SPAN:
+            found = tuning(candidate, prior)
+            if found is not None:
+                return candidate, later, found, start
+    return x, start, hz, None
+
+
+def audit(cases, output, ear=None, *, seed=271, controls=False, retry_onset=False):
     rows, seen = [], set()
     for case in cases:
         row = {k: case[k] for k in ('mode', 'string', 'fret', 'pitch', 'bass', 'split')}
@@ -162,9 +181,10 @@ def audit(cases, output, ear=None, *, seed=271, controls=False):
             raise ValueError('duplicate reference')
         seen.add(case['sha256'])
         rows.append(row)
-        x, start = read(case)
+        x, start, hz, rejected_start = locate(case, retry_onset=retry_onset)
+        if rejected_start is not None:
+            row['earlier_onset'] = rejected_start/SR
         prior = 440.*2**((case['pitch']-69)/12)
-        hz = tuning(x, prior) if len(x) == SPAN else None
         row.update(onset=start/SR, hz=hz)
         if hz is None:
             row['rejected'] = 'short window' if len(x) != SPAN else 'pitch unsupported'
@@ -203,6 +223,7 @@ if __name__ == '__main__':
     parser.add_argument('--seed', type=int, default=271)
     parser.add_argument('--checkpoint', type=Path)
     parser.add_argument('--controls', action='store_true', help='also test a neck-side slap and a darker Warwick DI')
+    parser.add_argument('--retry-onset', action='store_true', help='retry at 30%% only after a failed pitch check')
     args = parser.parse_args()
     ear = None
     if args.checkpoint:
@@ -210,4 +231,5 @@ if __name__ == '__main__':
 
         torch.set_num_threads(2)
         ear = MertEar(args.checkpoint)
-    audit(json.loads(args.manifest.read_text()), args.output, ear, seed=args.seed, controls=args.controls)
+    audit(json.loads(args.manifest.read_text()), args.output, ear, seed=args.seed, controls=args.controls,
+          retry_onset=args.retry_onset)
