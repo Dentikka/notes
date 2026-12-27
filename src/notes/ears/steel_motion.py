@@ -18,6 +18,10 @@ def _weighted_median(x, weights):
     return float(x[order[np.searchsorted(np.cumsum(w), 0.5 * w.sum())]])
 
 
+def _radius(t, sr):
+    return round(min(1.86 * t, 0.065 + 0.12 * t, 0.176) * sr / 2.0)
+
+
 def track(x, sr, f0):
     """Measure near-harmonic modal lines with variable-width Hann windows."""
     nfft = 1 << int(np.ceil(np.log2(sr / 3)))
@@ -31,8 +35,7 @@ def track(x, sr, f0):
     ix = ix.clip(1, nfft // 2 - 1)
     out = np.full((len(CENTRES), len(h), 3), np.nan)
     for j, t in enumerate(CENTRES):
-        width = min(1.86 * t, 0.065 + 0.12 * t, 0.176)
-        n = round(width * sr / 2.0) * 2
+        n = _radius(t, sr) * 2
         start = round(t * sr) - n // 2
         if start < 0 or start + n > len(x):
             continue
@@ -162,8 +165,17 @@ def pluck_motion(audio: np.ndarray, sr: int, pitch: float, *, a4: float = 440.0)
     onset = int(np.argmax(levels > 0.35 * levels.max())) * width
     if len(x) - onset < 0.4 * sr:
         raise ValueError("need .4 s of audio after the attack")
-    peaks = track(x[onset:] / levels.max() * 0.1, sr, float(a4) * 2 ** ((pitch - 69.0) / 12.0))
+    y = x[onset:] / levels.max() * 0.1
+    peaks = track(y, sr, float(a4) * 2 ** ((pitch - 69.0) / 12.0))
     drift, support = _drift(peaks)
-    if not support[5]:
+    # Noise also has local peaks. Require at least one resolved partial
+    # to account for a substantial part of the window's pressure.
+    anchor = CENTRES[5]
+    center, radius = round(anchor * sr), _radius(anchor, sr)
+    window = np.hanning(2 * radius)
+    section = y[center - radius : center + radius]
+    rms = np.linalg.norm(window * section) / np.linalg.norm(window)
+    strongest = np.max(np.nan_to_num(10.0 ** (peaks[5, :8, 1] / 20.0)))
+    if not support[5] or not rms or strongest < 0.42 * rms:
         raise ValueError("no pitch support at 330 ms")
     return PluckMotion(onset / sr, CENTRES, tuple(float(v) if np.isfinite(v) else None for v in drift), support)

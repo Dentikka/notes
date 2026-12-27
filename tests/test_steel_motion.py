@@ -126,3 +126,11 @@ def test_attack_fit_never_changes_the_slow_component():
     for bad in (True, np.inf, -1.0, 12.01):
         with pytest.raises(ValueError, match="attack_cents"):
             render(NEW, attack_cents=bad)
+
+
+@pytest.mark.parametrize("rate", [8000, 22050, 48000])
+def test_random_noise_cannot_drive_an_attack_estimate(rate):
+    for pitch in (40, 64, 76, 84):
+        x = np.random.default_rng(42).standard_normal(rate)
+        with pytest.raises(ValueError, match="no pitch support"):
+            pluck_motion(x, rate, pitch)
