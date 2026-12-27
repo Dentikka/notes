@@ -1,7 +1,8 @@
-"""Build the portable Field Notes mixer from the four 24-bit CLI masters and their scores.
+"""Build the portable Field Notes mixer from 24-bit CLI masters and their scores.
 
 Run with the directory containing kite_hill/, fault_line/ and pocket_change/
-and the directory containing balanced.wav, in that order. Requires notes[media].
+and the directory containing balanced.wav, in that order. With --set tickets
+pass just the parent of moss/, stage/ and exit/. Requires notes[media].
 """
 
 from __future__ import annotations
@@ -15,12 +16,13 @@ from pathlib import Path
 
 import imageio_ffmpeg
 import numpy as np
+from scipy.signal import resample_poly
+
 from notes.engine import read_wav
 from notes.engine.loudness import lufs
 from notes.engine.mixer import _render_track
 from notes.ir import Score
 from notes.performance import read_midi_performance
-from scipy.signal import resample_poly
 
 # Key, genre, metre, beat number and label of each section.
 PROGRAM = {
@@ -71,6 +73,33 @@ PROGRAM = {
 }
 
 
+TICKETS = {
+    "moss": (
+        "Камерный фолк",
+        "6/8",
+        [
+            (0, "Виолончель"),
+            (12, "Скрипка"),
+            (24, "Вариация"),
+            (36, "Ответ"),
+            (48, "Дуэт"),
+            (72, "Реприза"),
+            (84, "Кода"),
+        ],
+    ),
+    "stage": (
+        "Танго",
+        "4/4",
+        [(0, "Танго"), (16, "Акценты"), (32, "Кантилена"), (48, "Подъём"), (64, "Верхние ноты"), (80, "Кода")],
+    ),
+    "exit": (
+        "Фанк-рок",
+        "5/4",
+        [(0, "Бас"), (5, "Ударные"), (10, "Рифф"), (40, "Соло"), (60, "Бенды"), (80, "Реприза"), (110, "В унисон")],
+    ),
+}
+
+
 def compress(buf, dest, sr, *, bits=16):
     """Encode and verify stereo FLAC. The 24-bit path uses left-aligned signed PCM."""
     command = [imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-y"]
@@ -95,7 +124,7 @@ def compress(buf, dest, sr, *, bits=16):
     return np.frombuffer(dec, dtype).reshape(-1, 2).T / scale
 
 
-def render(root, dest, name, *, bits=16):
+def render(root, dest, name, *, bits=16, program=None):
     """Align the isolated inserts and effects returns with a master that did not need limiting."""
     dest.mkdir(parents=True, exist_ok=True)
     meta = json.loads((root / (name + ".meta.json")).read_text(encoding="utf-8"))
@@ -108,9 +137,11 @@ def render(root, dest, name, *, bits=16):
         raise ValueError(f"Invalid stereo master {name}")
     if len(read_midi_performance(root / (name + ".mid")).notes) != len(score.events):
         raise ValueError(f"MIDI note count differs from score for {name}")
-    genre, meter, sections = PROGRAM[name]
+    genre, meter, sections = (PROGRAM if program is None else program)[name]
     tm = score.tempo_map()
     times = [tm.seconds(b) for b, _ in sections] + [score.duration_seconds()]
+    if meter != "/".join(map(str, score.meter)) or times[0] != 0.0 or np.any(np.diff(times) <= 0):
+        raise ValueError(f"Check section markers and meter for {name}")
     peak = float(20 * np.log10(abs(resample_poly(y, 4, 1, axis=-1)).max()))
 
     def levels(buf):
@@ -180,14 +211,22 @@ def render(root, dest, name, *, bits=16):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
-    parser.add_argument("solo", type=Path)
+    parser.add_argument("solo", type=Path, nargs="?")
+    parser.add_argument("--set", choices=("original", "tickets"), default="original")
     parser.add_argument("--bits", type=int, choices=(16, 24), default=16)
     args = parser.parse_args()
+    if (args.set == "original") != (args.solo is not None):
+        parser.error("Pass the additional solo directory only for the original set")
+    program = TICKETS if args.set == "tickets" else PROGRAM
     pieces = [
         render(
-            args.solo if name == "balanced" else args.folder / name, args.folder / "parts" / name, name, bits=args.bits
+            args.solo if name == "balanced" else args.folder / name,
+            args.folder / "parts" / name,
+            name,
+            bits=args.bits,
+            program=program,
         )
-        for name in PROGRAM
+        for name in program
     ]
     html = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
     data = json.dumps(pieces, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c")
