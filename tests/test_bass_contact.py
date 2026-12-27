@@ -99,6 +99,20 @@ def test_onset_check_keeps_original_and_requires_a_sustained_attack(audit):
     assert before(x, 4400)
 
 
+@pytest.mark.parametrize("shift", [-1, 0, 1])
+def test_pitch_diagnostic_requires_repeated_low_harmonics(audit, shift):
+    estimate = audit["pitch_evidence"]
+    t = np.arange(44100) / 44100
+    expected = 196.0 * 2.0 ** (shift / 12.0)
+    phase = 2 * np.pi * expected * t
+    tone = np.sin(phase) + 1.2 * np.sin(2 * phase)
+    evidence = estimate(tone, 55)
+    assert evidence["frames"] == 5 and evidence["semitones"] == shift
+    assert evidence["estimate_hz"] == pytest.approx(expected, abs=0.3)
+    for unsupported in (np.sin(3 * phase), tone[:5500], np.zeros_like(t)):
+        assert estimate(unsupported, 55)["semitones"] is None
+
+
 def test_audit_has_no_recording_reuse_and_does_not_replace_primary_results(tmp_path, audit):
     wave = play(key=33, rate=44100, technique="finger", time=1.6, seed=4433, string=3)
     for fx in TRAVEL.inserts():

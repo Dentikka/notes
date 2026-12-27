@@ -21,6 +21,45 @@ SOURCES = ("articulated", "fixed", "travel")
 BANDS = (256, 1024, 2048)
 
 
+def pitch_evidence(x, midi):
+    """Report a neighbouring pitch only when its low modes support it.
+
+    A nominal pitch may be absent, mistuned or covered by noise. A lone
+    high partial is not enough to suggest a new label. Diagnostic only.
+    """
+    base = 440.0 * 2 ** ((midi - 69) / 12)
+    grid = base * 2.0 ** (np.arange(-148.0, 149.0) / 1200.0)
+    multiples = np.arange(1.0, 9.0)[:, None]
+    bins = np.fft.rfftfreq(65536, 1.0 / SR)
+    estimates = []
+    for offset in (0.05, 0.12, 0.19, 0.26, 0.33):
+        frame = x[round(SR * offset) : round(SR * (offset + 0.20))]
+        if len(frame) < 0.19 * SR:
+            break
+        p = abs(np.fft.rfft(frame * np.hanning(len(frame)), 65536)) ** 2
+        if p.sum() < 1.0e-14:
+            continue
+        scores = np.interp(multiples * grid, bins, p)
+        best = int(np.argmax(np.sum(np.sqrt(scores), axis=0)))
+        if best in (0, len(grid) - 1):
+            continue
+        f = grid[best]
+        harmonic = np.rint(bins / f)
+        near = abs(bins - harmonic * f) < min(0.23 * f, 8.0)
+        low = near & (harmonic >= 1) & (harmonic <= 2)
+        share = p[low].sum() / p.sum()
+        if share > 0.16 and p[near & (harmonic >= 1)].sum() > 0.59 * p.sum():
+            estimates.append(float(f))
+    out = dict(estimate_hz=None, semitones=None, frames=len(estimates))
+    if len(estimates) >= 3:
+        cents = 1200.0 * np.log2(np.array(estimates) / base)
+        median = float(np.median(cents))
+        shift = round(median / 100.0)
+        if abs(median - 100 * shift) <= 35 and np.sum(abs(cents - 100 * shift) <= 35) >= 3:
+            out.update(estimate_hz=float(np.median(estimates)), semitones=shift)
+    return out
+
+
 def before_attack(x, later):
     """Check for a long weak interval before a distinct, sustained rise."""
     if not 0.055 * SR < later < 0.39 * SR:
@@ -89,6 +128,7 @@ def evaluate(job):
     anchors = {}
     if hz is None:
         row["rejected"] = "short window" if len(x) != ba.SPAN else "unsupported pitch"
+        row["pitch_evidence"] = pitch_evidence(x, case["pitch"])
     else:
         anchors["original"] = (x, hz)
     replacement = additional_onset(case, x, start)
