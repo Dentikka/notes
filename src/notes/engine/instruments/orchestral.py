@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 from scipy.signal import lfilter
 
-from notes.engine import violin_bridge
+from notes.engine import key_return, violin_bridge
 from notes.engine.articulation import _partial_gain_points, _unison_strings, pitch_curve
 from notes.engine.base import Instrument, RenderContext, Voice
 from notes.engine.bow_phrase import (
@@ -20,7 +20,7 @@ from notes.engine.bow_phrase import (
     vibrato_profile,
 )
 from notes.engine.bow_turn import turn_curves
-from notes.engine.dampers import render_release
+from notes.engine.dampers import render_graded, render_release
 from notes.engine.dsp import adsr, biquad, filt, vel_gain
 from notes.engine.hammer import _radiation_loss_scale, _upper_controls
 from notes.engine.piano_impact import _impact_controls, impact_duration, piano_impact
@@ -135,6 +135,11 @@ class Piano(Instrument):
     without exciting a hammer. resonance_time scales receiver lifetimes.
     Per-note undamped=True also free-rings without a pedal event; it models the
     absence of a key damper, not sympathetic resonance or a universal key range.
+    In hammer models, damper_model="graded" uses separate fundamental and
+    overtone losses. With repeat_lift=True, a later press on the same key
+    lifts the damper on its residual vibration, including with no pedal.
+    key_return (0..3, also per note) adds a separate mechanical return
+    at physical key-up, including under pedal and on undamped treble keys.
     brightness controls hammer hardness, detune is unison spread in cents.
     model="soundboard" enables hammer-position coloration and two-stage decay;
     model="hammer" integrates a nonlinear felt contact exciting string modes.
@@ -202,6 +207,8 @@ class Piano(Instrument):
     impact_velocity_power: float = 1.0
     impact_delay: float = 0.0
     damper_model: str = 'legacy'
+    repeat_lift: bool = False
+    key_return: float = 0.
     undamped_from: int | None = None
     ring_method: str = 'direct'
     register_model: str = 'uniform'
@@ -235,6 +242,10 @@ class Piano(Instrument):
             spec.pop('register_model')
         if not self.grand_body:
             spec.pop('grand_body')
+        if not self.repeat_lift:
+            spec.pop('repeat_lift')
+        if not self.key_return:
+            spec.pop('key_return')
         return spec
 
     def __post_init__(self) -> None:
@@ -251,8 +262,13 @@ class Piano(Instrument):
         if (self.ring_method not in ('direct', 'blocks')
                 or (self.ring_method == 'blocks' and self.model not in ('hammer', 'hammer_damped'))):
             raise ValueError('ring_method must be direct, or blocks for a hammer piano')
-        if self.damper_model not in ('legacy', 'felt'):
-            raise ValueError('damper_model must be legacy or felt')
+        if self.damper_model not in ('legacy', 'felt', 'graded'):
+            raise ValueError('damper_model must be legacy, felt or graded')
+        if self.damper_model == 'graded' and self.model not in ('hammer', 'hammer_damped'):
+            raise ValueError('graded damping requires a hammer model')
+        if not isinstance(self.repeat_lift, bool):
+            raise ValueError('repeat_lift must be boolean')
+        object.__setattr__(self, 'key_return', key_return.control(self.key_return))
         if self.undamped_from is not None and (
                 type(self.undamped_from) is not int or not 0 <= self.undamped_from <= 127):
             raise ValueError('undamped_from must be a MIDI key or None')
@@ -312,6 +328,12 @@ class Piano(Instrument):
             tail = max(tail, impact_duration(self.impact_decay, self.impact_delay))
         return tail
 
+    def release_time_for(self, params):
+        length = self.release_time()
+        if key_return.control(params.get('key_return', self.key_return)):
+            length = max(length, key_return.LENGTH)
+        return length
+
     @staticmethod
     def _free_ring(v: Voice) -> bool:
         undamped = v.params.get('undamped', False)
@@ -348,15 +370,24 @@ class Piano(Instrument):
             raise ValueError('radiation_compensation must be between 0 and 1')
 
     def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
+        action = key_return.control(v.params.get('key_return', self.key_return))
+        y = self._strings(v, ctx, rng)
+        if action:
+            return key_return.add_return(y, v, ctx, rng, self.level*action)
+        return y
+
+    def _strings(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
         if not self._free_ring(v):
             if self.undamped_from is not None and v.pitch >= self.undamped_from and 'undamped' not in v.params:
                 v = replace(v, damper_motion=((0., 1.),))
+            if self.damper_model == 'graded':
+                return render_graded(self._render_key, v, ctx, rng, limit=self.release_time(), release=self.release)
             if v.damper_motion or self.damper_model == 'felt':
                 return render_release(self._render_key, v, ctx, rng, limit=self.release_time(),
                                       release=self.release, felt=self.damper_model == 'felt')
         return self._render_key(v, ctx, rng)
 
-    def _render_key(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
+    def _render_key(self, v: Voice, ctx: RenderContext, rng: np.random.Generator, *, damping=None) -> np.ndarray:
         points = _partial_gain_points(v.params.get('partial_gain_points', self.partial_gain_points))
         strings = _unison_strings(v.params.get('unison_strings', self.unison_strings))
         speeds = _hammer_speed_points(v.params.get('hammer_speed_points', self.hammer_speed_points))
@@ -408,6 +439,8 @@ class Piano(Instrument):
                 if not np.isfinite(stiffness) or stiffness < 0:
                     raise ValueError("per-note stiffness must be finite and nonnegative")
             readout_options = {'partial_gain_points': points} if points else {}
+            if damping is not None:
+                readout_options['_damping'] = damping
             if strings is not None:
                 readout_options['unison_strings'] = strings
             if 'hammer_speed' in v.params:

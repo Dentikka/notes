@@ -2,7 +2,7 @@
 <html lang="ru">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Field Notes · Четыре пьесы</title>
+<title>Field Notes</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#131819;color:#f8f2e7;font:15px/1.45 system-ui,sans-serif}
 main{width:min(1120px,93%);margin:0 auto;padding:32px 0}
@@ -15,7 +15,7 @@ small,.muted,.index{color:#afbdba}header small{letter-spacing:2px}.muted{font-si
 button,input{cursor:pointer;accent-color:var(--ink)}button{font:inherit;border:1px solid #435050;padding:.55em .9em;
  background:transparent;border-radius:6px;color:inherit;transition:background .12s}
 button:hover{background:#324040}button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:3px}
-nav{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+nav{display:grid;grid-template-columns:repeat(var(--tracks,4),1fr);gap:10px}
 nav button{text-align:left;padding:14px 16px;border-color:#374141;background:#1f2728;position:relative}
 nav strong{display:block;font-size:19px;letter-spacing:-.6px;margin-top:8px}nav button[aria-current=true]{border-color:var(--ink)}
 nav button[aria-current=true] .index{color:var(--ink)}
@@ -40,6 +40,7 @@ h1+span{color:var(--ink)}.summary{margin-bottom:24px}.transport{background:#222b
 .row{gap:8px}footer{margin-top:22px;border-top:1px solid #354142;padding-top:16px}
 #error{color:#f89c8c}
 @media(max-width:720px){
+ nav button:last-child:nth-child(odd){grid-column:1/-1}
  main{padding:16px 0}.brand{font-size:15px}header{margin-bottom:15px}header small{font-size:10px}
  nav{grid-template-columns:1fr 1fr;gap:6px}nav button{padding:10px}nav strong{font-size:16px;margin-top:4px}
  .channel{display:grid;grid-template-columns:158px 1fr;gap:4px 12px}
@@ -50,7 +51,7 @@ h1+span{color:var(--ink)}.summary{margin-bottom:24px}.transport{background:#222b
 }
 </style>
 <main>
-<header><div class="brand">FIELD <i>NOTES</i></div><small>04 ПЬЕСЫ · СТЕРЕО</small></header>
+<header><div class="brand">FIELD <i>NOTES</i></div><small id="count"></small></header>
 <nav id="playlist" aria-label="Композиции"></nav>
 <section class="summary"><h1 id="title"></h1><span id="info"></span></section>
 <div class="transport">
@@ -191,6 +192,10 @@ function choose(next,play){
   record.sections.forEach((v,i)=>button($('chapters'),v,()=>jump(record.times[i])));
   strips=Object.keys(record.parts).map(channel); adjust();sync(); if(play)start();
 }
+const heading=album.length===3?'Три пьесы':'Четыре пьесы';
+document.title='Field Notes · '+heading;
+$('count').textContent=String(album.length).padStart(2,'0')+' ПЬЕСЫ · СТЕРЕО';
+$('playlist').style.setProperty('--tracks',album.length);
 album.forEach((r,i)=>{
   const b=button($('playlist'),'',()=>choose(i,true));
   make('div',b,'index','0'+(i+1)+'  /  '+format(r.seconds));
