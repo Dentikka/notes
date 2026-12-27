@@ -1,0 +1,203 @@
+"""Paired five-technique evaluation on isolated IDMT-SMT-Bass notes.
+
+Use one gain match per take in the 100-300 ms interval. Compare a legacy
+proxy, the new bass fixed at fingerstyle, and the same bass changing touch.
+Pair tests use a second pass with equal tuning and a shared seed by key.
+No recordings, phases or fitted note contours enter the instrument.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from itertools import combinations
+from pathlib import Path
+
+import numpy as np
+from notes import BassGuitar
+from notes.ears import MertEar
+from notes.engine import RenderContext, Voice, read_wav
+from notes.engine.bass import OPEN, STYLES
+from scipy.signal import butter, sosfiltfilt, stft, welch
+
+SR = 44100
+SPAN = round(1.35*SR)
+CTX = RenderContext(SR, 60)
+WINDOWS = {'attack': (0., .08), 'early': (.12, .5), 'tail': (.75, 1.35)}
+VARIANTS = ('legacy', 'common', 'articulated')
+
+
+def align(wave):
+    y = sosfiltfilt(butter(2, 25., fs=SR, btype='highpass', output='sos'), wave)
+    frames = y[:len(y)//98*98].reshape(-1, 98)
+    rms = np.sqrt(np.mean(frames**2, axis=1))
+    if not np.isfinite(rms).all() or rms.max() < 1e-8:
+        raise ValueError('invalid audio or silence')
+    i = max(0, int(np.argmax(rms > .1*rms.max()))-1)*98
+    return y[i:i+SPAN], i
+
+
+def read(case):
+    path = Path(case['path'])
+    if hashlib.sha256(path.read_bytes()).hexdigest() != case['sha256']:
+        raise ValueError('incorrect reference hash')
+    if (case['mode'] not in STYLES or not 1 <= case['string'] <= 4 or not 0 <= case['fret'] <= 12
+            or OPEN[case['string']-1]+case['fret'] != case['pitch']):
+        raise ValueError('inconsistent bass position')
+    x, rate = read_wav(path)
+    if rate != SR:
+        raise ValueError('expected 44100 Hz')
+    return align(x.mean(0))
+
+
+def tuning(x, prior):
+    # A quiet fundamental is common in thumb slaps. Require several
+    # supported frames with energy near integer multiples of the prior.
+    hz = np.fft.rfftfreq(65536, 1/SR)
+    grid = prior*2**(np.arange(-70., 71.)/1200)
+    estimates = []
+    for t in (.08, .18, .28, .38, .48):
+        part = x[round(SR*t):round(SR*(t+.24))]
+        p = abs(np.fft.rfft(part*np.hanning(len(part)), 65536))**2
+        scores = np.sqrt(np.interp(np.arange(1, 11)[:, None]*grid, hz, p)).sum(0)
+        index = int(np.argmax(scores))
+        ratio = hz/grid[index]
+        harmonic = (ratio > .5) & (abs(ratio-np.rint(ratio)) < .23)
+        if 0 < index < len(grid)-1 and p[harmonic].sum() > .5*p.sum():
+            estimates.append(grid[index])
+    return float(np.median(estimates)) if len(estimates) >= 3 else None
+
+
+def render(case, variant, frequency, seed):
+    mode = case['mode']
+    params = {'string': case['string']}
+    if variant == 'legacy':
+        # The old source has no dedicated thumb/pop. Give them a harder
+        # pluck and stronger clank than its ordinary picked control.
+        slap = mode in ('thumb', 'pop')
+        bass = BassGuitar(brightness=.8 if slap or mode == 'pick' else .4, clank=1. if slap else .3)
+        params['palm_mute'] = mode == 'mute'
+    elif variant in ('common', 'articulated'):
+        bass = BassGuitar.articulated()
+        params['technique'] = 'finger' if variant == 'common' else mode
+    else:
+        raise ValueError('unknown source')
+    v = Voice(frequency, case['pitch'], 1.6, .7, params)
+    y = bass.voice(v, CTX, np.random.default_rng(seed))
+    for fx in bass.inserts():
+        y = fx.process(y[None], CTX)[0]
+    return align(y)[0]
+
+
+def db(x):
+    return float(10*np.log10(1e-15+np.mean(x*x)))
+
+
+def normalized(y):
+    return y*10**((-24.-db(y[4410:13230]))/20.)
+
+
+def signature(y, freq):
+    """Impact contrasts, high-frequency power and sustained harmonic ratios."""
+    y = normalized(y)
+    shape = []
+    for a, b in ((0., .02), (.02, .08), (.12, .38), (.75, 1.35)):
+        frame = y[round(a*SR):round(b*SR)]
+        shape.append(max(-60., db(frame)+24.))
+        if a < .75:
+            f, p = welch(frame, SR, nperseg=min(2048, len(frame)))
+            for edge in (500, 2000):
+                shape.append(float(10*np.log10(max(1e-6, p[f > edge].sum()/max(p.sum(), 1e-20)))))
+    frame = y[4410:17640]
+    p = abs(np.fft.rfft(frame*np.hanning(len(frame)), 65536))**2
+    hz = np.fft.rfftfreq(65536, 1/SR)
+    powers = np.array([p[abs(hz-k*freq) < freq*.24].sum() for k in range(1, 11)])
+    shape.extend(10*np.log10(np.maximum(1e-5, powers/max(powers.sum(), 1e-20))))
+    return np.array(shape)
+
+
+def features(x, freq, ear):
+    y = normalized(x)
+    signature_db = signature(y, freq)
+    parts = {}
+    for key, (a, b) in WINDOWS.items():
+        w = y[round(a*SR):round(b*SR)]
+        parts[key] = [abs(stft(w, SR, nperseg=n)[2]) for n in (512, 2048)], db(w)
+    return signature_db, parts, ear.embed_audio(y, SR) if ear else None
+
+
+def pairs(rows):
+    groups = {}
+    for row in rows:
+        if 'rejected' not in row:
+            key = row['bass'], row['string'], row['fret']
+            group = groups.setdefault(key, {})
+            if row['mode'] in group:
+                raise ValueError('duplicate technique on the same bass, string and fret')
+            group[row['mode']] = row
+    for (bass, string, fret), group in groups.items():
+        for left, right in combinations(STYLES, 2):
+            if left not in group or right not in group:
+                continue
+            a, b = group[left], group[right]
+            ref = np.subtract(a['signature'], b['signature'])
+            row = dict(bass=bass, string=string, fret=fret, pair=f'{left}-{right}')
+            for name in VARIANTS:
+                delta = np.subtract(a[name]['equal_pitch'], b[name]['equal_pitch'])
+                # Positive iff the correct assignment has lower total
+                # squared distance to the recordings than the swapped one.
+                row[name] = dict(dot=float(ref@delta), error=float(abs(ref-delta).mean()))
+            yield row
+
+
+def audit(cases, output, ear=None, *, seed=271):
+    rows, seen = [], set()
+    for case in cases:
+        row = {k: case[k] for k in ('mode', 'string', 'fret', 'pitch', 'bass', 'split')}
+        if case['sha256'] in seen:
+            raise ValueError('duplicate reference')
+        seen.add(case['sha256'])
+        rows.append(row)
+        x, start = read(case)
+        prior = 440.*2**((case['pitch']-69)/12)
+        hz = tuning(x, prior) if len(x) == SPAN else None
+        row.update(onset=start/SR, hz=hz)
+        if hz is None:
+            row['rejected'] = 'short window' if len(x) != SPAN else 'pitch unsupported'
+            print(case['member'], row['rejected'], flush=True)
+            continue
+        target, spectra, reference = features(x, hz, ear)
+        row['signature'] = target.tolist()
+        for name in VARIANTS:
+            y = render(case, name, hz, seed)
+            h, parts, vector = features(y, hz, ear if name != 'common' else None)
+            equal = render(case, name, prior, seed)
+            result = dict(attack_db=float(abs(target[:6]-h[:6]).mean()),
+                          shape_db=float(abs(target[10:]-h[10:]).mean()),
+                          equal_pitch=signature(equal, prior).tolist(),
+                          mert=float(reference@vector) if vector is not None else None)
+            for key, (z, rms) in parts.items():
+                target_z, level = spectra[key]
+                sc = [np.linalg.norm(a-b)/max(1e-16, np.linalg.norm(b)) for a, b in zip(z, target_z, strict=True)]
+                result[key] = dict(sc=float(np.mean(sc)), db=float(rms-level))
+            row[name] = result
+        if len(rows) % 10 == 0:
+            print(len(rows), case['member'], flush=True)
+    results = dict(seed=seed, notes=rows, pairs=list(pairs(rows)))
+    output.write_text(json.dumps(results, indent=2, allow_nan=False)+'\n')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('manifest', type=Path)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--seed', type=int, default=271)
+    parser.add_argument('--checkpoint', type=Path)
+    args = parser.parse_args()
+    ear = None
+    if args.checkpoint:
+        import torch
+
+        torch.set_num_threads(2)
+        ear = MertEar(args.checkpoint)
+    audit(json.loads(args.manifest.read_text()), args.output, ear, seed=args.seed)

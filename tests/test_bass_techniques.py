@@ -1,4 +1,6 @@
+import runpy
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -79,3 +81,37 @@ def test_unknown_techniques_rejected_even_on_muted_notes():
             voice(technique=value, palm_mute=True)
         with pytest.raises(ValueError, match='technique'):
             BassGuitar(technique=value)
+
+
+def test_technique_comparison_recognizes_swapped_styles_and_ignores_missing_partners():
+    audit = runpy.run_path(str(Path(__file__).parents[1]/'tools'/'bass_technique_audit.py'))
+    cases = []
+    for mode, value in [('finger', -20.), ('pick', -10.)]:
+        correct = dict(equal_pitch=[value])
+        swapped = dict(equal_pitch=[-30.-value])
+        cases.append(dict(mode=mode, bass=2, string=2, fret=3, signature=[value],
+                          legacy=swapped, common=dict(equal_pitch=[-20.]), articulated=correct))
+    result, = audit['pairs'](cases)
+    assert result['articulated']['dot'] > 0 > result['legacy']['dot']
+    assert result['articulated']['error'] == result['common']['dot'] == 0.
+    cases[0]['string'] = 1
+    assert list(audit['pairs'](cases)) == []
+
+
+def test_audit_supports_weak_fundamental_and_denies_an_off_key_attack():
+    audit = runpy.run_path(str(Path(__file__).parents[1]/'tools'/'bass_technique_audit.py'))
+    t = np.arange(44100)/44100
+    x = sum(np.sin(2*np.pi*55*k*t) for k in (2, 3, 5))
+    assert audit['tuning'](x, 55) == pytest.approx(55., abs=.05)
+    assert audit['tuning'](x, 61.74) is None
+
+
+def test_reference_preset_separates_pick_and_finger_in_the_attack_band():
+    from scipy.signal import welch
+
+    def share(mode):
+        x = voice(sr=44100, pitch=33, technique=mode, string=3)
+        f, p = welch(x[:3528], fs=44100, nperseg=1024)
+        return p[f > 2000].sum()/p.sum()
+
+    assert share('finger') < share('pick') < share('pop')

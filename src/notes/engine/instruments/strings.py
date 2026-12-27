@@ -11,7 +11,7 @@ import numpy as np
 
 from notes.engine.articulation import _partial_gains, _string_group, pitch_curve, variable_rate_read
 from notes.engine.base import Effect, Instrument, RenderContext, Voice
-from notes.engine.bass import STYLES, excitation, length_ratio, technique
+from notes.engine.bass import STYLES, contact_tone, excitation, length_ratio, technique
 from notes.engine.bass import attack as bass_attack
 from notes.engine.dsp import adsr, delay, filt, karplus_strong, vel_gain
 from notes.engine.effects.spectral_guide import SpectralGuide
@@ -631,4 +631,6 @@ class BassGuitar(Instrument):
             k = min(n, int(0.03 * sr))
             burst = filt(rng.uniform(-1.0, 1.0, k), "bandpass", 3000.0, sr, 0.9) * np.exp(-np.arange(k) / (0.005 * sr))
             y[:k] += self.clank * v.vel * burst / max(float(np.max(np.abs(burst))), 1e-9) * float(np.max(np.abs(y)))
+        if style:
+            y = contact_tone(y, sr, style, v.vel)
         return self.level * vel_gain(v.vel) * y * _gate(gate, n, sr, self.release)

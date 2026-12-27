@@ -29,10 +29,10 @@ class Pluck:
 # Empirical controls, not measured finger widths or fret positions.
 STYLES = {
     'finger': Pluck(1., .047, .007, .75, .85, .005, .60, .04, 1100., .0035, .0),
-    'pick': Pluck(.73, .026, .18, 1.65, 1.5, .0025, .80, .36, 3800., .005, .18),
+    'pick': Pluck(.73, .026, .18, 1.65, 1.5, .0025, .80, .58, 3800., .006, .22),
     'mute': Pluck(1.35, .115, .002, .62, .70, .003, .40, .023, 850., .004, 0.),
-    'thumb': Pluck(2.98, .019, .27, 1.5, 1.7, .001, 1.35, 2.6, 3700., .005, .48),
-    'pop': Pluck(2.08, .016, .42, 1.8, 2.2, .002, 1.7, 3.4, 4200., .009, .65),
+    'thumb': Pluck(2.98, .019, .27, 1.5, 1.7, .001, 1.35, 2.6, 4600., .006, .48),
+    'pop': Pluck(2.08, .016, .42, 1.8, 2.2, .002, 1.7, 3.0, 4200., .009, .65),
 }
 
 
@@ -80,11 +80,14 @@ def attack(y, sr, rng, freq, vel, style, clank):
     """
     t = np.arange(len(y))/sr
     y *= 1.-np.exp(-t/style.attack)
+    if style is STYLES['mute']:
+        # A quick initial punch dies away before the damped sustain.
+        y *= 1.+.67*np.exp(-t/.065)
     if not clank or not len(t):
         return y
     strength = style.impact*(clank/.3)*vel
     # A pulled string travels back toward the fret before first contact.
-    lag = .006 if style is STYLES['pop'] else .0007
+    lag = .006 if style is STYLES['pop'] else .0025 if style is STYLES['thumb'] else .0007
     for i in range(4 if style.rebound else 1):
         start = round(sr*(lag+i/(2.*freq)))
         n = min(len(y)-start, round(max(.026, 6.*style.contact)*sr))
@@ -102,4 +105,13 @@ def attack(y, sr, rng, freq, vel, style, clank):
         m = min(n, max(2, round(.002*sr)))
         pulse[-m:] *= np.linspace(1., 0., m)
         y[start:start+n] += strength*style.rebound**i*pulse
+    return y
+
+
+def contact_tone(y, sr, style, velocity):
+    """Broad loss from soft contact, including the non-periodic attack."""
+    if style is STYLES['finger']:
+        return filt(y, 'highshelf', 630., sr, .7, -11.+4.*velocity)
+    if style is STYLES['mute']:
+        return filt(y, 'highshelf', 350., sr, .7, -18.+3.*velocity)
     return y
