@@ -103,3 +103,23 @@ def test_treble_onset_ignores_low_background_and_preserves_input():
     np.testing.assert_array_equal(x, original)
     with pytest.raises(ValueError):
         onset(np.zeros_like(x), 880)
+
+
+def test_piano_audit_recovers_analytic_attack_and_partial_ratio():
+    example = runpy.run_path(str(Path(__file__).parents[1]/'examples'/'piano_scale.py'))
+    t = np.arange(44100)/44100
+    wave = np.sin(2*np.pi*880*t)+.25*np.sin(2*np.pi*1763*t)
+    peaks, _ = example['partials'](wave, 880)
+    assert peaks[1]-peaks[0] == pytest.approx(20*np.log10(.25), abs=.2)
+    for db in (-2., 0., 4.5, 12.):
+        x = wave*np.interp(t, [.028, .1], [10**(db/20), 1.])
+        assert example['accents'](x, wave) == pytest.approx(float(np.clip(db, 0., 9.)))
+
+
+def test_voicing_audit_rejects_repeated_keys(tmp_path, monkeypatch):
+    examples = Path(__file__).parents[1]/'examples'
+    monkeypatch.syspath_prepend(str(examples))
+    example = runpy.run_path(str(examples/'piano_scale.py'))
+    piano = VoicedPiano(times=(.028, .1), anchors=(example['PianoAnchor'](72, .5, 0., [[2.], [0.]]),))
+    with pytest.raises(ValueError, match='overlaps'):
+        example['audit']([{'pitch': 72}], tmp_path/'metrics.json', piano=piano)

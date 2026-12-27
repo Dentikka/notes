@@ -2,7 +2,10 @@
 
 Render this file with notes, setting NOTES_PIANO_SCALE to accepted, stretch,
 loss, gain or treble. As a standalone program it scores numeric presets
-against isolated MAPS or Iowa notes. No reference sound enters a render.
+against isolated MAPS or Iowa notes. --fit estimates an optional two-stage
+treble voicing from isolated Iowa strikes. --profile tests this on other keys.
+NOTES_PIANO_PROFILE selects the numeric spec for rendering, taking precedence
+over NOTES_PIANO_SCALE. No reference sound enters a render.
 """
 from __future__ import annotations
 
@@ -14,9 +17,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
-from notes import Note, Piano, Song, Track, place
+from notes import Note, Piano, PianoAnchor, Song, Track, VoicedPiano, place
 from notes.ears import MertEar, load, string_inharmonicity
-from notes.engine import Voice
+from notes.engine import Voice, build_instrument
+from scipy.optimize import brentq
 from scipy.signal import butter, sosfilt, stft, welch
 
 SR = 44100
@@ -118,9 +122,85 @@ def dispersion(x, voice):
     return result
 
 
-def audit(cases, output, ear=None):
+def partials(x, freq):
+    """Relative strengths of the first six separately resolved spectral peaks."""
+    data = x[:round(.24*SR)]
+    window = np.hanning(len(data))
+    spec = abs(np.fft.rfft(window*data, 32768))*2/window.sum()
+    hz = np.fft.rfftfreq(32768, 1/SR)
+    centers = freq*np.arange(1, 7)
+    levels, contrast = [], []
+    for center in centers:
+        region = spec[abs(hz-center) < freq*.29]
+        peak = region.max()
+        levels.append(20*np.log10(peak+1e-14))
+        contrast.append(20*np.log10((peak+1e-14)/(np.median(region)+1e-14)))
+    return np.array(levels), np.array(contrast)
+
+
+def accents(x, y):
+    """Fit one bounded gain, flat to 28 ms, back to unity at 100 ms."""
+    def relative(w):
+        return 10*np.log10(np.mean(w[:6174]**2)/np.mean(w[4410:13230]**2))
+
+    weight = np.interp(np.arange(6174)/SR, [.028, .1], [1., 0.])
+    target = relative(x)-relative(y)
+
+    def residual(db):
+        gain = 1.+weight*(10**(db/20.)-1.)
+        return 10*np.log10(np.sum((gain*y[:6174])**2)/np.sum(y[:6174]**2))-target
+
+    if residual(0.) >= 0:
+        return 0.
+    return 9. if residual(9.) <= 0 else float(brentq(residual, 0., 9.))
+
+
+def fit_iowa(cases, output):
+    from piano_voicing import level, synth
+
+    anchors = []
+    base = instrument('stretch')
+    for case in cases:
+        x, background, v, _ = iowa(case)
+        if not 60 <= v.pitch <= 96 or 'rejected' in dispersion(x, v):
+            raise ValueError(f'unsupported treble key {v.pitch}')
+        y = synth(base, v)
+        a, confidence = partials(x, v.freq)
+        noise, _ = partials(background, v.freq)
+        b, _ = partials(y, v.freq)
+        # Trust a ratio only if the mode clears both the room and local floor.
+        reliability = np.clip((np.minimum(a-noise, confidence)-10.)/14., 0., 1.)
+        if reliability[0] < .25:
+            raise ValueError(f'unsupported fundamental {case["id"]}')
+        shape = .72*reliability*np.clip((a-a[0])-(b-b[0]), -18., 10.)
+        # A static modal balance and one short rise, not an envelope trace.
+        settings = {'partial_gain_points': ((0., *10**(shape/20)),)}
+        shaped = synth(base, replace(v, params=settings))
+        prompt = accents(x, shaped)
+        gain = float(np.clip(level(y)-level(shaped), -6., 6.))
+        anchors.append(PianoAnchor(v.pitch, v.vel, gain, (shape+prompt, shape)))
+        print(case['id'], 'prompt', round(prompt, 2), 'shape', shape.round(1), flush=True)
+    piano = VoicedPiano(string_scale=base.string_scale, times=(.028, .1), anchors=tuple(anchors))
+    output.write_text(json.dumps(piano.to_spec(), allow_nan=False, indent=2)+'\n')
+
+
+def profile(path):
+    spec = json.loads(Path(path).read_text())
+    if spec.get('type') != 'voiced_piano' or not spec.get('anchors'):
+        raise ValueError('expected a fitted piano profile')
+    return build_instrument(spec)
+
+
+def audit(cases, output, ear=None, *, piano=None):
     from piano_voicing import level, reference, synth
 
+    modes = {k: instrument(k) for k in ('accepted', 'stretch', 'gain', 'loss', 'treble')}
+    if piano is not None:
+        fitted = {a.pitch for a in piano.anchors}
+        if any(c['pitch'] in fitted for c in cases):
+            raise ValueError('test key overlaps fitted keys')
+        static = tuple(replace(a, partial_db=(a.partial_db[-1],)*2) for a in piano.anchors)
+        modes = dict(accepted=BASE, stretch=modes['stretch'], static=replace(piano, anchors=static), voiced=piano)
     rows = []
     for case in cases:
         x, background, v, onset = reference(case) if 'midi' in case else iowa(case)
@@ -138,10 +218,18 @@ def audit(cases, output, ear=None):
             row[key] = dict(high_snr=float(high-noise_high), snr=float(total-noise_all))
         reference_vector = ear.embed_audio(x[:52920], SR) if ear else None
         row['mert'] = {}
-        for mode in ('accepted', 'stretch', 'gain', 'loss', 'treble'):
-            y = synth(instrument(mode), v)
+        a, confidence = partials(x, v.freq)
+        noise, _ = partials(background, v.freq)
+        supported = np.minimum(a-noise, confidence) >= 10.
+        row['partials'] = dict(count=int(sum(supported[1:])))
+        for mode, source in modes.items():
+            y = synth(source, v)
+            b, _ = partials(y, v.freq)
+            errors = abs((a-a[0])-(b-b[0]))[1:]
+            row['partials'][mode] = (float(np.mean(errors[supported[1:]]))
+                                     if supported[0] and any(supported[1:]) else None)
             scale = level(x)-level(y)
-            if ear and mode in ('accepted', 'stretch', 'treble'):
+            if ear and mode not in ('gain', 'loss'):
                 row['mert'][mode] = float(ear.embed_audio(y[:52920], SR)@reference_vector)
             for key, (sl, ref, ref_high, ref_total) in target.items():
                 spectra, high, total = describe(y[sl]*10**(scale/20))
@@ -150,12 +238,13 @@ def audit(cases, output, ear=None):
                                       high_db=float((high-total)-(ref_high-ref_total)))
         rows.append(row)
         output.write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
-        print(row['id'], [round(row['early'][m]['high_db'], 2) for m in ('accepted', 'treble')], flush=True)
+        print(row['id'], [round(row['early'][m]['high_db'], 2) for m in modes], flush=True)
     output.write_text(json.dumps(rows, indent=2, allow_nan=False)+'\n')
 
 
 if __name__ == '__notes__':
-    song = lighthouse(instrument(os.environ.get('NOTES_PIANO_SCALE', 'treble')))
+    source = os.environ.get('NOTES_PIANO_PROFILE')
+    song = lighthouse(profile(source) if source else instrument(os.environ.get('NOTES_PIANO_SCALE', 'stretch')))
 
 
 if __name__ == '__main__':
@@ -163,11 +252,18 @@ if __name__ == '__main__':
     parser.add_argument('manifest', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--checkpoint', type=Path)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--fit', action='store_true')
+    modes.add_argument('--profile', type=Path)
     args = parser.parse_args()
+    cases = json.loads(args.manifest.read_text())
+    if args.fit:
+        fit_iowa(cases, args.output)
+        raise SystemExit
     ear = None
     if args.checkpoint:
         import torch
 
         torch.set_num_threads(2)
         ear = MertEar(args.checkpoint)
-    audit(json.loads(args.manifest.read_text()), args.output, ear)
+    audit(cases, args.output, ear, piano=profile(args.profile) if args.profile else None)
