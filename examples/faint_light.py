@@ -123,7 +123,10 @@ def piano():
     for bar, s in enumerate(CHART):
         root, fifth, low, a, b, top = CHORDS[s]
         power = 0.9 if bar < 2 else 1.1 if 10 <= bar < 13 else 1.0 if 14 <= bar < 18 else 0.95
-        pedal.extend(((4 * bar + Fraction(1, 16), 0.78), (4 * bar + Fraction(29, 8), 0.0)))
+        # Clear the inner notes before the next harmony. The solo piano
+        # phrases can ring a little longer than the accompaniment.
+        depth = 0.57 if bar in (0, 1, 14, 15, 16, 22) else 0.44
+        pedal.extend(((4 * bar + Fraction(1, 16), depth), (4 * bar + Fraction(27, 8), 0.0)))
         if bar == 22:
             for j, p in enumerate((29, 41, 48, 53, 56, 60)):
                 add(bar, j * 42, p, 3210 - j * 30, 0.56 - 0.025 * j)
@@ -182,7 +185,7 @@ def build(take, profile=None):
         ride = Fader(
             points=[
                 (0, -1.7),
-                (8, 0.16),
+                (8, 1.65),
                 (23, 0.54),
                 (33, 1.08),
                 (39, -0.9),
@@ -194,7 +197,7 @@ def build(take, profile=None):
                 (76, 1.15),
                 (83, 0.41),
                 (87, -1.1),
-                (89, 0.38),
+                (89, 1.24),
                 (92, -3.9),
             ]
         )
@@ -203,7 +206,7 @@ def build(take, profile=None):
             Delay(time=0.75, mix=0.071, feedback=0.202, tone=2240.0),
             Room(size=0.57, decay=1.52, mix=0.17, damp=0.58),
         )
-    music = Track("electric", voice, pan=0.087 if duo else 0.0, gain=-3.0 if duo else 0.0, fx=fx)(solo())
+    music = Track("electric", voice, pan=0.087 if duo else 0.0, gain=1.4 if duo else 0.0, fx=fx)(solo())
     if duo:
         keys, pedal = piano()
         grand = Piano.grand(
