@@ -1,6 +1,6 @@
 """Red Dial. Original electric trio in E minor.
 
-NOTES_DIAL=band, hand, span, previous or clean. The four isolated
+NOTES_DIAL=band, fixed, hand, span, previous or clean. The four isolated
 versions share the same MIDI and every non-muted note onset. Short
 controller gates and the intended lengths under the palm are written
 separately. No recording or recorded impulse response is needed.
@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 from fractions import Fraction
 
-from notes import BassGuitar, Cabinet, Note, PedalDrive, RockKit, Room, SingleCoilGuitar, Song, Track, place
+from notes import BassGuitar, Cabinet, Fader, Note, PedalDrive, RockKit, Room, SingleCoilGuitar, Song, Track, place
 from notes.engine.coil import OPEN
 from notes.ir import GM_DRUMS
 
@@ -182,8 +182,72 @@ def rhythm():
     return place(bass, length=LENGTH), place(drums, length=LENGTH)
 
 
+def rides():
+    # The long contour is shared. The guitar steps back under the kit
+    # at the break, with a second upward sweep into the final answer.
+    arc = [
+        (0, -4.8),
+        (3, -3.3),
+        (4, -4.0),
+        (7.7, -1.7),
+        (8, 0.0),
+        (14, 0.8),
+        (15.8, -1.7),
+        (16, -0.6),
+        (21, -0.1),
+        (26, 1.0),
+        (30, 1.3),
+        (31.85, -1.6),
+        (32, 0.25),
+        (38, 0.35),
+        (42, 1.55),
+        (45, 0.5),
+        (47, -2.4),
+        (48, -2.2),
+        (51, -0.55),
+        (55, -1.4),
+        (60, 1.25),
+        (62.9, 0.7),
+        (63.98, -4.2),
+        (64, -4.5),
+        (67.7, -3.6),
+        (68, -2.0),
+        (71.8, 0.0),
+        (72, 0.2),
+        (77, 1.0),
+        (80, 1.55),
+        (86, 1.8),
+        (89, 0.55),
+        (92, 1.3),
+        (95.2, 2.1),
+        (96, 1.4),
+        (97.7, -2.1),
+        (98, -0.3),
+        (99, 1.8),
+        (100, -0.4),
+        (102, -16.0),
+    ]
+    guitar = [
+        (0, 1.4),
+        (7.8, 1.2),
+        (8, 0.0),
+        (16, -0.3),
+        (32, 0.6),
+        (46, 0.3),
+        (48, 1.2),
+        (59, 0.8),
+        (63.8, -0.4),
+        (64, -1.6),
+        (68, 0.2),
+        (74, 0.4),
+        (95, -0.15),
+        (99, 0.45),
+    ]
+    return Fader(points=arc), Fader(points=guitar)
+
+
 def build(mode):
-    if mode not in ("band", "hand", "span", "previous", "clean"):
+    if mode not in ("band", "fixed", "hand", "span", "previous", "clean"):
         raise ValueError("unknown NOTES_DIAL take")
     move = mode not in ("previous", "span")
     source = SingleCoilGuitar.nickel_neck(
@@ -192,10 +256,15 @@ def build(mode):
     fx = (Cabinet(model="practice", room=0.0),)
     if mode != "clean":
         fx = (PedalDrive.rodent(0.46, 0.71), *fx)
-    if mode == "band":
+    full = mode in ("band", "fixed")
+    live = mode == "band"
+    arc, focus = rides()
+    if full:
+        if live:
+            fx += (focus, arc)
         fx += (Room(size=0.47, decay=0.59, damp=0.59, mix=0.135),)
-    music = Track("guitar", source, gain=0.0, fx=fx)(guitar(mode != "previous"))
-    if mode == "band":
+    music = Track("guitar", source, gain=-3.6 if live else 0.0, fx=fx)(guitar(mode != "previous"))
+    if full:
         low, beat = rhythm()
         kit = RockKit(
             shell_model="studio",
@@ -208,8 +277,9 @@ def build(mode):
             hat_color=0.29,
             cymbal_model="bronze",
         )
-        music = music | Track("bass", BassGuitar.articulated(tone=0.59), gain=-5.0)(low)
-        music = music | Track("kit", kit, gain=-2.5)(beat)
+        bus = (arc,) if live else ()
+        music = music | Track("bass", BassGuitar.articulated(tone=0.59), gain=-4.4 if live else -5.0, fx=bus)(low)
+        music = music | Track("kit", kit, gain=-1.0 if live else -2.5, fx=bus)(beat)
     return Song(
         music,
         title="Red Dial",
