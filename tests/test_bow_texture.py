@@ -59,11 +59,24 @@ def test_body_phase_preserves_energy():
     np.testing.assert_allclose(abs(np.fft.rfft(h)), 1.0, atol=2.0e-11, rtol=0.0)
 
 
-def test_later_release_does_not_move_earlier_control_knots():
+def test_arco_is_optional_and_preserves_explicit_controls():
+    assert "bow_detail" not in Cello.stopped().to_spec()
+    model = Cello.arco(pressure=.61, bow_noise=.01)
+    assert model.pressure == .61 and model.bow_noise == .01
+    assert model.vibrato == 0. and model.bow_detail == model.bow_texture == 1.
+    assert build_instrument(model.to_spec()) == model
+    old = replace(model, bow_detail=0.)
+    np.testing.assert_array_equal(play(model, bow_texture=0.), play(old, bow_texture=0.))
+    assert not np.array_equal(play(model), play(old))
+    assert not play(model, touch=0.).any()
+
+
+@pytest.mark.parametrize("detail", [0., 1.])
+def test_later_release_does_not_move_earlier_control_knots(detail):
     def curve(length):
         t = np.arange(round(SR * length)) / SR
         return bow_texture.variations(
-            t, np.full_like(t, 220.0), 0.7, 1.0, np.random.default_rng(26), cello=True, concert=False
+            t, np.full_like(t, 220.0), 0.7, 1.0, np.random.default_rng(26), cello=True, concert=False, detail=detail
         )
 
     first, second = curve(1.02), curve(2.4)
@@ -76,7 +89,8 @@ def test_later_release_does_not_move_earlier_control_knots():
 
 
 @pytest.mark.parametrize(
-    "model,keys", [(Cello.chamber(), (43, 50, 45)), (Violin.concert(bow_texture=1.0), (62, 69, 67))]
+    "model,keys", [(Cello.chamber(), (43, 50, 45)), (Cello.arco(), (44, 51, 45)),
+                   (Violin.concert(bow_texture=1.0), (62, 69, 67))]
 )
 def test_connected_pitch_and_reversal_keep_their_timing(model, keys):
     a, b, c = keys
@@ -91,6 +105,8 @@ def test_connected_pitch_and_reversal_keep_their_timing(model, keys):
 
 @pytest.mark.parametrize("bad", [True, "1", None, -1.0, 1.01, np.inf, np.nan])
 def test_invalid_texture(bad):
+    with pytest.raises(ValueError, match="bow_detail"):
+        Cello.arco(bow_detail=bad)
     with pytest.raises(ValueError, match="bow_texture"):
         Cello.stopped(bow_texture=bad)
     with pytest.raises(ValueError, match="bow_texture"):

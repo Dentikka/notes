@@ -22,7 +22,7 @@ LINES = [
 
 
 def build(setting):
-    if setting not in ("classic", "long", "phrased"):
+    if setting not in ("classic", "long", "phrased", "texture", "arco"):
         raise ValueError(setting)
     music = []
     for i, (bar, finish, level, line) in enumerate(LINES):
@@ -37,10 +37,12 @@ def build(setting):
         if len(notes) > 1:
             phrase = phrase.slur(f"arc-{i}", transition=0.024, dip_db=2.6, dip_time=0.069)
         phrase = phrase.bow_dynamics([(0.0, -1.6), (0.27, 0.65), (0.56, 1.8), (0.82, -0.35), (1.0, -2.2)])
-        if setting == "phrased":
+        if setting in ("phrased", "texture", "arco"):
             phrase = phrase.param(bow_end=finish)
         music.append((3 * bar, phrase))
-    cello = Cello.stopped(
+    factory = Cello.arco if setting in ("texture", "arco") else Cello.stopped
+    cello = factory(
+        bow_detail=float(setting == "arco"),
         vibrato=0.093,
         pressure=0.49,
         bow_noise=0.016,
