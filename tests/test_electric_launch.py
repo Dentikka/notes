@@ -17,6 +17,31 @@ def pluck(guitar, rate=22050, string=3, fret=3, dur=0.21, seed=12, **params):
 
 
 @pytest.mark.parametrize("wide", [False, True])
+@pytest.mark.parametrize("rate", [16000, 44100, 48000])
+def test_wire_response(wide, rate):
+    base = SingleCoilGuitar.flex_pick(wide=wide)
+    assert "wire_response" not in base.to_spec()
+    model = replace(base, wire_response=1.)
+    for string in (1, 4, 6):
+        _, y = pluck(model, rate, string)
+        assert np.isfinite(y).all() and np.any(y)
+        assert not np.array_equal(y, pluck(base, rate, string)[1])
+        np.testing.assert_array_equal(y, pluck(model, rate, string)[1])
+    score = Song(Track("lead", model)(Note(56, .3)), bpm=110, sample_rate=rate).compile()
+    clone = Score.from_json(score.to_json())
+    assert clone.tracks[0].instrument["wire_response"] == 1.
+    np.testing.assert_array_equal(render_score(score).audio, render_score(clone).audio)
+
+
+def test_wire_bounds():
+    for bad in (True, -1., 1.01, np.inf, np.nan):
+        with pytest.raises(ValueError, match="wire_response"):
+            SingleCoilGuitar.flex_pick(wire_response=bad)
+    with pytest.raises(ValueError, match="wire_response"):
+        SingleCoilGuitar(wire_response=.2)
+
+
+@pytest.mark.parametrize("wide", [False, True])
 @pytest.mark.parametrize("string", [1, 2, 3, 4, 5, 6])
 @pytest.mark.parametrize("fret", [0, 12, 20])
 def test_control_tapers_and_fundamental(wide, string, fret):
