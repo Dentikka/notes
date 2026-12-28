@@ -16,6 +16,39 @@ def pluck(guitar, rate=22050, string=3, fret=3, dur=0.21, seed=12, **params):
     return guitar.voice_with_lead(v, RenderContext(rate, 60), np.random.default_rng(seed))
 
 
+@pytest.mark.parametrize("rate", [8000, 44100, 48000, 96000])
+@pytest.mark.parametrize("length", [0.008, 0.04])
+def test_focused_pick_preserves_release(rate, length):
+    base = SingleCoilGuitar.dual_pick(pick_lead=length)
+    assert "pick_focus" not in base.to_spec()
+    focused = replace(base, pick_focus=1.0)
+    a, body = pluck(base, rate)
+    b, same = pluck(focused, rate)
+    np.testing.assert_array_equal(body, same)
+    assert a.shape == b.shape and b[0] == b[-1] == 0
+    early = slice(None, -round(0.004 * rate))
+    assert 0 < np.linalg.norm(b[early]) < 0.28 * np.linalg.norm(a[early])
+    assert np.linalg.norm(b[-rate//1000:]) > 0.6 * np.linalg.norm(a[-rate//1000:])
+    for opts in (dict(legato=True), dict(contact=0.0), dict(pick_lead=0.0)):
+        assert pluck(focused, rate, **opts)[0] is None
+
+
+def test_pick_focus_bounds_and_replay():
+    for value in (True, np.nan, -0.5, 1.1):
+        with pytest.raises(ValueError, match="pick_focus"):
+            SingleCoilGuitar.dual_pick(pick_focus=value)
+    with pytest.raises(ValueError, match="pick_focus"):
+        SingleCoilGuitar.flex_pick(pick_focus=1.0)
+    source = SingleCoilGuitar.dual_pick(amplified=False)
+    phrase = cat(Note(52, .25), Note(57, .25))
+    scores = [Song(Track("lead", replace(source, pick_focus=f))(phrase), seed=12, sample_rate=16000).compile()
+              for f in (0., .8)]
+    assert scores[0].events == scores[1].events
+    x, y = [render_score(s).audio for s in scores]
+    assert x.shape == y.shape and not np.array_equal(x, y)
+    np.testing.assert_array_equal(y, render_score(Score.from_json(scores[1].to_json())).audio)
+
+
 @pytest.mark.parametrize("wide", [False, True])
 @pytest.mark.parametrize("rate", [16000, 44100, 48000])
 def test_wire_response(wide, rate):
