@@ -141,6 +141,23 @@ def test_audible_lead_and_ir_replay():
     np.testing.assert_array_equal(a, render_score(Score.from_json(score.to_json())).audio)
 
 
+def test_contact_meter_uses_one_clock_and_independent_levels(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "tools"))
+    import pick_contact_audit as audit
+
+    di = np.repeat([0.] * 10 + [.06, .08, .11, .13] + [1.] * 140, audit.MS)
+    mic = np.pad(di, (audit.MS, 0)) * .2
+    result = audit.measure(di, mic)
+    assert [result[f"rise_{p}_ms"] for p in (5, 7, 10)] == [4, 3, 2]
+    np.testing.assert_allclose(result["di_after_db"], 0., atol=1e-10)
+    assert result["mic_after_db"][0] == pytest.approx(20 * np.log10(.13))
+    np.testing.assert_allclose(result["mic_after_db"][1:], 0., atol=1e-10)
+    with pytest.raises(ValueError):
+        audit.measure(di, np.zeros_like(mic))
+    with pytest.raises(ValueError):
+        audit.measure(di[14 * audit.MS:], mic)
+
+
 def test_comparison_keeps_previous_source_identical(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "tools"))
     import electric_launch_audit as audit
