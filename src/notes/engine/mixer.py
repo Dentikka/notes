@@ -45,6 +45,7 @@ from notes.engine.restrike import PianoVoice, strikes
 from notes.engine.shell_mics import send as send_shell
 from notes.engine.snare_contact import contact_times, damp_earlier
 from notes.engine.steel_link import LinkedPluck, links
+from notes.engine.steel_stereo import steel_side
 from notes.engine.sympathetic import StringBank
 from notes.ir.score import NoteEvent, Score, TempoMap
 
@@ -295,6 +296,8 @@ def _render_track(score: Score, name: str) -> tuple[int, np.ndarray, dict[str, A
             x = process(fx, x)
             if muted is not None:  # Both branches pass through the same linear pickup filter.
                 muted = process(fx, muted)
+    if isinstance(instrument, SteelGuitar) and instrument.stereo_width and abs(spec.pan) < 1:
+        side = steel_side(x[0], ctx.sr)
     if pair is not None:
         # Preserve the original constant-power pan on the close feed.
         pair = _pan(pair, spec.pan) * np.sqrt(.5)
