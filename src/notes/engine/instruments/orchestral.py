@@ -775,7 +775,8 @@ class BowedString(Instrument):
         friction = bow_sensitivity('bow_noise_response', v.params.get('bow_noise_response', self.bow_noise_response))
         string_gain = None
         if isinstance(self, Cello):
-            string_gain = cello_contact.string_gains(v, self.cello_string, t, self.position_colour)
+            string_gain = cello_contact.string_gains(v, self.cello_string, t, self.position_colour,
+                                                     relative=self.relative_strings)
         use_tilt = db is not None and tilt > 0
         shape = use_tilt or string_gain is not None
         if shape:
@@ -1039,6 +1040,9 @@ class Cello(BowedString):
     string using .param(cello_string="D"). Only timbre changes.
     position_colour (0..1) adds a register and stopping-length response
     for selected strings, including auto. Neutral notes are unaffected.
+    relative_strings=True preserves the existing instrument response on
+    the automatic fingering. An explicit lower string applies only its
+    gain ratio to that reference at the same written pitch and velocity.
     """
 
     program: int | None = 42
@@ -1053,6 +1057,7 @@ class Cello(BowedString):
     register_balance: float = 0.
     cello_string: str = "neutral"
     position_colour: float = 0.
+    relative_strings: bool = False
 
     def release_time_for(self, params):
         from notes.engine.cello_release import ending
@@ -1068,6 +1073,8 @@ class Cello(BowedString):
         bow_sensitivity('register_balance', self.register_balance)
         cello_contact.check_string(self.cello_string)
         bow_sensitivity('position_colour', self.position_colour)
+        if type(self.relative_strings) is not bool:
+            raise ValueError('relative_strings must be boolean')
 
     def to_spec(self):
         spec = super().to_spec()
@@ -1083,6 +1090,8 @@ class Cello(BowedString):
             spec.pop('cello_string')
         if not self.position_colour:
             spec.pop('position_colour')
+        if not self.relative_strings:
+            spec.pop('relative_strings')
         return spec
 
     @classmethod

@@ -16,7 +16,7 @@ PHRASES = [
 ]
 
 
-def build(amount):
+def build(amount, *, relative=False):
     phrases = []
     for start, velocity, end, words in PHRASES:
         seq = []
@@ -32,6 +32,7 @@ def build(amount):
         phrases.append((start, line.param(bow_end=end)))
     player = Cello.stopped(
         position_colour=amount,
+        relative_strings=relative,
         register_balance=2.0 / 3,
         bow_onset=1.0,
         release=0.18,
@@ -53,4 +54,4 @@ def build(amount):
     )
 
 
-song = build(float(os.environ.get("NOTES_AMBER_POSITION", "1")))
+song = build(float(os.environ.get("NOTES_AMBER_POSITION", "1")), relative=os.environ.get("NOTES_AMBER_RELATIVE") == "1")
