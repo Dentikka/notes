@@ -163,6 +163,7 @@ class SingleCoilGuitar(Instrument):
     pick_focus: float = 0.
     length_loss: float = 0.
     wire_dispersion: float = 0.
+    wound_loss: float = 0.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -190,6 +191,8 @@ class SingleCoilGuitar(Instrument):
         fading in after 300 ms. The global sustain control scales both rates.
         wire_dispersion=1 adjusts stiffness by string. Explicit per-note
         stiffness still takes priority.
+        With length_loss enabled, wound_loss=1 refines overtone decay on
+        strings 4-6 without changing the fundamental loss rate.
         """
         options = dict(pick_model='dual', pick_lead=electric_launch.MAX_LEAD, polarization=.12)
         return cls.wide_pick(**{**options, **overrides})
@@ -241,18 +244,13 @@ class SingleCoilGuitar(Instrument):
             raise ValueError('pick_model must be fixed, flex or dual')
         if self.pick_model == 'dual' and self.voicing != 'wide':
             raise ValueError('dual pick_model requires wide voicing')
-        object.__setattr__(self, 'pick_softness', _control('pick_softness', self.pick_softness, 0., 1.))
-        if self.pick_softness and self.pick_model != 'dual':
-            raise ValueError('pick_softness requires dual pick_model')
-        object.__setattr__(self, 'pick_focus', _control('pick_focus', self.pick_focus, 0., 1.))
-        if self.pick_focus and self.pick_model != 'dual':
-            raise ValueError('pick_focus requires dual pick_model')
-        object.__setattr__(self, 'length_loss', _control('length_loss', self.length_loss, 0., 1.))
-        if self.length_loss and self.pick_model != 'dual':
-            raise ValueError('length_loss requires dual pick_model')
-        object.__setattr__(self, 'wire_dispersion', _control('wire_dispersion', self.wire_dispersion, 0., 1.))
-        if self.wire_dispersion and self.pick_model != 'dual':
-            raise ValueError('wire_dispersion requires dual pick_model')
+        for key in ('pick_softness', 'pick_focus', 'length_loss', 'wire_dispersion', 'wound_loss'):
+            value = _control(key, getattr(self, key), 0., 1.)
+            if value and self.pick_model != 'dual':
+                raise ValueError(f'{key} requires dual pick_model')
+            object.__setattr__(self, key, value)
+        if self.wound_loss and not self.length_loss:
+            raise ValueError('wound_loss requires length_loss')
         object.__setattr__(self, 'pick_lead', _control('pick_lead', self.pick_lead, 0., electric_launch.MAX_LEAD))
         if (self.pick_model == 'flex' or self.pick_lead) and self.voicing not in ('round', 'wide'):
             raise ValueError('flex and pick_lead require round or wide voicing')
@@ -322,14 +320,9 @@ class SingleCoilGuitar(Instrument):
             spec.pop('linked_stops')
         if not self.wire_response:
             spec.pop('wire_response')
-        if not self.pick_softness:
-            spec.pop('pick_softness')
-        if not self.pick_focus:
-            spec.pop('pick_focus')
-        if not self.length_loss:
-            spec.pop('length_loss')
-        if not self.wire_dispersion:
-            spec.pop('wire_dispersion')
+        for key in ('pick_softness', 'pick_focus', 'length_loss', 'wire_dispersion', 'wound_loss'):
+            if not getattr(self, key):
+                spec.pop(key)
         if self.pick_model == 'fixed':
             spec.pop('pick_model')
         if not self.pick_lead:
@@ -520,7 +513,8 @@ class SingleCoilGuitar(Instrument):
         lift *= self.attack_colour*(.23 if legato else 1.)
         slow = slope/self.sustain
         if self.length_loss:
-            change_rate = (dual_pickup.settled_loss(i, h, 1./scale) - slope) * self.length_loss / self.sustain
+            late_rate = dual_pickup.settled_loss(i, h, 1./scale, wound_loss=self.wound_loss)
+            change_rate = (late_rate - slope) * self.length_loss / self.sustain
             elapsed = dual_pickup.loss_clock(t)
         onset = np.exp(-t/tau)
         flex = self.pick_model == 'flex'

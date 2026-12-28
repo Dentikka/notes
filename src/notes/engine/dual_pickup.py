@@ -79,7 +79,7 @@ def envelope(p, wire, h, r, freq, position=None, pick=None):
 DISPERSION = (0.545, 0.419, 1.074, 0.607, 0.682, 0.791)
 
 
-def settled_loss(wire, h, ratio):
+def settled_loss(wire, h, ratio, *, wound_loss=0.):
     """Late loss in dB/s. Shorter lengths dissipate energy more rapidly.
 
     The fundamental and higher modes have different length dependence.
@@ -88,7 +88,13 @@ def settled_loss(wire, h, ratio):
     r = np.clip(ratio, 1., 4.)
     base = (2.733, 2.287, 2.922, 1.611, 1.188, 1.086)[wire]
     exponent, excess = (1.788, 2.960) if wire < 3 else (1.702, 1.152)
-    return base * r**exponent + excess * (h - 1.)**.671 * r**1.929
+    higher = excess * (h - 1.)**.671 * r**1.929
+    if wire >= 3 and wound_loss:
+        # Fit on 21 wound-string notes. Leave the fundamental alone:
+        # a common body resonance did not transfer across frets.
+        wound = 1.029 * (h - 1.)**1.011 * r**2.129
+        higher = higher + wound_loss * (wound - higher)
+    return base * r**exponent + higher
 
 
 def loss_clock(t):
