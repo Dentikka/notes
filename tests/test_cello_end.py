@@ -28,6 +28,32 @@ def test_score_keeps_turns_inside_named_slurs(monkeypatch, filename, track, coun
         assert {e.param("bow_end") for e in strokes} == {"ring", "lift", "stop"}
 
 
+@pytest.mark.parametrize("factory", [Cello.stopped, Cello.chamber])
+def test_register_balance_tracks_fingering_not_vibrato(factory):
+    phrase = cat(Note(45, 1), Note(57, 1), Note(65, 1)).slur("rise")
+
+    def score(value):
+        cello = factory(register_balance=value, vibrato=.14)
+        return Song(Track("c", cello)(phrase), bpm=60, seed=64, sample_rate=16000, loudness=None).compile()
+
+    base, balanced = score(0.), score(1.)
+    assert "register_balance" not in base.tracks[0].instrument
+    assert base.events == balanced.events
+    a = render_score(base).audio[0]
+    b = render_score(Score.from_json(balanced.to_json())).audio[0]
+    assert a.shape == b.shape
+    for i, key in enumerate((45, 57, 65)):
+        span = slice(16000*i+2000, 16000*i+14000)
+        expected = 10.**(-4.5*np.exp(-.5*((key-57.4)/3.2)**2)/20.)
+        np.testing.assert_allclose(b[span], a[span]*expected, atol=1e-7)
+
+
+@pytest.mark.parametrize("amount", [True, -.1, 1.01, np.nan])
+def test_bad_register_balance(amount):
+    with pytest.raises(ValueError, match="register_balance"):
+        Cello(register_balance=amount)
+
+
 @pytest.mark.parametrize("rate", [8000, 24000, 44100])
 @pytest.mark.parametrize("factory", [Cello.stopped, Cello.chamber])
 def test_gesture_override(rate, factory):
