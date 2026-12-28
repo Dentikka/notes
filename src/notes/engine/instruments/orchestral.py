@@ -719,6 +719,8 @@ class BowedString(Instrument):
     relative friction noise by that many dB per dB of increase. Both sensitivities
     accept per-note values in 0..1. Set both to zero for gain alone. Neither
     changes the sound without a dynamics curve.
+    vibrato_wander (0..1, also per note) varies cycle length smoothly
+    around the requested rate without changing the depth envelope.
     bow_texture from 0 to 1 adds irregular pressure, intonation and
     partial motion. The controls run continuously across connected notes.
     Optional body_eq is a tuple of (frequency_Hz, Q, gain_dB) peaking filters,
@@ -745,6 +747,7 @@ class BowedString(Instrument):
     vibrato: float = 0.12
     vibrato_rate: float = 5.3
     vibrato_profile: tuple[tuple[float, float, float], ...] = ()
+    vibrato_wander: float = 0.
     level: float = 0.32
     body_eq: tuple[tuple[float, float, float], ...] = ()
     partial_gain_points: tuple[tuple[float, ...], ...] = ()
@@ -755,7 +758,7 @@ class BowedString(Instrument):
         self._validate_noise_seed(self.bow_noise_seed)
         object.__setattr__(self, 'bow_response', bow_response(self.bow_response))
         object.__setattr__(self, 'bow_dynamics', bow_dynamics_points(self.bow_dynamics))
-        for key in ('bow_tilt', 'bow_noise_response', 'bow_texture'):
+        for key in ('bow_tilt', 'bow_noise_response', 'bow_texture', 'vibrato_wander'):
             object.__setattr__(self, key, bow_sensitivity(key, getattr(self, key)))
         object.__setattr__(self, 'vibrato_profile', vibrato_profile(self.vibrato_profile))
         for name in ('bow_noise_highpass', 'bow_noise_lowpass'):
@@ -771,6 +774,8 @@ class BowedString(Instrument):
         spec = super().to_spec()
         if not self.bow_texture:
             spec.pop('bow_texture')
+        if not self.vibrato_wander:
+            spec.pop('vibrato_wander')
         return spec
 
     @staticmethod
@@ -830,12 +835,13 @@ class BowedString(Instrument):
         params = {"vibrato": self.vibrato, "vibrato_rate": self.vibrato_rate, **v.params}
         profile = (vibrato_profile(v.params['vibrato_profile']) if 'vibrato_profile' in v.params
                    else self.vibrato_profile)
-        if profile:
+        wander = bow_sensitivity('vibrato_wander', v.params.get('vibrato_wander', self.vibrato_wander))
+        if profile or wander:
             depth = float(params.pop('vibrato'))
         curve = pitch_curve(params, n, ctx.sr, rng=rng)
-        if profile:
+        if profile or wander:
             motion = bowed_vibrato(profile, t, v.dur, depth, float(params['vibrato_rate']),
-                                    float(params.get('vibrato_delay', 0.)))
+                                    float(params.get('vibrato_delay', 0. if profile else .2)), wander=wander, rng=rng)
             curve = motion if curve is None else curve+motion
         moving = 'bow_points' in v.params
         turns = v.params.get('_bow_turns', ())
