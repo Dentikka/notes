@@ -71,7 +71,7 @@ def build(profile, drive):
     )
     track = Track("electric", source, fx=(*fx, Room(decay=0.86, mix=0.071)))
     return Song(
-        track(place(events, length=36.1)),
+        track(place(events, length=36)),
         title="Signal Yard",
         key="F# minor",
         meter="6/8",
