@@ -127,6 +127,8 @@ def _render_voices(
     arrivals, departures = {}, {}
     if isinstance(instrument, SteelGuitar) and instrument.linked_stops:
         arrivals, departures = links(events, tempo, ctx, cuts)
+    if isinstance(instrument, SingleCoilGuitar) and instrument.linked_stops:
+        arrivals, departures = links(events, tempo, ctx, cuts, electric=True)
     returns = pick_pairs(events, tempo) if isinstance(instrument, SingleCoilGuitar) and instrument.pick_return else {}
     idle = OpenStrings(instrument, events, tempo, ctx, n, offset, cuts) if extra_tail(instrument) else None
     seen: dict[tuple[Fraction, float], int] = {}

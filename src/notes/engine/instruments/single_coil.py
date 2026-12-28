@@ -22,6 +22,7 @@ from notes.engine.nickel import neck_voice
 from notes.engine.open_strings import validate_sympathetic
 from notes.engine.pickup_layout import PickupLayout
 from notes.engine.registry import register_instrument
+from notes.engine.steel_link import LinkedPluck
 
 # Robust fit to 54 isolated, dry EGFxSet strokes. No sampled data or
 # measured phases. See tools/coil_fit.py for units and calibration.
@@ -120,6 +121,8 @@ class SingleCoilGuitar(Instrument):
     In a track, sympathetic (0..3) enables resonance in unused strings.
     For round and wide pickups, sympathetic_model="extended" includes
     higher modes of idle strings and a separate transfer for each pair.
+    linked_stops=True carries the string phases into an explicit legato
+    change on the same numbered string for round and wide pickups.
     A note's damp_strings=(6, 5) for example stops the low E and A.
     """
     pickup: str = 'bridge'
@@ -134,6 +137,7 @@ class SingleCoilGuitar(Instrument):
     polarization: float = .19
     pitch_attack: float = 5.
     wire_response: float = 0.
+    linked_stops: bool = False
     pick_noise: float = .38
     release: float = .06
     level: float = .30
@@ -205,6 +209,9 @@ class SingleCoilGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
+        if type(self.linked_stops) is not bool or (self.linked_stops and (
+                self.voicing not in ('round','wide') or not self.damp_replucks)):
+            raise ValueError('linked_stops needs a round or wide voice with damp_replucks')
         _control('wire_response', self.wire_response, 0., 1.)
         if self.wire_response and self.pick_model != 'flex':
             raise ValueError('wire_response requires flex_pick')
@@ -275,6 +282,8 @@ class SingleCoilGuitar(Instrument):
 
     def to_spec(self):
         spec = super().to_spec()
+        if not self.linked_stops:
+            spec.pop('linked_stops')
         if not self.wire_response:
             spec.pop('wire_response')
         if self.pick_model == 'fixed':
@@ -396,6 +405,11 @@ class SingleCoilGuitar(Instrument):
             raise ValueError('mute controls require palm_mute=True')
         legato = bool(params.get('legato', False))
         gate = ctx.samples(v.dur)
+        incoming = v.incoming if self.linked_stops and isinstance(v, LinkedPluck) else None
+        outgoing = v.outgoing if self.linked_stops and isinstance(v, LinkedPluck) else None
+        if outgoing is not None:
+            gate = max(gate, outgoing.offset + outgoing.length)
+            outgoing.previous_pitch = v.pitch
         n = gate+ctx.samples(self.release)
         t = np.arange(n)/ctx.sr
         curve = pitch_curve(params, n, ctx.sr, vibrato_shape='push', rng=rng)
@@ -492,10 +506,26 @@ class SingleCoilGuitar(Instrument):
                 theta += motion*(angle[k]+speed[k]*t+slip[k]*relax)
                 if flex and k < 15:
                     theta += motion*(twist[k]+rotation[k]*t+shift[k]*movement)
+            # Preserve polarity through pickup nodes and carry both
+            # polarizations forward, including slide and dispersion.
+            sign = np.pi if gain[k] < 0 else 0.
+            prior = incoming.electric_modes.get(k) if incoming is not None else None
+            if prior is not None:
+                theta += prior[0] - sign - theta[0]
             wave = np.sin(theta)
+            if outgoing is not None:
+                saved = (theta[outgoing.offset] + sign) % (2*np.pi)
+                outgoing.electric_modes[k] = (saved, 0., 1.)
             if self.polarization:
                 detune = 2.**(rng.uniform(-1.6, 1.6)/1200.)
-                other = self.polarization*np.sin(theta*detune+rng.uniform(-np.pi, np.pi))
+                cross = rng.uniform(-np.pi, np.pi)
+                if prior is not None:
+                    detune = prior[2]
+                    cross = prior[1] - sign - theta[0]*detune
+                if outgoing is not None:
+                    secondary = (theta[outgoing.offset]*detune + cross + sign) % (2*np.pi)
+                    outgoing.electric_modes[k] = (saved, secondary, detune)
+                other = self.polarization*np.sin(theta*detune+cross)
             if profile is None:
                 if self.polarization:
                     wave += other
@@ -535,4 +565,9 @@ class SingleCoilGuitar(Instrument):
                 y[:count] += self.pick_noise*strength*scrape*np.exp(-t[:count]/.008)
         if self.voicing == 'flatwound':
             y = flatwound_load(y, i, ctx.sr)
-        return self.level*vel_gain(v.vel)*y*_gate(gate, n, ctx.sr, self.release)
+        sound = self.level*vel_gain(v.vel)*y*_gate(gate, n, ctx.sr, self.release)
+        if incoming is not None:
+            incoming.arrive(sound, ctx.sr, v.vel, .94 if v.pitch > incoming.previous_pitch else .70)
+        if outgoing is not None:
+            outgoing.depart(sound, ctx.sr)
+        return sound
