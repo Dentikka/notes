@@ -35,6 +35,7 @@ from notes.lang.music import (
     Tag,
     Transpose,
     Velocity,
+    _BowGroup,
 )
 
 if TYPE_CHECKING:
@@ -83,6 +84,9 @@ def perform(music: Music) -> Performance:
     """Flatten `music` into events sorted by time, plus section markers and the tracks met."""
     tracks: dict[str, Track] = {}
     events, markers = _run(music, tracks)
+    for event in events:
+        if event.params.get("bow_group") is _BowGroup.INHERIT:
+            event.params["bow_group"] = _BowGroup.INHERIT.value
     events.sort(key=lambda e: (e.time, e.track or "", e.pitch, -e.vel))
     markers.sort(key=lambda m: (m[1], -m[2], m[0]))
     return Performance(events, markers, tracks)
@@ -158,7 +162,8 @@ def _apply(
     elif isinstance(op, Params):
         for e in events:
             for key, value in op.items:
-                e.params.setdefault(key, value)
+                if key not in e.params or e.params[key] is _BowGroup.INHERIT:
+                    e.params[key] = value
     elif isinstance(op, OnTrack):
         known = tracks.get(op.track.name)
         if known is not None and known != op.track:

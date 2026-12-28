@@ -32,6 +32,22 @@ def test_motion_envelopes_and_signed_phase():
         assert v[0] == 0. and v[-1] == 1. and np.all(np.diff(v) >= 0.)
 
 
+@pytest.mark.parametrize("instrument", [Cello(), Violin()])
+def test_rebow_inherits_nearest_named_slur(instrument):
+    a = Note(62, 1)
+    turn = a.rebow()
+    line = (a + turn + a).slur("inner").slur("outer")
+    score = scores(line, instrument)
+    explicit = scores((a + a.rebow("inner") + a).slur("inner").slur("outer"), instrument)
+    assert score.events == explicit.events
+    phrase, = bow_phrases(score.events_of("bow"), score.tempo_map())
+    assert len(phrase.param("_bow_turns")) == 1
+    # Reuse the same subtree with a different surrounding group and after a rest.
+    score = scores(turn + Rest(1) + turn.slur("next") + a.rebow("bow").slur("next"), instrument)
+    assert [e.param("bow_group") for e in score.events] == ["bow", "next", "bow"]
+    assert scores(a.slur("first").rebow(), instrument).events[0].param("bow_group") == "first"
+
+
 def test_selective_turn_inside_slur(tmp_path):
     a, b, c = Note(62, 1), Note(62, 1), Note(67, 1)
     phrase = (a+b.rebow(brake=.08, recovery=.12)+c).slur(transition=.018, dip_db=4.)
