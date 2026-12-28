@@ -16,6 +16,33 @@ def wave(source, pitch=69.0, *, sr=16000, length=0.48, vel=0.65, seed=82, **para
 
 
 @pytest.mark.parametrize("rate", [16000, 44100, 96000])
+def test_soft_entry_preserves_loud_notes_sustain_and_legato(rate):
+    a = Violin.concert(bow_capture=1., bow_texture=1.)
+    b = replace(a, soft_entry=1.)
+    assert "soft_entry" not in a.to_spec()
+    assert build_instrument(b.to_spec()) == b
+    for opts in (dict(vel=.65), dict(vel=.9), dict(vel=.4, legato=True)):
+        np.testing.assert_array_equal(wave(a, sr=rate, **opts), wave(b, sr=rate, **opts))
+    for length in (.18, 1.):
+        opts = dict(vel=.42, sr=rate, length=length)
+        old, new = (wave(inst, **opts) for inst in (a, b))
+        end = round(min(.46, length*.5)*rate)
+        assert np.linalg.norm(new[:end]) < np.linalg.norm(old[:end])
+        np.testing.assert_array_equal(old[end:], new[end:])
+        np.testing.assert_array_equal(old, wave(b, **opts, soft_entry=0.))
+
+
+def test_soft_entry_validation():
+    with pytest.raises(ValueError, match="soft_entry"):
+        Violin(soft_entry=.8)
+    for bad in (True, np.nan, -1., 1.1):
+        with pytest.raises(ValueError, match="soft_entry"):
+            Violin.concert(soft_entry=bad)
+        with pytest.raises(ValueError, match="soft_entry"):
+            wave(Violin.concert(), soft_entry=bad)
+
+
+@pytest.mark.parametrize("rate", [16000, 44100, 96000])
 def test_capture_only_changes_initial_friction(rate):
     base = Violin.concert()
     model = replace(base, bow_capture=1.)

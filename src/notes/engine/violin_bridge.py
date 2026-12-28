@@ -77,7 +77,7 @@ def onset_scale(gate, attack):
     return max(0.001, attack) / 0.12 * np.clip(gate / 0.95, 0.06, 1.0)
 
 
-def envelope(t, gate, attack, release, initial, final):
+def envelope(t, gate, attack, release, initial, final, *, soft_entry=0.):
     """Relative dB for a sustained bow. Compress the gesture for short gates."""
     if gate <= 0:
         return np.zeros_like(t)
@@ -94,6 +94,12 @@ def envelope(t, gate, attack, release, initial, final):
     scale = onset_scale(gate, attack)
     time = np.minimum(t, gate) / scale
     up = np.interp(time, (0.0, 0.016, 0.036, 0.061, 0.091, 0.136, 0.206, 0.306, 0.466, 0.72), rise)
+    if soft_entry and initial < .65:
+        # A light stroke takes longer to build pressure. Scale the gesture
+        # with gate and attack, once per bow even when the string changes.
+        depth = 5. * soft_entry * min(1., (.65-initial)/.15)
+        u = time/.15
+        up -= depth * np.exp(-u**1.5) * (1.-np.minimum(u/3., 1.)**6)
     fall = _interp(
         [final],
         DYNAMICS,

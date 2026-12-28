@@ -990,8 +990,10 @@ class BowedString(Instrument):
             if lifting:
                 env[end:] = env[end]
         else:
+            entry = bow_sensitivity('soft_entry', v.params.get('soft_entry', self.soft_entry))
             env = violin_bridge.envelope(t, ctx.samples(v.dur)/ctx.sr, attack, self.release,
-                                         v.vel, touch[-1] if moving else v.vel)
+                                         v.vel, touch[-1] if moving else v.vel,
+                                         soft_entry=0. if v.params.get('legato') else entry)
         if n:
             count = min(n, max(2, ctx.samples(0.002)))
             env[-count:] *= np.linspace(1, 0, count)
@@ -1023,6 +1025,7 @@ class Violin(BowedString):
     violin_color: float = 0.
     bow_grain: float = 1.
     bow_capture: float = 0.
+    soft_entry: float = 0.
 
     def __post_init__(self):
         super().__post_init__()
@@ -1036,6 +1039,9 @@ class Violin(BowedString):
         bow_sensitivity('bow_capture', self.bow_capture)
         if self.violin_model != 'concert' and self.bow_capture:
             raise ValueError('bow_capture requires the concert model')
+        bow_sensitivity('soft_entry', self.soft_entry)
+        if self.violin_model != 'concert' and self.soft_entry:
+            raise ValueError('soft_entry requires the concert model')
         if self.violin_model != 'concert' and self.violin_string != 'auto':
             raise ValueError('violin_string requires the concert model')
 
@@ -1043,6 +1049,8 @@ class Violin(BowedString):
         spec = super().to_spec()
         if not self.bow_capture:
             spec.pop('bow_capture')
+        if not self.soft_entry:
+            spec.pop('soft_entry')
         return spec
 
     @classmethod
@@ -1052,6 +1060,8 @@ class Violin(BowedString):
         Choose violin_string per note, including within a slur. Auto selects
         the highest available string. bow_capture (0..1) adds a short
         velocity-dependent friction transient once per bow phrase.
+        soft_entry (0..1) eases in the whole stroke by up to 5 dB below
+        mf (velocity .65). A note can override it with .param(soft_entry=...).
         Explicit G, D, A accept 0..17 semitones
         above open, E accepts 0..29. bow_grain (0..1) scales the slow drift
         and harmonic flutter independently of bow_noise and vibrato.
