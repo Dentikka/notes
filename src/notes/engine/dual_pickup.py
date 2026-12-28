@@ -74,6 +74,29 @@ def envelope(p, wire, h, r, freq, position=None, pick=None):
     return level, slope, lift, magnet * contact
 
 
+# Relative to the wide-pick stiffness after its motion correction. Estimated
+# from strong partials 2-5, with a shared prior across all six strings.
+DISPERSION = (0.545, 0.419, 1.074, 0.607, 0.682, 0.791)
+
+
+def settled_loss(wire, h, ratio):
+    """Late loss in dB/s. Shorter lengths dissipate energy more rapidly.
+
+    The fundamental and higher modes have different length dependence.
+    Fit to 0.12-2.9 s of the same EG-IPT notes as the pickup geometry.
+    """
+    r = np.clip(ratio, 1., 4.)
+    base = (2.733, 2.287, 2.922, 1.611, 1.188, 1.086)[wire]
+    exponent, excess = (1.788, 2.960) if wire < 3 else (1.702, 1.152)
+    return base * r**exponent + excess * (h - 1.)**.671 * r**1.929
+
+
+def loss_clock(t):
+    """Integrated transition from initial to settled loss; no jump in slope."""
+    u = np.maximum(0., t - .30)
+    return u + .52 * np.expm1(-u / .52)
+
+
 def pick_edge(wire, hz):
     """Initial and settled partial corrections in dB, high E first.
 

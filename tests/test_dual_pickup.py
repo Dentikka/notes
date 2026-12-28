@@ -58,6 +58,54 @@ def test_pick_softness_is_limited_to_picked_dual_notes():
     assert treble(b, 9600) > treble(a, 9600)
 
 
+def test_settled_loss_is_smooth_and_positive():
+    from notes.engine.dual_pickup import loss_clock, settled_loss
+
+    times = np.arange(6001) / 1000
+    clock = loss_clock(times)
+    assert not clock[:301].any()
+    assert 0 < clock[301] < 1.e-6
+    assert np.all((np.diff(clock) >= 0.) & (np.diff(clock) < .001))
+    for wire in range(6):
+        losses = np.array([settled_loss(wire, np.arange(1., 57.), r) for r in [1., 2., 4.]])
+        assert np.all(losses > 0) and np.all(np.diff(losses, axis=0) > 0)
+        assert np.all(np.diff(losses, axis=1) > 0)
+
+
+def test_length_loss_keeps_attack_and_reverses_direction_with_fret():
+    base = SingleCoilGuitar.dual_pick(amplified=False)
+    assert "length_loss" not in base.to_spec()
+    model = replace(base, length_loss=1.)
+    assert build_instrument(model.to_spec()) == model
+    for value in (True, np.nan, -1., 1.01):
+        with pytest.raises(ValueError, match="length_loss"):
+            replace(base, length_loss=value)
+    with pytest.raises(ValueError, match="length_loss"):
+        SingleCoilGuitar.flex_pick(length_loss=1.)
+    ctx = RenderContext(16000, 110.)
+    for key in (59, 80):
+        voice = Voice(440. * 2 ** ((key - 69) / 12), key, 2., .75, dict(string=2))
+        a, b = [g.voice(voice, ctx, np.random.default_rng(42)) for g in (base, model)]
+        np.testing.assert_array_equal(a[:4801], b[:4801])
+        assert np.all(np.isfinite(b)) and a.shape == b.shape
+        assert (np.linalg.norm(b[24000:32000]) > np.linalg.norm(a[24000:32000])) == (key == 59)
+
+
+def test_wire_dispersion_respects_explicit_stiffness():
+    base = SingleCoilGuitar.dual_pick(amplified=False)
+    model = replace(base, wire_dispersion=1.)
+    assert "wire_dispersion" not in base.to_spec()
+    assert build_instrument(model.to_spec()) == model
+    with pytest.raises(ValueError, match="wire_dispersion"):
+        replace(base, wire_dispersion=np.inf)
+    with pytest.raises(ValueError, match="wire_dispersion"):
+        SingleCoilGuitar.flex_pick(wire_dispersion=1.)
+    for params in (dict(string=2), dict(string=2, stiffness=.00013)):
+        v = Voice(440., 69, .42, .75, params)
+        waves = [g.voice(v, RenderContext(24000, 90.), np.random.default_rng(42)) for g in (base, model)]
+        assert np.array_equal(*waves) == ("stiffness" in params)
+
+
 def test_dual_geometry_and_loss():
     for wire, key in enumerate(OPEN):
         for fret in (0, 5, 12, 17, 22):

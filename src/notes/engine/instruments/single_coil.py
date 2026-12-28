@@ -161,6 +161,8 @@ class SingleCoilGuitar(Instrument):
     layout: PickupLayout | Mapping[str, float] | None = None
     pick_softness: float = 0.
     pick_focus: float = 0.
+    length_loss: float = 0.
+    wire_dispersion: float = 0.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -184,6 +186,10 @@ class SingleCoilGuitar(Instrument):
         and retain their shimmer as the picked string decays.
         pick_focus=1 concentrates pick contact in the last few milliseconds
         before release. It leaves the vibrating string and score clock intact.
+        length_loss=1 uses length-dependent modal losses on held notes,
+        fading in after 300 ms. The global sustain control scales both rates.
+        wire_dispersion=1 adjusts stiffness by string. Explicit per-note
+        stiffness still takes priority.
         """
         options = dict(pick_model='dual', pick_lead=electric_launch.MAX_LEAD, polarization=.12)
         return cls.wide_pick(**{**options, **overrides})
@@ -241,6 +247,12 @@ class SingleCoilGuitar(Instrument):
         object.__setattr__(self, 'pick_focus', _control('pick_focus', self.pick_focus, 0., 1.))
         if self.pick_focus and self.pick_model != 'dual':
             raise ValueError('pick_focus requires dual pick_model')
+        object.__setattr__(self, 'length_loss', _control('length_loss', self.length_loss, 0., 1.))
+        if self.length_loss and self.pick_model != 'dual':
+            raise ValueError('length_loss requires dual pick_model')
+        object.__setattr__(self, 'wire_dispersion', _control('wire_dispersion', self.wire_dispersion, 0., 1.))
+        if self.wire_dispersion and self.pick_model != 'dual':
+            raise ValueError('wire_dispersion requires dual pick_model')
         object.__setattr__(self, 'pick_lead', _control('pick_lead', self.pick_lead, 0., electric_launch.MAX_LEAD))
         if (self.pick_model == 'flex' or self.pick_lead) and self.voicing not in ('round', 'wide'):
             raise ValueError('flex and pick_lead require round or wide voicing')
@@ -314,6 +326,10 @@ class SingleCoilGuitar(Instrument):
             spec.pop('pick_softness')
         if not self.pick_focus:
             spec.pop('pick_focus')
+        if not self.length_loss:
+            spec.pop('length_loss')
+        if not self.wire_dispersion:
+            spec.pop('wire_dispersion')
         if self.pick_model == 'fixed':
             spec.pop('pick_model')
         if not self.pick_lead:
@@ -469,6 +485,8 @@ class SingleCoilGuitar(Instrument):
             relax = -np.expm1(-t/(.09393 if wide else .1151))
         if 'stiffness' in params:
             b = _control('stiffness', params['stiffness'], 0., .01)
+        elif self.wire_dispersion:
+            b *= 1. + self.wire_dispersion * (dual_pickup.DISPERSION[i] - 1.)
         mode = h*np.sqrt((1.+b*h*h)/(1.+b))
         touch = hardness-.7+.32*(v.vel-.75)-.28*legato
         profile = self.response
@@ -501,6 +519,9 @@ class SingleCoilGuitar(Instrument):
         edge_time = np.exp(-17.*t)
         lift *= self.attack_colour*(.23 if legato else 1.)
         slow = slope/self.sustain
+        if self.length_loss:
+            change_rate = (dual_pickup.settled_loss(i, h, 1./scale) - slope) * self.length_loss / self.sustain
+            elapsed = dual_pickup.loss_clock(t)
         onset = np.exp(-t/tau)
         flex = self.pick_model == 'flex'
         softness = self.pick_softness if not legato else 0.
@@ -565,7 +586,10 @@ class SingleCoilGuitar(Instrument):
             if profile is None:
                 if self.polarization:
                     wave += other
-                envelope = np.exp((np.log(10.)/20.)*(lift[k]*onset-slow[k]*t))
+                decay_db = slow[k]*t
+                if self.length_loss:
+                    decay_db += change_rate[k]*elapsed
+                envelope = np.exp((np.log(10.)/20.)*(lift[k]*onset-decay_db))
                 if softness:
                     change = held_db[k] + (attack_db[k]-held_db[k])*contact_decay
                     envelope *= np.exp((np.log(10.)/20.)*softness*change)
