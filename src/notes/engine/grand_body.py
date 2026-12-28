@@ -17,7 +17,7 @@ _GROUPS = (
 )
 
 
-def soundboard(n, sr, key, velocity, rng, *, bloom=0.):
+def soundboard(n, sr, key, velocity, rng, *, bloom=0., treble_board=0.):
     """Free board modes and a delayed low thud, without the string carrier.
 
     Frequencies belong to a common board, not the played pitch. Strike
@@ -31,6 +31,13 @@ def soundboard(n, sr, key, velocity, rng, *, bloom=0.):
     treble = np.clip((key-42.)/39., 0., 1.)
     amount = bloom*np.interp(key, (30., 43., 57., 75., 87., 96.), (0., .55, 1., 1., .64, 0.))
     for index, (lo, hi, count, level, fast, slow, share, delay) in enumerate(_GROUPS):
+        if treble_board and index == 5 and key > 95.:
+            # The upper octave crosses the break between the last two
+            # board bands. Keep a weak, slower response above 3.7 kHz.
+            weight = treble_board * min(1., (key-95.)/10.)
+            level += 14.*weight
+            share += .19*weight
+            slow += .52*weight
         if amount:
             # The low thud and the slower resonances need different envelopes.
             # Transfer more of the strike to the latter without adding a

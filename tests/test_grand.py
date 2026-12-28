@@ -14,6 +14,38 @@ def wave(source, key=93, vel=.65, gate=.34, sr=44100, seed=121, **params):
     return source.voice(v, RenderContext(sr, 60.), np.random.default_rng(seed))
 
 
+def test_treble_board_controls():
+    base = Piano.grand()
+    assert 'treble_board' not in base.to_spec()
+    for bad in (True, np.nan, -1., 1.1, '1'):
+        with pytest.raises(ValueError, match='treble_board'):
+            replace(base, treble_board=bad)
+    with pytest.raises(ValueError, match='treble_board'):
+        replace(base, grand_body=0., treble_board=1.)
+    model = replace(base, treble_board=.7)
+    assert build_instrument(model.to_spec()) == model
+    for pitch in (50, 95):
+        np.testing.assert_array_equal(wave(base, pitch), wave(model, pitch))
+    assert not wave(model, 108, hammer_speed=0.).any()
+
+
+@pytest.mark.parametrize('rate', [8000, 16000, 44100, 48000, 96000])
+def test_treble_board_decay_and_band_limit(rate):
+    def board(t):
+        return soundboard(rate, rate, 105, .68, np.random.default_rng(42), bloom=1., treble_board=t)
+
+    delta = board(1.) - board(0.)
+    assert np.isfinite(delta).all()
+    if rate == 8000:
+        assert not delta.any()
+        return
+    # High board modes start 0.2 ms after contact.
+    assert not delta[round(.0002*rate)+round(.88*rate):].any()
+    power = abs(np.fft.rfft(delta))**2
+    assert power[3500:8600].sum() > .99*power.sum() > 0.
+    assert np.linalg.norm(delta[rate//4:]) < np.linalg.norm(delta[:rate//4])
+
+
 @pytest.mark.parametrize('rate', [16000, 22050, 44100, 48000, 96000])
 @pytest.mark.parametrize('key', [24, 69, 96, 108])
 def test_direct_and_blocks_with_grand_response(rate, key):
