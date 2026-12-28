@@ -71,7 +71,8 @@ def line(staff, start, rows, shift, gain, tag):
                 strength = 1.0 if t == 0 else 0.84 if n == 1 else 0.94
                 note = Note(key + shift, Q(n, 2), strength * gain)
                 if j == 1 and t == 0:
-                    note = note.rebow(brake=0.053, recovery=0.082, residual_db=-14.0)
+                    group = "bow" if os.environ.get("NOTES_KITE_SEPARATE") == "1" else f"{tag}-{first}"
+                    note = note.rebow(group, brake=0.053, recovery=0.082, residual_db=-14.0)
                 voice.append(note)
                 t += n
             assert t == 6
