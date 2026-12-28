@@ -95,6 +95,7 @@ from notes.lang import (
     stack,
     steps,
     strum,
+    trill,
     triplet,
     voice_lead,
 )
@@ -184,6 +185,7 @@ __all__ = [
     "stack",
     "steps",
     "strum",
+    "trill",
     "triplet",
     "voice_lead",
 ]
