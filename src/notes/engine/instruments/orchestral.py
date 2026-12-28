@@ -244,6 +244,8 @@ class Piano(Instrument):
     touch_voicing: float = 0.
     fundamental_loss: tuple[float, float] = (0., 0.)
     treble_board: float = 0.
+    stereo_width: float = 0.
+    keyboard_spread: float = 1.
 
     @classmethod
     def grand(cls, **overrides):
@@ -267,6 +269,12 @@ class Piano(Instrument):
         fundamental_loss adds dB/s to the ringing fundamental at nominal
         sustain. The first value covers MIDI 60-88 and the second 92 and
         up, with linear transitions and no effect at or below MIDI 57.
+        stereo_width from -1 to 1 enables a virtual pair in the track
+        mixer. Positive places the bass on the left, negative mirrors
+        the pair. Zero keeps mono. keyboard_spread (0..1) scales only
+        the level differences between registers, leaving the phase
+        component alone. Track pan narrows the pair toward
+        either edge. Direct voice calls always return the mono carrier.
         No tuning offset or sustain pedal is applied automatically.
         """
         from notes.engine.grand import string_scale
@@ -285,6 +293,10 @@ class Piano(Instrument):
             spec.pop('board_bloom')
         if not self.treble_board:
             spec.pop('treble_board')
+        if not self.stereo_width:
+            spec.pop('stereo_width')
+        if self.keyboard_spread == 1.:
+            spec.pop('keyboard_spread')
         if not self.stretch_tuning:
             spec.pop('stretch_tuning')
         if not self.unison_motion:
@@ -346,6 +358,13 @@ class Piano(Instrument):
         if (isinstance(self.treble_board, bool) or not isinstance(self.treble_board, (int, float))
                 or not 0 <= self.treble_board <= 1 or (self.treble_board and not self.grand_body)):
             raise ValueError('treble_board must be in [0,1] and needs grand_body')
+        if (isinstance(self.stereo_width, bool) or not isinstance(self.stereo_width, (int, float))
+                or not -1 <= self.stereo_width <= 1
+                or (self.stereo_width and self.register_model not in ('grand', 'balanced'))):
+            raise ValueError('stereo_width requires grand or balanced and a value in [-1,1]')
+        if (isinstance(self.keyboard_spread, bool) or not isinstance(self.keyboard_spread, (int, float))
+                or not 0 <= self.keyboard_spread <= 1 or (not self.stereo_width and self.keyboard_spread != 1.)):
+            raise ValueError('keyboard_spread must be in [0,1] and needs stereo_width')
         if (self.ring_method not in ('direct', 'blocks')
                 or (self.ring_method == 'blocks' and self.model not in ('hammer', 'hammer_damped'))):
             raise ValueError('ring_method must be direct, or blocks for a hammer piano')

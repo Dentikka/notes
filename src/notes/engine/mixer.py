@@ -28,6 +28,7 @@ from notes.engine.cymbals import choke_times, earlier_grab
 from notes.engine.dampers import damper_motions
 from notes.engine.dsp import db_to_gain, stable_seed
 from notes.engine.effects.spectral_guide import SpectralGuide
+from notes.engine.grand_stereo import keyboard_side
 from notes.engine.hi_hat import damp_plate, opening, pedal_motion
 from notes.engine.instruments.coupled_piano import CoupledPiano
 from notes.engine.instruments.orchestral import BowedString, Cello, Piano, Violin
@@ -96,6 +97,7 @@ def _render_voices(
     palm_mute: bool | None = None,
     sustain_pedal: tuple[tuple[Fraction, float], ...] = (),
     drum_pair: np.ndarray | None = None,
+    piano_side: np.ndarray | None = None,
 ) -> np.ndarray:
     """Sum of all voices into a buffer of `n` samples that starts `offset` samples into the song."""
     out = np.zeros(n)
@@ -205,6 +207,8 @@ def _render_voices(
         end = min(n, start + len(wave))
         if end > start:
             out[start:end] += wave[: end - start]
+            if piano_side is not None:
+                piano_side[start:end] += keyboard_side(wave[:end-start], ctx.sr, e.pitch, instrument.keyboard_spread)
             if bank is not None:
                 bank.excite(start, round(e.pitch), wave[:end-start], seed)
             if idle is not None:
@@ -276,8 +280,12 @@ def _render_track(score: Score, name: str) -> tuple[int, np.ndarray, dict[str, A
     pair = None
     if isinstance(instrument, RockKit) and (instrument.shell_overheads or instrument.shell_ambience):
         pair = np.zeros((2, n))
+    side = None
+    if (isinstance(instrument, Piano) and instrument.stereo_width
+            and not instrument.resonance_only and abs(spec.pan) < 1):
+        side = np.zeros(n)
     x = _render_voices(instrument, events, tempo, ctx, n, name, offset, palm_mute=False if split else None,
-                       sustain_pedal=spec.sustain_pedal, drum_pair=pair)[None, :]
+                       sustain_pedal=spec.sustain_pedal, drum_pair=pair, piano_side=side)[None, :]
     muted = _render_voices(instrument, events, tempo, ctx, n, name, offset, palm_mute=True)[None, :] if split else None
     for fx in inserts:
         if muted is not None and fx is instrument.pickup_guide:
@@ -294,6 +302,10 @@ def _render_track(score: Score, name: str) -> tuple[int, np.ndarray, dict[str, A
         x *= db_to_gain(spec.gain_db)
     else:
         x = _pan(x, spec.pan) * db_to_gain(spec.gain_db)
+    if side is not None:
+        side *= instrument.stereo_width * np.cos((1.+abs(spec.pan))*np.pi/4.) * db_to_gain(spec.gain_db)
+        x[0] -= side
+        x[1] += side
     for fx in effects:
         x = process(fx, x)
     stats = {"notes": len(events), "lufs": lufs(x, score.sample_rate), "peak_dbfs": peak_db(x)}
