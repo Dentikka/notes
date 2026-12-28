@@ -776,6 +776,14 @@ class BowedString(Instrument):
             gains = response_gains(rows, pitches, velocities)
         phase = np.concatenate(([0.0], np.cumsum(freq[:-1] / ctx.sr)))[:n]
         y = np.zeros(n)
+        onset = self.bow_onset if isinstance(self, Cello) and n and not v.params.get("legato") else 0.
+        if onset:
+            # One excitation per bow, shared across the pitches in a slur.
+            # Freeze the build-up at note-off so the release never swells.
+            duration = ctx.samples(v.dur) / ctx.sr
+            scale = min(max(attack, .001), max(.015, duration * .42)) / .16
+            u = np.minimum(t, duration) / scale
+            bite = onset * np.exp(-u / .066)
         if moving:
             if not np.isfinite(freq).all() or np.any(freq <= 0):
                 raise ValueError('invalid frequency on continuous bow')
@@ -795,6 +803,9 @@ class BowedString(Instrument):
             if stroke is not None:
                 amp *= np.interp(t, stroke.time, stroke.gain[:, k-1])
             partial = amp * np.sin(2 * np.pi * k * phase)
+            if onset:
+                # The bright slip precedes the stable low-frequency motion.
+                partial *= 1. + bite * np.interp(hz, (480., 1250., 2700.), (0., .24, 1.46))
             if turns:
                 partial *= drive
                 partial[changes] += amp[changes]*ring[changes]*np.cos(2*np.pi*k*phase[changes])
@@ -851,6 +862,8 @@ class BowedString(Instrument):
             noise *= rub
         if stroke is not None:
             noise *= np.interp(t, stroke.time, stroke.rosin)
+        if onset:
+            noise *= 1. + 1.85 * bite
         y += controls['bow_noise'] * noise
         if not moving:
             modulation_phase = rng.uniform(0, 2 * np.pi)
@@ -861,6 +874,11 @@ class BowedString(Instrument):
             y *= np.interp(t, stroke.time, stroke.level)
         if bridge is None:
             env = adsr(ctx.samples(v.dur), n, ctx.sr, attack, 0.3, 0.88, self.release)
+            if onset:
+                # Fast capture followed by a slower transfer of bow energy.
+                rise = .37 * -np.expm1(-u / .019) + .63 * -np.expm1(-u / .32)
+                gate = adsr(ctx.samples(v.dur), n, ctx.sr, .001, .3, 1., self.release)
+                env += onset * (.88 * rise * gate - env)
         else:
             env = violin_bridge.envelope(t, ctx.samples(v.dur)/ctx.sr, attack, self.release,
                                          v.vel, touch[-1] if moving else v.vel)
@@ -925,16 +943,20 @@ class Cello(BowedString):
     attack: float = 0.16
     vibrato_rate: float = 4.7
     cello_model: str = "classic"
+    bow_onset: float = 0.
 
     def __post_init__(self):
         super().__post_init__()
         if self.cello_model not in ('classic', 'chamber'):
             raise ValueError('cello_model needs classic or chamber')
+        bow_sensitivity('bow_onset', self.bow_onset)
 
     def to_spec(self):
         spec = super().to_spec()
         if self.cello_model == 'classic':
             spec.pop('cello_model')
+        if not self.bow_onset:
+            spec.pop('bow_onset')
         return spec
 
     @classmethod
