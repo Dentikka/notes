@@ -8,6 +8,8 @@ from scipy.ndimage import median_filter
 from scipy.signal import butter, fftconvolve, find_peaks, sosfiltfilt
 
 from notes.ears.transcribe import pitch_track
+from notes.engine.base import RenderContext, Voice
+from notes.engine.instruments.orchestral import Cello, Violin
 
 
 @dataclass(frozen=True)
@@ -83,17 +85,51 @@ def partial_motion(audio, sr, hz, *, count=12, min_rate=3.):
     return tuple(PartialMotion(level-peak, slope, spread, corr) for level, slope, spread, corr in rows)
 
 
-def fit_vibrato_colour(audio, sr, hz, *, count=12, min_rate=3.):
+def fit_vibrato_colour(audio, sr, hz, *, count=12, min_rate=3., baseline=None):
     """Estimate bounded slopes for vibrato_colour at the same written pitch.
 
-    Ignore faint or poorly correlated partials. Shrink the estimate since
-    the existing string and body already contribute to the observed motion.
+    Pass a dry mono baseline rendered with vibrato_colour=0 at the same
+    rate and pitch to subtract the response already present in the model.
+    The durations and phases need not match. Without a baseline, shrink
+    the estimate to leave room for the string and body response.
     """
     measured = partial_motion(audio, sr, hz, count=count, min_rate=min_rate)
     if not measured:
         raise ValueError("no reliable vibrato cycles")
+    if baseline is not None:
+        original = partial_motion(baseline, sr, hz, count=count, min_rate=min_rate)
+        if not original:
+            raise ValueError("no reliable vibrato cycles in baseline")
+        return tuple(float(np.clip(m.slope_db - b.slope_db, -4., 4.))
+                     if m.relative_db >= -35. and abs(m.correlation) >= .25 else 0.
+                     for m, b in zip(measured, original, strict=True))
     return tuple(float(np.clip(.65*m.slope_db, -4., 4.))
                  if m.relative_db >= -35. and abs(m.correlation) >= .25 else 0. for m in measured)
+
+
+def fit_bowed_note(instrument, audio, sr, pitch, *, velocity=.65, count=12, min_rate=3., seed=784):
+    """Return Note.param arguments from one sustained violin or cello note.
+
+    Supply the intended MIDI pitch and dry mono audio. The comparison voice
+    uses the instrument's fingering, envelope and vibrato profile. Reuse
+    the returned colour at this pitch, overriding depth or rate as needed.
+    No waveform, phase or time series is returned.
+    """
+    if not isinstance(instrument, (Violin, Cello)):
+        raise TypeError("expected Violin or Cello")
+    if type(pitch) is not int or not 0 <= pitch <= 127:
+        raise ValueError("expected an integer MIDI pitch")
+    if isinstance(velocity, bool) or not isinstance(velocity, (int, float)) or not 0. < velocity <= 1.:
+        raise ValueError("expected velocity in (0,1]")
+    hz = 440.*np.exp2((pitch-69)/12.)
+    cycles = measure_vibrato_cycles(audio, sr, hz, min_rate=min_rate)
+    if cycles is None:
+        raise ValueError("no reliable vibrato cycles")
+    params = dict(vibrato=cycles.depth_cents/100., vibrato_rate=cycles.rate_hz)
+    voice = Voice(hz, pitch, len(audio)/sr, velocity, dict(params, vibrato_colour=0.))
+    dry = instrument.voice(voice, RenderContext(sr, 60.), np.random.default_rng(seed))[:len(audio)]
+    params["vibrato_colour"] = fit_vibrato_colour(audio, sr, hz, count=count, min_rate=min_rate, baseline=dry)
+    return params
 
 
 def measure_vibrato_cycles(audio, sr, hz, *, min_rate=3.):

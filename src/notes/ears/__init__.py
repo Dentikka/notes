@@ -47,9 +47,11 @@ from notes.ears.timbre import TimbreError, TimbreProbe, TimbreRanking, rank_inst
 from notes.ears.timbre_diagnostics import TimbreDiagnosis, diagnose_timbre, timbre_signature
 from notes.ears.transcribe import tracked_music
 from notes.ears.tuning import KnownNoteTuning, known_note_tuning
+from notes.ears.vibrato import fit_bowed_note
 from notes.ears.vocab import TEMPLATES, VOCABULARY
 
 __all__ = [
+    "fit_bowed_note",
     "GrandDecayFit",
     "GrandStrike",
     "fit_grand_decay",
