@@ -115,7 +115,7 @@ def build(mode):
         bpm=106,
         tempo=[(0, 106), (16, 109), (32, 113), (48, 106), (52, 110), (60, 101)],
         sample_rate=44100,
-        loudness=-20.8,
+        loudness=-23.8,
     )
 
 
