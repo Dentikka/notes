@@ -233,6 +233,7 @@ class Piano(Instrument):
     resonance_diffusion: float = 0.
     resonance_only: bool = False
     touch_voicing: float = 0.
+    fundamental_loss: tuple[float, float] = (0., 0.)
 
     @classmethod
     def grand(cls, **overrides):
@@ -252,6 +253,9 @@ class Piano(Instrument):
         touch_voicing (0..1) softens the third and fourth partials
         on gentle strikes between MIDI 50 and 83. Velocity .76 and up
         keeps the full response. This changes radiation only.
+        fundamental_loss adds dB/s to the ringing fundamental at nominal
+        sustain. The first value covers MIDI 60-88 and the second 92 and
+        up, with linear transitions and no effect at or below MIDI 57.
         No tuning offset or sustain pedal is applied automatically.
         """
         from notes.engine.grand import string_scale
@@ -274,6 +278,8 @@ class Piano(Instrument):
             spec.pop('unison_motion')
         if not self.touch_voicing:
             spec.pop('touch_voicing')
+        if not any(self.fundamental_loss):
+            spec.pop('fundamental_loss')
         if not self.repeat_lift:
             spec.pop('repeat_lift')
         if not self.restrike:
@@ -296,6 +302,13 @@ class Piano(Instrument):
                 or not 0 <= self.touch_voicing <= 1
                 or (self.touch_voicing and self.register_model not in ('grand', 'balanced'))):
             raise ValueError('touch_voicing requires grand or balanced and a value in [0,1]')
+        rates = self.fundamental_loss
+        if (not isinstance(rates, (tuple, list)) or len(rates) != 2 or
+                any(isinstance(x, bool) or not isinstance(x, (int, float)) or not -10 <= x <= 10 for x in rates)):
+            raise ValueError('fundamental_loss needs two rates in [-10,10] dB/s')
+        if any(rates) and self.register_model not in ('grand', 'balanced'):
+            raise ValueError('fundamental_loss requires grand or balanced')
+        object.__setattr__(self, 'fundamental_loss', tuple(map(float, rates)))
         if (isinstance(self.stretch_tuning, bool) or not isinstance(self.stretch_tuning, (int, float))
                 or not 0 <= self.stretch_tuning <= 1):
             raise ValueError('stretch_tuning must be finite in [0,1]')
@@ -539,6 +552,10 @@ class Piano(Instrument):
                 readout_options['grand_key'] = v.pitch
                 readout_options['unison_motion'] = self.unison_motion
                 readout_options['touch_voicing'] = self.touch_voicing
+                if any(self.fundamental_loss):
+                    from notes.engine.grand import fundamental_loss
+
+                    readout_options['fundamental_db'] = fundamental_loss(v.pitch, self.fundamental_loss)
                 readout_options['balanced'] = self.register_model == 'balanced'
             y = struck_string(v.freq, n, ctx.sr, v.vel, brightness=self.brightness,
                               stiffness=stiffness, sustain=self.sustain, detune=self.detune,

@@ -12,6 +12,7 @@ from notes.ears.compare import ANALYSIS_RATE, Comparison, compare, format_compar
 from notes.ears.drive_response import DriveResponse, drive_response
 from notes.ears.excitation_fit import ExcitationBasis, ExcitationGainFit, excitation_basis, fit_excitation_gains
 from notes.ears.fit import FitResult, fit_loss, fit_reference
+from notes.ears.grand_decay import GrandDecayFit, GrandStrike, fit_grand_decay
 from notes.ears.idmt import idmt_music
 from notes.ears.inharmonicity import (
     InharmonicPartial,
@@ -48,6 +49,9 @@ from notes.ears.tuning import KnownNoteTuning, known_note_tuning
 from notes.ears.vocab import TEMPLATES, VOCABULARY
 
 __all__ = [
+    "GrandDecayFit",
+    "GrandStrike",
+    "fit_grand_decay",
     "TimbreError",
     "TimbreProbe",
     "TimbreRanking",
