@@ -221,6 +221,7 @@ class Piano(Instrument):
     ring_method: str = 'direct'
     register_model: str = 'uniform'
     grand_body: float = 0.
+    board_bloom: float = 0.
     sympathetic: float = 0.
     resonance_time: float = 1.
     resonance_diffusion: float = 0.
@@ -233,7 +234,8 @@ class Piano(Instrument):
         register_model='balanced' eases the early decay and lifts H2-H4
         in the middle register. 'scaled' keeps just the graduated action
         and 'uniform' bypasses both changes. grand_body independently
-        controls the short unpitched board response. string_scale sets the
+        controls the short unpitched board response. board_bloom (0..1)
+        shifts energy to longer-lived board modes. string_scale sets the
         inharmonicity law. Per-note hammer_mass_scale and felt_stiffness_scale
         replace the graduated values, as do non-unit constructor values.
         No tuning offset or sustain pedal is applied automatically.
@@ -250,6 +252,8 @@ class Piano(Instrument):
             spec.pop('register_model')
         if not self.grand_body:
             spec.pop('grand_body')
+        if not self.board_bloom:
+            spec.pop('board_bloom')
         if not self.repeat_lift:
             spec.pop('repeat_lift')
         if not self.restrike:
@@ -271,6 +275,9 @@ class Piano(Instrument):
             raise ValueError('grand_body must be finite in [0,3]')
         if self.grand_body and self.model != 'hammer_damped':
             raise ValueError('grand_body requires hammer_damped piano')
+        if (isinstance(self.board_bloom, bool) or not isinstance(self.board_bloom, (int, float))
+                or not 0 <= self.board_bloom <= 1 or (self.board_bloom and not self.grand_body)):
+            raise ValueError('board_bloom must be in [0,1] and needs grand_body')
         if (self.ring_method not in ('direct', 'blocks')
                 or (self.ring_method == 'blocks' and self.model not in ('hammer', 'hammer_damped'))):
             raise ValueError('ring_method must be direct, or blocks for a hammer piano')
@@ -491,7 +498,7 @@ class Piano(Instrument):
             if self.grand_body and readout_options.get('hammer_speed') != 0.:
                 from notes.engine.grand_body import soundboard
 
-                y += self.grand_body*soundboard(n, ctx.sr, v.pitch, v.vel, rng)
+                y += self.grand_body*soundboard(n, ctx.sr, v.pitch, v.vel, rng, bloom=self.board_bloom)
             if self.register_model == 'balanced':
                 from notes.engine.grand import build_up
 
