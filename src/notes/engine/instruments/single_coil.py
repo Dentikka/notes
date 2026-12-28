@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 
-from notes.engine import electric_launch, round_pick
+from notes.engine import dual_pickup, electric_launch, round_pick
 from notes.engine.articulation import _string_group, pitch_curve
 from notes.engine.base import Effect, Instrument, RenderContext, Voice
 from notes.engine.coil import OPEN, PICKUPS, STIFFNESS, mode_parameters
@@ -173,6 +173,16 @@ class SingleCoilGuitar(Instrument):
         return factory(**{**options, **overrides})
 
     @classmethod
+    def dual_pick(cls, **overrides):
+        """Two magnetic pickups, both active, with a moving pluck and finite sensing widths.
+
+        For a direct signal use amplified=False. The integrated layout
+        supersedes the optional layout and wire_response of flex_pick.
+        """
+        options = dict(pick_model='dual', pick_lead=electric_launch.MAX_LEAD, polarization=.12)
+        return cls.wide_pick(**{**options, **overrides})
+
+    @classmethod
     def round_pick(cls, **overrides):
         """Middle pickup for ringing notes, calibrated at velocity .75.
 
@@ -215,8 +225,10 @@ class SingleCoilGuitar(Instrument):
         _control('wire_response', self.wire_response, 0., 1.)
         if self.wire_response and self.pick_model != 'flex':
             raise ValueError('wire_response requires flex_pick')
-        if self.pick_model not in ('fixed', 'flex'):
-            raise ValueError('pick_model must be fixed or flex')
+        if self.pick_model not in ('fixed', 'flex', 'dual'):
+            raise ValueError('pick_model must be fixed, flex or dual')
+        if self.pick_model == 'dual' and self.voicing != 'wide':
+            raise ValueError('dual pick_model requires wide voicing')
         object.__setattr__(self, 'pick_lead', _control('pick_lead', self.pick_lead, 0., electric_launch.MAX_LEAD))
         if (self.pick_model == 'flex' or self.pick_lead) and self.voicing not in ('round', 'wide'):
             raise ValueError('flex and pick_lead require round or wide voicing')
@@ -448,6 +460,8 @@ class SingleCoilGuitar(Instrument):
             profile = None
         if rounded:
             model = round_pick.wide_modes if wide else round_pick.modes
+            if self.pick_model == 'dual':
+                model = dual_pickup.modes
             if self.layout is None:
                 gain, slope, lift, tau = model(i, h, 1./scale, v.freq, self.pickup_position, pick, touch)
             else:
@@ -473,6 +487,12 @@ class SingleCoilGuitar(Instrument):
         slow = slope/self.sustain
         onset = np.exp(-t/tau)
         flex = self.pick_model == 'flex'
+        moving_pick = flex or self.pick_model == 'dual'
+        if moving_pick:
+            twist, rotation, shift = electric_launch.differential(h, i, 1./scale, v.freq, wide)
+            if 'stiffness' in params:
+                rotation.fill(0.)
+            movement = -np.expm1(-t/.084)
         if flex:
             level, decay, prompt = electric_launch.pressure(h, i, 1./scale, v.freq, wide)
             if self.layout is not None:
@@ -482,15 +502,11 @@ class SingleCoilGuitar(Instrument):
                 gain *= factor*(np.linalg.norm(gain)/max(np.linalg.norm(gain*factor), 1.e-10))
                 decay += loss
                 prompt += burst
-            twist, rotation, shift = electric_launch.differential(h, i, 1./scale, v.freq, wide)
-            if 'stiffness' in params:
-                rotation.fill(0.)
             # Bound extrapolation beyond the fitted half-second. The original
             # long-term decay remains in force on held notes.
             loss_clock = np.minimum(t, .44)/self.sustain
             decay = np.maximum(decay, -.7*slope)
             release = np.exp(-t/.065)*self.attack_colour*(.23 if legato else 1.)
-            movement = -np.expm1(-t/.084)
             if self.wire_response:
                 start_db, late_db = electric_launch.treble(i, mode*v.freq, wide)
                 settle = -np.expm1(-t/(.16*self.sustain))
@@ -504,7 +520,7 @@ class SingleCoilGuitar(Instrument):
             theta = m*phase+rng.normal(0., .085-.05*motion)
             if motion:
                 theta += motion*(angle[k]+speed[k]*t+slip[k]*relax)
-                if flex and k < 15:
+                if moving_pick and k < 15:
                     theta += motion*(twist[k]+rotation[k]*t+shift[k]*movement)
             # Preserve polarity through pickup nodes and carry both
             # polarizations forward, including slide and dispersion.

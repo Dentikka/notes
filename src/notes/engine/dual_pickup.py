@@ -1,0 +1,84 @@
+"""Two active pickup sites and a moving pick on a fretted electric string.
+
+Effective modal parameters fitted to 42 isolated EG-IPT direct signals.
+Marco Fiorini, Nicolas Brochec, Joakim Borg and Riccardo Pasini, CC BY 4.0.
+https://zenodo.org/records/15205644
+No measured phases, waveform or individual note tables.
+"""
+
+import numpy as np
+
+# Geometry, spectral slope and loss, then six string-specific tilts and decay offsets.
+PARAMETERS = (
+    0.130803,
+    0.147974,
+    0.436476,
+    0.1935,
+    0.945203,
+    0.133834,
+    0.009913,
+    0.171276,
+    4.327229,
+    4.461598,
+    1600,
+    -1.40428,
+    -0.963438,
+    -1.511686,
+    8.814939,
+    0.506584,
+    2.187133,
+    0.2,
+    -0.594067,
+    4,
+    -1.37886,
+    -0.673552,
+    -0.306497,
+    1.25009,
+    1.092884,
+    0.541471,
+    2.617147,
+    2.387603,
+    1.705192,
+    -2.452109,
+    -1.935808,
+    -0.111256,
+)
+
+
+def envelope(p, wire, h, r, freq, position=None, pick=None):
+    """Two finite sensing regions and a pluck that follows part of the fret shift."""
+    center, spacing, balance, point, follow, aperture, spread, floor = p[:8]
+    if position is not None:
+        center = position
+    if pick is not None:
+        point = pick
+    near = np.clip((center - spacing / 2) * r, 0.01, 0.96)
+    far = np.clip((center + spacing / 2) * r, 0.01, 0.96)
+    magnet = (1 - balance) * np.sin(np.pi * h * near) + balance * np.sin(np.pi * h * far)
+    x = h * r
+    sensing = (magnet**2 + floor**2) / (1 + (aperture * x) ** 4)
+    finger = h * r**follow
+    contact = np.sin(np.pi * h * np.minimum(0.96, point * r**follow))
+    blur = np.exp(-2 * (np.pi * spread * finger) ** 2)
+    power = sensing * (blur * contact**2 + 0.5 * (1 - blur))
+    hz = h * freq
+    body, high, roll, third, fourth, second, base, order, scale, losses, transient, edge = p[8:20]
+    level = 10 * np.log10(np.maximum(power, 1.0e-12)) - body * np.log2(h)
+    level -= high * np.log10(1 + (hz / roll) ** 4)
+    level += third * (h == 3) + fourth * (h == 4) + second * (h == 2)
+    level += np.asarray(p[20:26])[wire] * np.log2(h)
+    slope = np.maximum(
+        2.0, base + np.asarray(p[26:32])[wire] + order * (h - 1) ** 1.35 * r**scale + losses * (hz / 1200.0) ** 1.25
+    )
+    lift = transient * np.log2(h) + edge * np.log2(1.0 + hz / 1600.0)
+    return level, slope, lift, magnet * contact
+
+
+def modes(i, h, ratio, hz, position, pick, touch):
+    level, slope, lift, phase = envelope(PARAMETERS, i, h, ratio, hz, position, pick)
+    level += 5.5 * touch * np.log2(h)
+    # Normalize at the bridge, before the electrical load. Keep the
+    # established flex pick drive level for gain staging with pedals.
+    amp = 10.0 ** (level / 20.0)
+    gain = -np.copysign(0.48 * amp / np.linalg.norm(amp), phase)
+    return gain, slope, np.clip(lift, -5.0, 9.0), 0.067
