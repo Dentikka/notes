@@ -1,13 +1,49 @@
 import numpy as np
 import pytest
 from notes import Cello, Note, Song, Track, Violin
-from notes.ears import fit_bowed_note
+from notes.ears import fit_bow_response, fit_bowed_note
 from notes.ears.vibrato import fit_vibrato_colour, measure_vibrato, measure_vibrato_cycles, partial_motion
 from notes.engine import RenderContext, Voice, render_score
 from notes.engine.bow_phrase import bow_fluctuations, bowed_vibrato, finger_phase
 from notes.ir import Score
 
 SR = 22050
+
+
+@pytest.mark.parametrize("cls,key", [(Cello.arco, 50), (Violin.concert, 68)])
+def test_spectrum_fit_reduces_level_error_on_another_rate(cls, key):
+    source = cls(vibrato=.15)
+    hz = 440.*2**((key-69)/12)
+    target = ((0., 1., .42, 2.45, .55),)
+
+    def play(rate, seed, **controls):
+        voice = Voice(hz, key, 2., .65, dict(vibrato_rate=rate, **controls))
+        return source.voice(voice, RenderContext(SR, 60), np.random.default_rng(seed))[:2*SR]
+
+    audio = play(5., 62, partial_gain_points=target)
+    fitted = fit_bowed_note(source, audio, SR, key, count=4, fit_spectrum=True)
+    rows = fit_bow_response(source, [(key, .65, audio)], SR, count=4)
+    assert rows[0][:2] == (key, .65)
+    assert max(map(abs, rows[0][2:])) <= 12.0001
+    # A response table replaces factory voicing (Cello.arco has one).
+    # Per-note gains instead multiply the existing factory voicing.
+    bare = fit_bowed_note(cls(vibrato=.15, bow_response=()), audio, SR, key, count=4, fit_spectrum=True)
+    np.testing.assert_allclose(10**(np.array(rows[0][2:])/20), bare["partial_gain_points"][0][1:])
+
+    def levels(**params):
+        return np.array([p.relative_db for p in partial_motion(play(6., 382, **params), SR, hz, count=4)])
+
+    goal = levels(partial_gain_points=target)
+    assert np.linalg.norm(levels(bow_response=rows)-goal) < np.linalg.norm(levels()-goal)
+    adjusted = levels(partial_gain_points=fitted["partial_gain_points"])
+    assert np.linalg.norm(adjusted-goal) < np.linalg.norm(levels()-goal)
+    note = Note(key, .8, .65).param(**fitted)
+    score = Song(Track("lead", source)(note), sample_rate=SR).compile()
+    np.testing.assert_array_equal(render_score(score).audio, render_score(Score.from_json(score.to_json())).audio)
+    with pytest.raises(ValueError, match="at least one"):
+        fit_bow_response(source, [], SR)
+    with pytest.raises(ValueError, match="boolean"):
+        fit_bowed_note(source, audio, SR, key, fit_spectrum=1)
 
 
 def test_fluctuation_prefix_bounds_and_rng():
