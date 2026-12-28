@@ -42,11 +42,16 @@ from notes.ears.texture import (
     fit_roughness,
     interharmonic_energy,
 )
+from notes.ears.timbre import TimbreError, TimbreProbe, TimbreRanking, rank_instruments
 from notes.ears.transcribe import tracked_music
 from notes.ears.tuning import KnownNoteTuning, known_note_tuning
 from notes.ears.vocab import TEMPLATES, VOCABULARY
 
 __all__ = [
+    "TimbreError",
+    "TimbreProbe",
+    "TimbreRanking",
+    "rank_instruments",
     "CelloBodyMatch",
     "CelloReference",
     "compare_cello_bodies",
