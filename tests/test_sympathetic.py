@@ -33,6 +33,16 @@ def peak(x):
     return np.fft.rfftfreq(len(x), 1./SR)[np.argmax(abs(np.fft.rfft(x*np.hanning(len(x)))))]
 
 
+def test_stretch_moves_silent_receiver_while_a4_stays_fixed():
+    source = Note(69, .18, .67)
+    tuned = replace(PIANO, stretch_tuning=1.)
+    np.testing.assert_array_equal(stem(score(source)), stem(score(source, piano=tuned)))
+    pair = source | Note(81, 1.6, 0.)
+    ref = difference(pair)
+    active = difference(pair, piano=tuned)
+    assert np.linalg.norm(active-ref) > .05*np.linalg.norm(ref) > 0
+
+
 @pytest.mark.parametrize('piano', [PIANO, VoicedPiano(sympathetic=.4, sustain=2.2),
                                    CoupledPiano(modes=8, sympathetic=.5, ring_time=1.5)])
 def test_no_self_input_or_spontaneous_sound(piano):

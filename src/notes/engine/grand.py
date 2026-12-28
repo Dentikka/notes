@@ -16,6 +16,17 @@ FELT=[1.,1.,1.,1.,1.,1.,1.,1.,1.,1.,1.,1.15,1.9,3.8,8.5,12.]
 STIFFNESS=np.array([253.,153.,97.,82.,84.,124.,183.,357.,566.,1087.,1615.,2936.,4527.,6287.,14698.,17900.])*1.e-6
 
 
+# Smoothed median offsets of the Salamander fit keys in cents, relative
+# to A4. C8 is an extrapolation from the last two measured A and D# keys.
+_STRETCH = (-26., -19., -10.5, -9., -6.6, -4.1, -2., -1.5, 0., 1.1, 5.5, 8.6, 10., 16.6, 36.3, 46.)
+
+
+def tuning_ratio(key, amount):
+    """Stretch both sides of the keyboard around the score's unchanged A4."""
+    cents = float(np.interp(key, KEYS, _STRETCH))
+    return 2.**(amount*cents/1200.)
+
+
 def string_scale():
     return tuple((int(k),float(b),0.,1.) for k,b in zip(KEYS,STIFFNESS,strict=True))
 

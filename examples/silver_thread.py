@@ -101,6 +101,7 @@ piano = Piano.grand(
     restrike=1.0,
     repetition_damping=1.0,
     hammer_reset=float(os.getenv("NOTES_THREAD", ".5")),
+    stretch_tuning=float(os.getenv("NOTES_THREAD_STRETCH", "0")),
 )
 song = Song(
     Track("piano", piano, fx=(Room(decay=1.03, damp=0.58, mix=0.13),))(music()),

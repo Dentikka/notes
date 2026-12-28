@@ -185,6 +185,10 @@ class StringBank:
                     force[i:i+len(x)] -= x
                     pulse[j:j+len(tap)] -= tap
             base = self.ctx.a4*2.**((key-69)/12.)
+            if getattr(piano, 'stretch_tuning', 0.):
+                from notes.engine.grand import tuning_ratio
+
+                base *= tuning_ratio(key, piano.stretch_tuning)
             b = piano.string_response(key)[0] if hasattr(piano, 'string_response') else piano.stiffness
             damping = np.interp(key, [21, 48, 72, 108], [17., 36., 58., 68.])
             for h in range(1, 7):
