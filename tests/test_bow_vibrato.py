@@ -2,12 +2,53 @@ import numpy as np
 import pytest
 from notes import Cello, Note, Song, Track, Violin
 from notes.ears import fit_bow_response, fit_bowed_note
-from notes.ears.vibrato import fit_vibrato_colour, measure_vibrato, measure_vibrato_cycles, partial_motion
+from notes.ears.vibrato import (
+    fit_vibrato_colour,
+    measure_vibrato,
+    measure_vibrato_cycles,
+    partial_motion,
+    steady_levels,
+)
 from notes.engine import RenderContext, Voice, render_score
 from notes.engine.bow_phrase import bow_fluctuations, bowed_vibrato, finger_phase
 from notes.ir import Score
 
 SR = 22050
+
+
+def test_steady_relative_levels_and_pitch_guard():
+    t = np.arange(SR)/SR
+    phase = 2*np.pi*220*t
+    x = np.sin(phase)+.5*np.sin(2*phase)+.25*np.sin(3*phase)
+    for scale in (.01, .8):
+        np.testing.assert_allclose(steady_levels(scale*x, SR, 220., count=3), [0., -6.02, -12.04], atol=.05)
+    for bad in (x[:500], x*0, x*np.nan, np.stack((x, x))):
+        with pytest.raises(ValueError):
+            steady_levels(bad, SR, 220.)
+    with pytest.raises(ValueError, match="pitch"):
+        steady_levels(x, SR, 247.)
+
+
+@pytest.mark.parametrize("cls,key", [(Cello.arco, 50), (Violin.concert, 68)])
+def test_fit_without_vibrato_on_steady_notes(cls, key):
+    source = cls(vibrato=0.)
+    hz = 440.*2**((key-69)/12)
+    def play(seed, **params):
+        v = Voice(hz, key, 1.65, .6, params)
+        return source.voice(v, RenderContext(SR, 60.), np.random.default_rng(seed))[:round(SR*1.65)]
+    audio = play(66, partial_gain_points=((0., 1., .42, 2.45, .55),))
+    rows = fit_bow_response(source, [(key, .6, audio)], SR, steady=True, count=4)
+    assert rows[0][:2] == (key, .6)
+    ref = np.array(steady_levels(audio, SR, hz, count=4))
+    def error(**kwargs):
+        return np.linalg.norm(ref-steady_levels(play(86, **kwargs), SR, hz, count=4))
+    assert error(bow_response=rows) < error()
+    take = (key, .6, audio)
+    other = (key, .6, play(22))
+    pooled = fit_bow_response(source, [take, other, take], SR, steady=True, pool_repeats=True, count=4)
+    assert pooled == rows
+    with pytest.raises(ValueError, match="boolean"):
+        fit_bow_response(source, [(key, .6, audio)], SR, steady=1)
 
 
 @pytest.mark.parametrize("cls,key", [(Cello.arco, 50), (Violin.concert, 68)])

@@ -57,11 +57,28 @@ def partial_motion(audio, sr, hz, *, count=12, min_rate=3.):
         raise ValueError('count must be in 1..27')
     if measure_vibrato_cycles(audio, sr, hz, min_rate=min_rate) is None:
         return ()
+    return _tracked_partials(audio, sr, hz, count, min_rate)
+
+
+def steady_levels(audio, sr, hz, *, count=12):
+    """Relative harmonic levels in dB, without requiring vibrato cycles."""
+    x = np.asarray(audio, dtype=float)
+    if type(count) is not int or not 1 <= count <= 27:
+        raise ValueError('count must be in 1..27')
+    if (type(sr) is not int or sr < 8000 or not 50 <= hz <= sr/12 or x.ndim != 1
+            or len(x) < .8*sr or not np.isfinite(x).all() or not np.any(x)):
+        raise ValueError('expected a finite mono note with at least 0.8 s of sustain')
+    return _tracked_partials(x, sr, hz, count, None)
+
+
+def _tracked_partials(audio, sr, hz, count, min_rate):
     x = np.asarray(audio, dtype=float)
     hop = round(sr*.005)
     track = pitch_track(x, sr, .8*hz, 1.22*hz, hop=hop)
     cents = 1200*np.log2(track.f0/hz)
     good = np.isfinite(cents) & (abs(cents) < 100) & (track.level_db > track.level_db.max()-28)
+    if min_rate is None and (good.mean() < .75 or abs(np.median(cents[good])) > 55):
+        raise ValueError('expected a sustained note at the supplied pitch')
     z = median_filter(np.interp(track.t, track.t[good], cents[good]), size=3, mode='nearest')
     t = np.arange(len(x))/sr
     phase = np.cumsum(np.exp2(np.interp(t, track.t, z)/1200.))*(2*np.pi*hz/sr)
@@ -70,11 +87,12 @@ def partial_motion(audio, sr, hz, *, count=12, min_rate=3.):
     window /= window.sum()
     offsets = np.arange(half+1, len(x)-half-1, hop)
     keep = (offsets > sr*.25) & (offsets < len(x)-sr*.25)
-    filt = butter(3, (min_rate, 9.), fs=sr/hop, btype='bandpass', output='sos')
-    pitch = sosfiltfilt(filt, np.interp(t[offsets], track.t, z))[keep]
-    energy = pitch @ pitch
-    if energy < 1.e-10:
-        return ()
+    if min_rate is not None:
+        filt = butter(3, (min_rate, 9.), fs=sr/hop, btype='bandpass', output='sos')
+        pitch = sosfiltfilt(filt, np.interp(t[offsets], track.t, z))[keep]
+        energy = pitch @ pitch
+        if energy < 1.e-10:
+            return ()
     rows = []
     for h in range(1, count+1):
         if h*hz >= .46*sr:
@@ -82,11 +100,17 @@ def partial_motion(audio, sr, hz, *, count=12, min_rate=3.):
         mixed = x*np.exp(-1j*h*phase)
         amplitude = abs(fftconvolve(mixed, window, mode='same')[offsets])
         db = 20.*np.log10(amplitude + 1.e-12)
+        if min_rate is None:
+            rows.append(float(np.median(db[keep])))
+            continue
         band = sosfiltfilt(filt, db)[keep]
         cross = float(band @ pitch)
         corr = cross/max(1.e-12, np.linalg.norm(band)*np.sqrt(energy))
         rows.append((float(np.median(db[keep])), float(10.*cross/energy),
                      float(np.std(band)), float(np.clip(corr, -1., 1.))))
+    if min_rate is None:
+        peak = max(rows)
+        return tuple(v-peak for v in rows)
     peak = max(row[0] for row in rows)
     return tuple(PartialMotion(level-peak, slope, spread, corr) for level, slope, spread, corr in rows)
 
@@ -117,7 +141,7 @@ def _bowed_spectrum(reference, baseline, points):
     """Regularize a local transfer estimate and preserve modeled harmonic power."""
     if not reference or not baseline:
         raise ValueError("no reliable vibrato cycles in baseline")
-    target, dry = (np.array([p.relative_db for p in rows]) for rows in (reference, baseline))
+    target, dry = (np.array(rows) for rows in (reference, baseline))
     # Avoid fitting the microphone noise floor or boosting a missing mode.
     weight = np.interp(np.minimum(target, dry), (-48., -32.), (0., .85))
     delta = np.clip(weight * (target - dry), -12., 12.)
@@ -173,7 +197,8 @@ def fit_bowed_note(instrument, audio, sr, pitch, *, velocity=.65, count=12, min_
     dry = instrument.voice(voice, RenderContext(sr, 60.), np.random.default_rng(seed))[:len(audio)]
     if fit_spectrum:
         ref, base = (partial_motion(y, sr, hz, count=count, min_rate=min_rate) for y in (audio, dry))
-        params["partial_gain_points"] = _bowed_spectrum(ref, base, instrument.partial_gain_points)
+        params["partial_gain_points"] = _bowed_spectrum([p.relative_db for p in ref], [p.relative_db for p in base],
+                                                       instrument.partial_gain_points)
         params["vibrato_colour"] = tuple(
             float(np.clip(.65*m.slope_db - b.slope_db, -4., 4.))
             if m.relative_db >= -35. and abs(m.correlation) >= .25 else 0.
@@ -183,26 +208,52 @@ def fit_bowed_note(instrument, audio, sr, pitch, *, velocity=.65, count=12, min_
     return params
 
 
-def fit_bow_response(instrument, notes, sr, *, count=12, min_rate=3., seed=784):
+def fit_bow_response(instrument, notes, sr, *, count=12, min_rate=3., seed=784, steady=False,
+                     pool_repeats=False):
     """Fit a replacement bow_response table for slurs and individual notes.
 
     Each item is (MIDI key, normalized velocity, mono sustain). Existing
     response rows are replaced. Static and time-varying partial gains are
     excluded from the calibration voice. The output contains only relative
     levels, one dB correction per harmonic. Missing high partials use 0 dB.
+    For sustained tones without reliable vibrato use steady=True. This
+    renders a non-vibrating calibration voice and fits levels alone.
+    pool_repeats takes the median correction per harmonic across repeated
+    takes of the same key and touch. Keep different strings in separate tables.
     """
     if not isinstance(instrument, (Violin, Cello)):
         raise TypeError("expected Violin or Cello")
+    if type(steady) is not bool:
+        raise ValueError("steady must be a boolean")
+    if type(pool_repeats) is not bool:
+        raise ValueError("pool_repeats must be a boolean")
     source = replace(instrument, bow_response=(), partial_gain_points=())
     rows = []
     for pitch, velocity, audio in notes:
-        params = fit_bowed_note(source, audio, sr, pitch, velocity=velocity, count=count,
-                                min_rate=min_rate, seed=seed, fit_spectrum=True)
-        gains = params["partial_gain_points"][0][1:]
+        if steady:
+            if type(pitch) is not int or not 0 <= pitch <= 127:
+                raise ValueError("expected an integer MIDI pitch")
+            if isinstance(velocity, bool) or not isinstance(velocity, (int, float)) or not 0. < velocity <= 1.:
+                raise ValueError("expected velocity in (0,1]")
+            hz = 440.*np.exp2((pitch-69)/12.)
+            ref = steady_levels(audio, sr, hz, count=count)
+            voice = Voice(hz, pitch, len(audio)/sr, velocity, dict(vibrato=0., bow_fluctuation=0.))
+            dry = source.voice(voice, RenderContext(sr, 60.), np.random.default_rng(seed))[:len(audio)]
+            base = steady_levels(dry, sr, hz, count=count)
+            gains = _bowed_spectrum(ref, base, ())[0][1:]
+        else:
+            params = fit_bowed_note(source, audio, sr, pitch, velocity=velocity, count=count,
+                                    min_rate=min_rate, seed=seed, fit_spectrum=True)
+            gains = params["partial_gain_points"][0][1:]
         db = [float(20.*np.log10(g)) for g in gains]
         rows.append((pitch, velocity, *db, *([0.] * (count-len(db)))))
     if not rows:
         raise ValueError("expected at least one held note")
+    if pool_repeats:
+        groups = {}
+        for key, touch, *correction in rows:
+            groups.setdefault((key, touch), []).append(correction)
+        rows = [(*key, *np.median(group, axis=0)) for key, group in groups.items()]
     return bow_response(rows)
 
 
