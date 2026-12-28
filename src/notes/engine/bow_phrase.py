@@ -82,6 +82,33 @@ def bowed_vibrato(points, t, duration, depth, rate, delay, *, wander=0., rng=Non
     return amp*np.sin(phase)
 
 
+def colour_control(value):
+    if not isinstance(value, (tuple, list)):
+        return bow_sensitivity("vibrato_colour", value)
+    if not 1 <= len(value) <= 27 or any(
+        isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, float, np.integer, np.floating))
+        or not -4. <= v <= 4. for v in value
+    ):
+        raise ValueError("vibrato_colour needs 1..27 partial slopes in [-4,4] dB per 10 cents")
+    return tuple(map(float, value)) if any(value) else 0.
+
+
+def vibrato_colour(centre, motion, order, amount):
+    """Local radiation slope sampled by a vibrating finger.
+
+    Two smooth log-frequency ripples give nearby frequencies related
+    slopes without copying a particular instrument's measured modes.
+    Bound the excursion on wide vibrato and use unity at the centre.
+    """
+    if isinstance(amount, tuple):
+        # A supplied slope is the local derivative at the centre.
+        return 10.**((amount[order-1] * 1.15 / 20.) * np.tanh(motion/.115))
+    x = np.log2(centre * order / 440.)
+    slope = .68*np.sin(2*np.pi*12.7*x+.51) + .32*np.sin(2*np.pi*19.3*x+1.17)
+    span = np.interp(order, (1., 2., 4., 8., 16., 28.), (2., 3., 4.5, 5.8, 4., 0.))
+    return 10.**((amount * span / 20.) * slope * np.tanh(motion/.115))
+
+
 def bow_response(rows):
     """Canonicalize sparse (MIDI key, touch, H1 dB, ..., Hn dB) rows."""
     if not isinstance(rows, (tuple, list)) or len(rows) > 512:

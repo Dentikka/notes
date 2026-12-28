@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy.ndimage import median_filter
-from scipy.signal import butter, find_peaks, sosfiltfilt
+from scipy.signal import butter, fftconvolve, find_peaks, sosfiltfilt
 
 from notes.ears.transcribe import pitch_track
 
@@ -26,6 +26,74 @@ class VibratoCycles:
     depth_cents: float
     rate_change_hz: float
     relative_depth_change: float
+
+
+@dataclass(frozen=True)
+class PartialMotion:
+    """Vibrato-band statistics of one partial on a held note."""
+
+    relative_db: float
+    slope_db: float
+    spread_db: float
+    correlation: float
+
+
+def partial_motion(audio, sr, hz, *, count=12, min_rate=3.):
+    """Measure harmonic level changes along a monophonic pitch contour.
+
+    Slopes are dB per 10 cents. Track each harmonic by demodulation before
+    measuring its envelope so motion across a fixed FFT bin is not mistaken
+    for level variation. Return no estimates without clear vibrato.
+    """
+    if type(count) is not int or not 1 <= count <= 27:
+        raise ValueError('count must be in 1..27')
+    if measure_vibrato_cycles(audio, sr, hz, min_rate=min_rate) is None:
+        return ()
+    x = np.asarray(audio, dtype=float)
+    hop = round(sr*.005)
+    track = pitch_track(x, sr, .8*hz, 1.22*hz, hop=hop)
+    cents = 1200*np.log2(track.f0/hz)
+    good = np.isfinite(cents) & (abs(cents) < 100) & (track.level_db > track.level_db.max()-28)
+    z = median_filter(np.interp(track.t, track.t[good], cents[good]), size=3, mode='nearest')
+    t = np.arange(len(x))/sr
+    phase = np.cumsum(np.exp2(np.interp(t, track.t, z)/1200.))*(2*np.pi*hz/sr)
+    half = round(.025*sr)
+    window = np.hanning(2*half+1)
+    window /= window.sum()
+    offsets = np.arange(half+1, len(x)-half-1, hop)
+    keep = (offsets > sr*.25) & (offsets < len(x)-sr*.25)
+    filt = butter(3, (min_rate, 9.), fs=sr/hop, btype='bandpass', output='sos')
+    pitch = sosfiltfilt(filt, np.interp(t[offsets], track.t, z))[keep]
+    energy = pitch @ pitch
+    if energy < 1.e-10:
+        return ()
+    rows = []
+    for h in range(1, count+1):
+        if h*hz >= .46*sr:
+            break
+        mixed = x*np.exp(-1j*h*phase)
+        amplitude = abs(fftconvolve(mixed, window, mode='same')[offsets])
+        db = 20.*np.log10(amplitude + 1.e-12)
+        band = sosfiltfilt(filt, db)[keep]
+        cross = float(band @ pitch)
+        corr = cross/max(1.e-12, np.linalg.norm(band)*np.sqrt(energy))
+        rows.append((float(np.median(db[keep])), float(10.*cross/energy),
+                     float(np.std(band)), float(np.clip(corr, -1., 1.))))
+    peak = max(row[0] for row in rows)
+    return tuple(PartialMotion(level-peak, slope, spread, corr) for level, slope, spread, corr in rows)
+
+
+def fit_vibrato_colour(audio, sr, hz, *, count=12, min_rate=3.):
+    """Estimate bounded slopes for vibrato_colour at the same written pitch.
+
+    Ignore faint or poorly correlated partials. Shrink the estimate since
+    the existing string and body already contribute to the observed motion.
+    """
+    measured = partial_motion(audio, sr, hz, count=count, min_rate=min_rate)
+    if not measured:
+        raise ValueError("no reliable vibrato cycles")
+    return tuple(float(np.clip(.65*m.slope_db, -4., 4.))
+                 if m.relative_db >= -35. and abs(m.correlation) >= .25 else 0. for m in measured)
 
 
 def measure_vibrato_cycles(audio, sr, hz, *, min_rate=3.):

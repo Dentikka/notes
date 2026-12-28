@@ -1,12 +1,46 @@
 import numpy as np
 import pytest
 from notes import Cello, Note, Song, Track, Violin
-from notes.ears.vibrato import measure_vibrato, measure_vibrato_cycles
+from notes.ears.vibrato import fit_vibrato_colour, measure_vibrato, measure_vibrato_cycles, partial_motion
 from notes.engine import RenderContext, Voice, render_score
 from notes.engine.bow_phrase import bowed_vibrato, finger_phase
 from notes.ir import Score
 
 SR = 22050
+
+
+def test_partial_motion_tracks_a_moving_carrier_and_signed_slopes():
+    t = np.arange(3*SR)/SR
+    swing = np.sin(2*np.pi*5.2*t)
+    phase = 2*np.pi*np.cumsum(220.*np.exp2(swing/120.))/SR
+    x = np.cos(phase)+.42*np.sin(2*phase)*10.**(2*swing/20.)+.23*np.cos(3*phase)*10.**(-swing/20.)
+    a = partial_motion(x, SR, 220., count=3)
+    assert abs(a[0].slope_db) < .1
+    assert a[1].slope_db == pytest.approx(2., abs=.25)
+    assert a[2].slope_db == pytest.approx(-1., abs=.15)
+    slopes = fit_vibrato_colour(x, SR, 220., count=3)
+    assert slopes[1] > 1. and slopes[2] < -.5
+    with pytest.raises(ValueError, match='cycles'):
+        fit_vibrato_colour(np.zeros(2*SR), SR, 220.)
+
+
+@pytest.mark.parametrize("cls", [Violin.concert, Cello.arco])
+def test_vibrato_colour_is_local_to_finger_motion(cls):
+    def play(amount, **params):
+        source = cls(vibrato=.12, vibrato_colour=amount)
+        voice = Voice(220., 57, .85, .7, params)
+        return source.voice(voice, RenderContext(SR, 60), np.random.default_rng(128))
+
+    dry = play(0.)
+    for amount in (1., (.75, -1.5, 0.)):
+        wet = play(amount)
+        assert np.isfinite(wet).all() and np.std(wet-dry) > 1.e-5
+        np.testing.assert_array_equal(wet, play(0., vibrato_colour=amount))
+        np.testing.assert_array_equal(dry, play(amount, vibrato_colour=0.))
+        np.testing.assert_array_equal(play(0., vibrato=0., slide=-2.), play(amount, vibrato=0., slide=-2.))
+    for bad in [True, -1., 1.1, (), (np.inf,), (4.1,), (1.,)*28]:
+        with pytest.raises(ValueError, match="vibrato_colour"):
+            cls(vibrato_colour=bad)
 
 
 def test_finger_phase_is_smooth_bounded_and_independent_of_bow_noise():
@@ -86,11 +120,12 @@ def test_measured_vibrato_and_nonvibrato_control(cls, hz):
 
 
 def test_profile_survives_slur_json_and_per_note_bypass():
-    inst = Cello(vibrato_profile=((0., 0., .8), (.35, 1., 1.), (1., .3, 1.15)), vibrato_wander=.7)
+    inst = Cello(vibrato_profile=((0., 0., .8), (.35, 1., 1.), (1., .3, 1.15)), vibrato_wander=.7,
+                 vibrato_colour=(.3, -.5))
     phrase = (Note(48, .6) + Note(53, .9)).slur()
     score = Song(Track('vc', inst)(phrase), sample_rate=16000).compile()
     np.testing.assert_array_equal(render_score(score).audio, render_score(Score.from_json(score.to_json())).audio)
-    v = Voice(110., 45., .8, .65, {'vibrato_profile': [], 'vibrato_wander': 0.})
+    v = Voice(110., 45., .8, .65, {'vibrato_profile': [], 'vibrato_wander': 0., 'vibrato_colour': 0.})
     a, b = [s.voice(v, RenderContext(16000, 60), np.random.default_rng(7)) for s in (inst, Cello())]
     np.testing.assert_array_equal(a, b)
 
