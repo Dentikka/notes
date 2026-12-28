@@ -162,12 +162,12 @@ def build():
     music = Track(
         "steel",
         SteelGuitar.concert(body_coupling=(0.0, 1.0, 1.0), sympathetic=0.28),
-        gain=1.5,
+        gain=4.2,
         pan=-0.08,
         fx=(Room(decay=0.74, mix=0.086),),
     )(place(lead, length=END))
     music |= Track(
-        "tines", EPiano(tine=0.16, index=1.21, release=0.14), gain=-8.4, pan=0.24, fx=(Room(decay=0.83, mix=0.12),)
+        "tines", EPiano(tine=0.16, index=1.21, release=0.14), gain=-9.5, pan=0.24, fx=(Room(decay=0.83, mix=0.12),)
     )(place(keys, length=END))
     music |= Track("bass", BassGuitar.studio(strike_model="travel", palm_response=1.0), gain=-2.9)(
         place(bass, length=END)
@@ -184,7 +184,7 @@ def build():
         bpm=110,
         seed=619,
         sample_rate=44100,
-        loudness=-20.0,
+        loudness=-22.2,
         tempo=[(0, 108), (8, 111), (32, 114), (60, 110), (64, 112), (88, 116), (96, 114), (120, 110), (124, 101)],
     )
 
