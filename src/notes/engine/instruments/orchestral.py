@@ -232,6 +232,7 @@ class Piano(Instrument):
     resonance_time: float = 1.
     resonance_diffusion: float = 0.
     resonance_only: bool = False
+    touch_voicing: float = 0.
 
     @classmethod
     def grand(cls, **overrides):
@@ -248,6 +249,9 @@ class Piano(Instrument):
         A4, including sympathetic strings. Zero keeps equal temperament.
         unison_motion (0..1) varies free-string beating by harmonic order
         on keys 70 to 88. Explicit unison_strings overrides this control.
+        touch_voicing (0..1) softens the third and fourth partials
+        on gentle strikes between MIDI 50 and 83. Velocity .76 and up
+        keeps the full response. This changes radiation only.
         No tuning offset or sustain pedal is applied automatically.
         """
         from notes.engine.grand import string_scale
@@ -268,6 +272,8 @@ class Piano(Instrument):
             spec.pop('stretch_tuning')
         if not self.unison_motion:
             spec.pop('unison_motion')
+        if not self.touch_voicing:
+            spec.pop('touch_voicing')
         if not self.repeat_lift:
             spec.pop('repeat_lift')
         if not self.restrike:
@@ -286,6 +292,10 @@ class Piano(Instrument):
                 or not 0 <= self.unison_motion <= 1
                 or (self.unison_motion and self.register_model not in ('grand', 'balanced'))):
             raise ValueError('unison_motion requires grand or balanced and a value in [0,1]')
+        if (isinstance(self.touch_voicing, bool) or not isinstance(self.touch_voicing, (int, float))
+                or not 0 <= self.touch_voicing <= 1
+                or (self.touch_voicing and self.register_model not in ('grand', 'balanced'))):
+            raise ValueError('touch_voicing requires grand or balanced and a value in [0,1]')
         if (isinstance(self.stretch_tuning, bool) or not isinstance(self.stretch_tuning, (int, float))
                 or not 0 <= self.stretch_tuning <= 1):
             raise ValueError('stretch_tuning must be finite in [0,1]')
@@ -528,6 +538,7 @@ class Piano(Instrument):
             if self.register_model in ('grand', 'balanced'):
                 readout_options['grand_key'] = v.pitch
                 readout_options['unison_motion'] = self.unison_motion
+                readout_options['touch_voicing'] = self.touch_voicing
                 readout_options['balanced'] = self.register_model == 'balanced'
             y = struck_string(v.freq, n, ctx.sr, v.vel, brightness=self.brightness,
                               stiffness=stiffness, sustain=self.sustain, detune=self.detune,

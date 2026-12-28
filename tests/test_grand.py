@@ -26,6 +26,36 @@ def test_direct_and_blocks_with_grand_response(rate, key):
     assert not wave(instrument, key, sr=rate, hammer_speed=0.).any()
 
 
+def test_touch_voicing_scales_only_low_partials_and_preserves_forte():
+    from notes.engine.grand import touch_gain
+
+    h = np.arange(1, 21)
+    changes = np.stack([touch_gain(75, v, h, 1.) for v in np.linspace(0., 1., 33)])
+    assert np.all(changes > 0) and np.all(np.diff(changes, axis=0) >= 0)
+    assert np.all(changes[:, :2] == 1) and np.all(changes[:, 4:] == 1)
+    assert np.all(changes[0, 2:4] < .8) and np.all(changes[-1] == 1)
+    base = Piano.grand(register_model='balanced')
+    soft = replace(base, touch_voicing=1.)
+    assert 'touch_voicing' not in base.to_spec()
+    assert build_instrument(soft.to_spec()) == soft
+    for key, velocity in ((48, .3), (75, .76), (91, .2)):
+        np.testing.assert_array_equal(wave(base, key, velocity), wave(soft, key, velocity))
+    for rate in (16000, 44100):
+        x = wave(soft, 72, .29, sr=rate)
+        assert np.isfinite(x).all() and not np.array_equal(x, wave(base, 72, .29, sr=rate))
+        np.testing.assert_allclose(x, wave(replace(soft, ring_method='direct'), 72, .29, sr=rate), atol=1e-8)
+
+
+def test_touch_voicing_rejects_invalid_modes_and_amounts():
+    for amount in (True, np.nan, -1., 1.1):
+        with pytest.raises(ValueError, match='touch_voicing'):
+            Piano.grand(touch_voicing=amount)
+    with pytest.raises(ValueError, match='touch_voicing'):
+        Piano(touch_voicing=.7)
+    with pytest.raises(ValueError, match='touch_voicing'):
+        struck_string(440., 128, 48000, .5, touch_voicing=1.)
+
+
 def test_action_changes_energy_before_readout():
     def measure(key, graduated):
         hz = 440.*2**((key-69)/12)

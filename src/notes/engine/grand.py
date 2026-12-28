@@ -122,7 +122,17 @@ for _table in (KEYS,STIFFNESS,GAIN,RATE,DROP):
     _table.flags.writeable=False
 
 
-def modes(key,velocity,h,hz,decay,sustain,*,balanced=False):
+def touch_gain(key, velocity, h, amount):
+    """Attenuate H3 and H4 on gentle strokes without darkening forte attacks."""
+    third = np.interp(key, (61., 66., 79., 83.), (0., 1., 1., 0.))
+    fourth = np.interp(key, (50., 59., 72., 78., 82.), (0., 1., 1., .4, 0.))
+    soft = np.clip((.76 - velocity) / .60, 0., 1.)
+    soft *= soft * (3. - 2. * soft)
+    depth = 6. * third * (h == 3) + 3.4 * fourth * (h == 4)
+    return 10. ** (-amount * soft * depth / 20.)
+
+
+def modes(key,velocity,h,hz,decay,sustain,*,balanced=False,touch_voicing=0.):
     """Initial readout, slow T60 in seconds and prompt loss in dB.
 
     Fit rates in the 8-second nominal sustain convention, then scale
@@ -151,6 +161,8 @@ def modes(key,velocity,h,hz,decay,sustain,*,balanced=False):
         trim=np.interp(key,(30.,45.,57.,69.,75.,85.),(0.,1.4,2.,2.,1.6,0.))
         gain *= 10.**((blend*lift-trim)/20.)
         drop *= 1.-.6*blend
+    if touch_voicing:
+        gain *= touch_gain(key, velocity, h, touch_voicing)
     return gain,slow,drop
 
 

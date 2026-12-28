@@ -142,6 +142,7 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
                   grand_key: float | None = None,
                   balanced: bool = False,
                   unison_motion: float = 0.,
+                  touch_voicing: float = 0.,
                   _damping: tuple[int, np.ndarray, np.ndarray] | None = None,
                   _strike=None,
                   _modal_state: dict | None = None,
@@ -205,6 +206,9 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
     if (isinstance(unison_motion, bool) or not isinstance(unison_motion, (int, float))
             or not 0 <= unison_motion <= 1 or (unison_motion and grand_key is None)):
         raise ValueError('unison_motion needs a grand key and a finite value in [0,1]')
+    if (isinstance(touch_voicing, bool) or not isinstance(touch_voicing, (int, float))
+            or not 0 <= touch_voicing <= 1 or (touch_voicing and grand_key is None)):
+        raise ValueError('touch_voicing needs a grand key and a finite value in [0,1]')
     if strings is not None and (not np.isfinite(detune) or detune < 0):
         raise ValueError('explicit unison detune must be finite and nonnegative')
     if n <= 0:
@@ -268,7 +272,8 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
     if grand_key is not None:
         if not radiation or not np.isfinite(grand_key):
             raise ValueError('grand_key requires radiation and a finite key')
-        scale, t60, prompt_loss = grand_modes(grand_key, velocity, k, frequencies, t60, sustain, balanced=balanced)
+        scale, t60, prompt_loss = grand_modes(grand_key, velocity, k, frequencies, t60, sustain,
+                                             balanced=balanced, touch_voicing=touch_voicing)
         bridge = bridge*scale
     contact_samples = min(n * factor, int(0.025 * rate))
     contact = np.zeros(contact_samples)
