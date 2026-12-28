@@ -1,5 +1,6 @@
 """Breakwater Engines. A low-string call opens into a long high chorus."""
 
+import os
 from fractions import Fraction as Q
 
 from notes import (
@@ -67,8 +68,12 @@ LINES = [
 END = 4 * len(LINES)
 
 
-def electric():
+def electric(*, lead=False):
+    setting = os.getenv("NOTES_BREAKWATER", "both")
+    if setting not in ("both", "riff", "bridge"):
+        raise ValueError("NOTES_BREAKWATER must be both, riff or bridge")
     return SingleCoilGuitar.dual_pick(
+        bridge_only=setting == "bridge" or (setting == "riff" and not lead),
         amplified=False,
         linked_stops=True,
         fret_response=1.0,
@@ -114,7 +119,7 @@ def melody():
                 pos += n
         assert pos == 16, (i, pos)
     fx = amp(True) + (Delay(time=0.75, mix=0.105, feedback=0.21, tone=2050.0), Room(size=0.57, decay=1.21, mix=0.12))
-    return Track("lead", electric(), gain=7.6, pan=0.115, fx=fx)(place(events, length=END))
+    return Track("lead", electric(lead=True), gain=7.6, pan=0.115, fx=fx)(place(events, length=END))
 
 
 def band():
