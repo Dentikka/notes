@@ -274,6 +274,9 @@ class RockKit(Instrument):
     In a track, shell_overheads and shell_ambience add two stereo
     microphone pairs to the kick and toms. Both gains range from 0 to 1.
     A direct voice() call always returns the close microphone.
+    In studio mode kick_rebound and floor_contact (0..1) control the
+    secondary beater transient and floor tom head pulse respectively.
+    The controls also work on individual hits.
     """
 
     program: int | None = 0
@@ -304,6 +307,8 @@ class RockKit(Instrument):
     shell_overheads: float = 0.
     shell_ambience: float = 0.
     snare_model: str = 'legacy'
+    kick_rebound: float = 0.
+    floor_contact: float = 0.
 
     @classmethod
     def acoustic(cls, **overrides):
@@ -322,6 +327,11 @@ class RockKit(Instrument):
                 raise ValueError('legacy snare modes and flags require snare_model=legacy')
         if self.shell_model not in ('legacy', 'studio'):
             raise ValueError('shell_model must be legacy or studio')
+        for key in ('kick_rebound', 'floor_contact'):
+            value = unit(getattr(self, key), key)
+            if value and self.shell_model != 'studio':
+                raise ValueError(f'{key} requires studio shells')
+            object.__setattr__(self, key, value)
         for key in ('shell_overheads', 'shell_ambience'):
             object.__setattr__(self, key, unit(getattr(self, key), key))
         if self.cymbal_model not in ('legacy', 'bronze'):
@@ -367,7 +377,7 @@ class RockKit(Instrument):
             spec.pop('snare_model')
         if self.shell_model == 'legacy':
             spec.pop('shell_model')
-        for key in ('shell_overheads', 'shell_ambience'):
+        for key in ('shell_overheads', 'shell_ambience', 'kick_rebound', 'floor_contact'):
             if not getattr(self, key):
                 spec.pop(key)
         return spec
@@ -472,6 +482,12 @@ class RockKit(Instrument):
         if 'ride_position' in v.params and self.cymbal_model != 'bronze':
             raise ValueError('ride_position requires the bronze model')
         controls = self._note_controls(v.params)
+        for key, target in (('kick_rebound', 'kick'), ('floor_contact', 'tom_floor')):
+            if key in v.params:
+                if shell != 'studio' or name != target:
+                    raise ValueError(f'{key} requires a studio {target} hit')
+                controls['shell_model'] = shell
+                controls[key] = unit(v.params[key], key)
         if 'snare_model' in v.params:
             controls['snare_model'] = snare
         if active:

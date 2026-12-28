@@ -18,6 +18,42 @@ def stroke(name, *, kit=STUDIO, sr=24000, vel=0.7, seed=423, **params):
     return kit.voice(v, RenderContext(sr, 105.0), np.random.default_rng(seed))
 
 
+@pytest.mark.parametrize("rate", [8000, 24000, 44100, 96000])
+@pytest.mark.parametrize("name,control", [("kick", "kick_rebound"), ("tom_floor", "floor_contact")])
+def test_studio_contact_preserves_clock_and_energy(rate, name, control):
+    source = RockKit.acoustic()
+    changed = replace(source, **{control: .75})
+    assert control not in source.to_spec()
+    assert build_instrument(changed.to_spec()) == changed
+    a = stroke(name, kit=source, sr=rate)
+    b = stroke(name, kit=changed, sr=rate)
+    assert len(a) == len(b) and np.isfinite(b).all() and np.max(abs(b)) < 1.
+    assert not np.array_equal(a,b)
+    n = round(.1*rate)
+    assert np.linalg.norm(a[:n]) == pytest.approx(np.linalg.norm(b[:n]), rel=1.e-4)
+    np.testing.assert_array_equal(b, stroke(name, kit=source, sr=rate, **{control: .75}))
+    np.testing.assert_array_equal(a, stroke(name, kit=changed, sr=rate, **{control: 0.}))
+    for unchanged in ("snare", "tom_hi", "tom_mid", "tom_lo", "hat"):
+        np.testing.assert_array_equal(stroke(unchanged, kit=source, sr=rate), stroke(unchanged, kit=changed, sr=rate))
+
+
+@pytest.mark.parametrize("name,control", [("kick", "kick_rebound"), ("tom_floor", "floor_contact")])
+def test_studio_contact_bounds(name, control):
+    for value in (True, -.2, 1.01, np.inf):
+        with pytest.raises(ValueError):
+            RockKit.acoustic(**{control: value})
+        with pytest.raises(ValueError):
+            stroke(name, **{control: value})
+    with pytest.raises(ValueError):
+        RockKit(**{control: 1.})
+    with pytest.raises(ValueError):
+        stroke("snare", **{control: 1.})
+    with pytest.raises(ValueError):
+        stroke(name, shell_model="legacy", **{control: 1.})
+    np.testing.assert_array_equal(stroke(name, **{control: 1.}),
+                                  stroke(name, kit=RockKit(), shell_model="studio", **{control: 1.}))
+
+
 @pytest.mark.parametrize("rate", [8000, 16000, 22050, 44100, 48000, 96000])
 @pytest.mark.parametrize("name", sorted(SHELLS))
 def test_waveform_range(name, rate):

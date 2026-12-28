@@ -118,13 +118,15 @@ def _alias(freq, sr):
     return float(np.clip((0.46 - freq / sr) / 0.07, 0.0, 1.0))
 
 
-def _late_shell(y, name, sr, t, u, rng, k, d, damping, position):
+def _late_shell(y, name, sr, t, u, rng, k, d, damping, position, ring_db=0.):
     """Weakly moving shell and air modes that outlast the first membrane transient."""
     # Frequency ranges, mode count, starting level and dB lost per second.
     bands = [(565.0, 870.0, 7, -25.0, 57.0), (910.0, 1470.0, 8, -31.0, 71.0), (1520.0, 2860.0, 9, -38.0, 93.0)]
     if name == "tom_floor":
         bands.insert(0, (350.0, 530.0, 5, -25.0, 37.0))
     for lo, hi, count, db, rate in bands:
+        if lo == 910.:
+            db += ring_db
         rate *= (lo / 440.0) ** (0.35 * (damping - 1.6))
         m = min(len(t), max(1, round(75.0 * sr * d / rate)))
         gain = 0.64 * (0.82 + 0.52 * position) * 10.0 ** (db / 20.0) / np.sqrt(count)
@@ -155,6 +157,11 @@ def _tom(kit, name, sr, rng, v, k, d, position):
     detune = 1.0 + rng.normal(0.0, 0.0024)
     turn = 2 * np.pi * k * detune
     loss, extra, rate, speed, tau, change = LOSS[name]
+    bottom = name == "tom_floor"
+    contact = kit.floor_contact if bottom else 0.
+    # Soft floor tom strokes ring longer after the initial contact.
+    # Keep the pitch glide independent of this extra decay control.
+    rate *= 1. - contact * .24 * np.exp(-x/.12)
     prompt = (loss + extra * x) * np.exp(-u / (tau + change * x))
     envelope = 10.0 ** ((prompt - loss - extra * x - (rate + speed * x) * u) / 20.0)
     central = 1.28 - 0.8 * position
@@ -190,16 +197,18 @@ def _tom(kit, name, sr, rng, v, k, d, position):
         level = 0.037 * amount * rng.uniform(0.72, 1.28) * _alias((1.0 + 0.1 * (a + b) / f) * hz, sr)
         phase = 2 * np.pi * hz * (t[:m] + 0.1 * glide[:m] / f) + rng.uniform(0.0, 2 * np.pi)
         y[:m] += level * np.sin(phase) * np.exp(-u[:m] / life)
-    _late_shell(y, name, sr, t, u, rng, k, d, kit.tom_damping, position)
+    ring_db = contact * np.interp(x, (0., .18, .52, 1.), (-2., 2.5, 5.5, 6.))
+    _late_shell(y, name, sr, t, u, rng, k, d, kit.tom_damping, position, ring_db)
     y *= -np.expm1(-t / 0.0017)
     # Skin contact, stick and a short burst of air inside the shell.
     # Contact sends a compression wave through the head before its lowest
     # mode dominates. Vary the width of the impulse with tension.
-    bottom = name == "tom_floor"
     push = {"tom_hi": 0.73, "tom_mid": 1.37, "tom_lo": 1.15, "tom_floor": 1.75}[name]
+    push *= 1. + contact * np.interp(x, (.65, 1.), (.65, .35))
     strike = (201.0 if bottom else 292.0) * rng.uniform(0.91, 1.09) * k * (0.84 + 0.24 * v)
     m = min(len(t), max(1, round(0.04 * sr * d)))
-    pulse = -np.sin(2.0 * np.pi * strike * t[:m]) * np.exp(-u[:m] / 0.0049)
+    life = .0049 + .003 * contact
+    pulse = -np.sin(2.0 * np.pi * strike * t[:m]) * np.exp(-u[:m] / life)
     y[:m] += push * pulse * _alias(strike, sr)
     hardness = (0.84 + 0.48 * position) * (1.22 if bottom else 1.0)
     _add(y, _attack(t, sr, rng, 545.0, 0.021 * d, 0.23 * (0.65 + 0.55 * v)))
@@ -250,6 +259,18 @@ def _kick(kit, sr, rng, v, k, d, position):
     _add(y, _attack(t, sr, rng, 630.0, 0.0025 * d, 0.067 * (0.4 + 0.6 * v) * kit.click))
     _add(y, _attack(t, sr, rng, 3050.0, 0.005 * d, 0.157 * click))
     _add(y, _attack(t, sr, rng, 3550.0, 0.024 * d, 0.010 * click))
+    if kit.kick_rebound:
+        # A short membrane response and beater friction as the head
+        # springs back. The two begin within the original strike.
+        amount = kit.kick_rebound
+        m = min(len(t), max(1, round(.18 * d * sr)))
+        lift = -np.expm1(-u[:m] / .002)
+        for hz, gain, life in ((377., .031, .019), (435., .024, .014), (990., .022, .012)):
+            freq = k * hz * rng.uniform(.98, 1.02)
+            phase = 2*np.pi*freq*t[:m] + rng.uniform(-np.pi, np.pi)
+            y[:m] += amount * gain * lift * np.exp(-u[:m]/life) * np.sin(phase) * _alias(freq, sr)
+        delay = round(.009 * sr * d)
+        _add(y[delay:], _attack(t[delay:] - delay/sr, sr, rng, 2100., .011*d, .042*click*amount))
     return y
 
 
