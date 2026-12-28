@@ -91,3 +91,19 @@ def test_weak_initial_window_and_next_stroke_exclusion(report):
     assert not clear["compromised"] and clear["peak_minus_anchor_db"] == 0.
     with pytest.raises(ValueError):
         report.first_window(levels, 100, t, "RE")
+
+
+def test_reset_clock_preserves_every_hit_and_flags_late_first(report):
+    audit = importlib.import_module("hammer_reset_audit")
+    notes = [SimpleNamespace(pitch=69, onset=.5 + .18*i, key_offset=.6 + .18*i, velocity=29) for i in range(15)]
+    seq = SimpleNamespace(notes=notes)
+    y = np.zeros((2, 4*report.SR))
+    for i, n in enumerate(notes):
+        j = round(report.SR*n.onset) + (2700 if not i else 0)
+        y[:, j:j+3000] = np.sin(np.arange(3000)*2*np.pi*440/report.SR)
+    check, result = audit.profile(y, seq)
+    assert check["compromised"]
+    assert len(result["adjacent"]) == 14 and len(result["peak"]) == 15
+    assert result["level"].mean() > 40 and abs(result["peak"]).max() < 1.
+    with pytest.raises(ValueError, match="Truncated"):
+        audit.profile(y[:, :round(notes[-1].onset*report.SR)], seq)
