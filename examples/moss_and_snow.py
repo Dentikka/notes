@@ -1,5 +1,6 @@
 """Moss and Snow. A 6/8 folk air shared by cello, fiddle and steel strings."""
 
+import os
 from fractions import Fraction
 
 from notes import Cello, Fader, Note, Room, Song, SteelGuitar, Track, Violin, cat, place
@@ -113,7 +114,7 @@ def strings():
     return place(cello, length=LENGTH), place(violin, length=LENGTH)
 
 
-def build():
+def build(*, damp_fiddle=False):
     low, high = strings()
     room = Room(size=0.56, decay=1.28, damp=0.55, mix=0.168)
     arc = Fader(
@@ -142,6 +143,8 @@ def build():
     )
     cello = Cello.stopped(vibrato=0.087, bow_noise=0.019, pressure=0.49, bow_noise_lowpass=4200.0)
     acoustic = SteelGuitar(attack="prepared", pick_hardness=0.37, sympathetic=0.61)
+    if damp_fiddle:
+        high = high.param(bow_turn_damping=1.)
     music = Track("cello", cello, pan=0.15, gain=-5.4, fx=(arc, room))(low)
     music = music | Track("fiddle", fiddle, pan=-0.16, gain=-5.1, fx=(arc, room))(high)
     music = music | Track("steel", acoustic, pan=0.04, gain=-2.7, fx=(arc, Room(decay=0.84, mix=0.12)))(guitar())
@@ -178,4 +181,4 @@ def build():
     )
 
 
-song = build()
+song = build(damp_fiddle=os.environ.get("NOTES_MOSS_DAMP") == "1")

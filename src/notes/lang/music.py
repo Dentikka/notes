@@ -270,6 +270,8 @@ class Music:
         the remaining vibration dies away, without shifting later notes.
         Pitch changes use up to 10 ms and replace the slur dip at a turn.
         The whole connected phrase retains one vibrato and dynamics clock.
+        Apply .param(bow_turn_damping=1.) to the entire phrase for up to
+        6 dB of treble loss at rest. Zero preserves the original spectrum.
         """
         if group is not _BowGroup.INHERIT and (not isinstance(group, str) or not group):
             raise ValueError('bow group must be a nonempty string')
