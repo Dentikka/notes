@@ -155,6 +155,9 @@ class Piano(Instrument):
     gestures and leaves timing and the first attack unchanged.
     rapid_touch (0..1) models the rise and loss of hammer speed in a
     fast run of at least three soft same-key strokes.
+    escapement (0..1) adds near-missed launches during fast soft runs
+    with rapid_touch, recovering as the action spends time unloaded.
+    The correction fades out as sustain pedal depth increases.
     brightness controls hammer hardness, detune is unison spread in cents.
     model="soundboard" enables hammer-position coloration and two-stage decay;
     model="hammer" integrates a nonlinear felt contact exciting string modes.
@@ -246,6 +249,7 @@ class Piano(Instrument):
     treble_board: float = 0.
     stereo_width: float = 0.
     keyboard_spread: float = 1.
+    escapement: float = 0.
 
     @classmethod
     def grand(cls, **overrides):
@@ -317,6 +321,8 @@ class Piano(Instrument):
             spec.pop('repeat_touch')
         if not self.rapid_touch:
             spec.pop('rapid_touch')
+        if not self.escapement:
+            spec.pop('escapement')
         if not self.key_return:
             spec.pop('key_return')
         return spec
@@ -385,6 +391,9 @@ class Piano(Instrument):
         object.__setattr__(self, 'rapid_touch', restrike_strength(self.rapid_touch, 'rapid_touch'))
         if self.rapid_touch and self.damper_model != 'graded':
             raise ValueError('rapid_touch requires graded dampers')
+        object.__setattr__(self, 'escapement', restrike_strength(self.escapement, 'escapement'))
+        if self.escapement and not self.rapid_touch:
+            raise ValueError('escapement requires rapid_touch')
         object.__setattr__(self, 'repetition_damping', restrike_strength(self.repetition_damping, 'repetition_damping'))
         if (self.restrike or self.repetition_damping) and self.damper_model != 'graded':
             raise ValueError('restrike and repetition_damping require graded dampers')

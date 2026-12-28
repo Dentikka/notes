@@ -7,7 +7,7 @@ to later strikes on the same key. All state belongs to one track render.
 
 from __future__ import annotations
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
 
@@ -153,13 +153,16 @@ def rapid_response(interval, gap, pitch, velocity):
     return float(soft * register * (rise - loss))
 
 
-def strikes(events, tempo, sr, amount, preparation=0.0, reset=0.0, repeat_touch=0.0, rapid_touch=0.0):
+def strikes(events, tempo, sr, amount, preparation=0.0, reset=0.0, repeat_touch=0.0, rapid_touch=0.0,
+            escapement=0.0, sustain_pedal=()):
     """Allocate O(notes * modes) state. Never mix keys, tracks or concurrent takes."""
     amount = strength(amount)
     preparation = strength(preparation, "repetition_damping")
     reset = strength(reset, "hammer_reset")
     repeat_touch = strength(repeat_touch, "repeat_touch")
     rapid_touch = strength(rapid_touch, "rapid_touch")
+    escapement = strength(escapement, "escapement")
+    pedal_times = [at for at, depth in sustain_pedal] if escapement else []
     if not amount and not preparation and not reset and not repeat_touch and not rapid_touch:
         return {}
     by_key = defaultdict(list)
@@ -178,6 +181,7 @@ def strikes(events, tempo, sr, amount, preparation=0.0, reset=0.0, repeat_touch=
             raise ValueError("restrike events must be in time order")
         states = np.zeros((len(items), 64), dtype=complex)
         recovery = 0.
+        idle = 0.
         for j, (i, _) in enumerate(items):
             early = 0.0
             if preparation and j + 1 < len(items):
@@ -193,6 +197,7 @@ def strikes(events, tempo, sr, amount, preparation=0.0, reset=0.0, repeat_touch=
                     early = preparation * speed * touch * span
             travel = 1.
             next_recovery = 0.
+            next_idle = 0.
             if (reset or repeat_touch or rapid_touch) and j and times[j] > times[j - 1]:
                 previous = events[items[j - 1][0]]
                 gap = (times[j] - round(tempo.seconds(previous.end) * sr)) / sr
@@ -230,6 +235,26 @@ def strikes(events, tempo, sr, amount, preparation=0.0, reset=0.0, repeat_touch=
                             travel += rapid_touch * (target - travel)
                         else:
                             travel *= 1. + rapid_touch * change
+                        if escapement:
+                            # Quiet, incomplete resets can almost miss the string.
+                            # Accumulate effective unloaded time, with leakage so
+                            # sustained repetition settles instead of cycling.
+                            fast = np.interp(interval, (.121, .139, .16), (1., .60, 0.))
+                            short = np.interp(gap, (0., .023, .072, .095), (0., 1., 1., 0.))
+                            gentle = np.interp(touch*127., (30., 43., 53.), (1., .52, 0.))
+                            span = np.interp(events[i].pitch, (27., 32., 89., 93.), (0., 1., 1., 0.))
+                            # Calibrated for released dampers only. Keep the
+                            # existing sustained response at full pedal.
+                            pos = bisect_right(pedal_times, previous.end)
+                            dry = 1. - sustain_pedal[pos-1][1] if pos else 1.
+                            load = fast * short * gentle * span * weight
+                            if load > 0.:
+                                free = np.interp(idle, (.145, .19), (0., 1.))
+                                launch = 1. - .97 * load
+                                next_idle = (idle + interval * (1. - launch)) / (1. + interval/.5)
+                                target = launch + free * (1. - launch)
+                                travel += dry * rapid_touch * escapement * (target - travel) * min(1., 4.*load)
+            idle = next_idle
             recovery = next_recovery
             plan[i] = Strike(j, times, states, amount, float(early), travel)
     return plan
