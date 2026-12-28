@@ -962,6 +962,13 @@ class BowedString(Instrument):
             count = min(n, max(2, ctx.samples(0.002)))
             env[-count:] *= np.linspace(1, 0, count)
         gain = touch**1.5 if moving else vel_gain(v.vel)
+        if isinstance(self, Cello) and self.register_balance:
+            # Follow the player's fingering, not vibrato or bow jitter.
+            # The two low body peaks overlap near A3 on the standard body.
+            center = 57.4 + 12. * np.log2(2.2 / self.body_size)
+            pitch = v.pitch + offsets if moving else v.pitch
+            peak = np.exp(-.5 * ((pitch - center) / 3.2)**2)
+            gain = gain * 10.**(-4.5 * self.register_balance * peak / 20.)
         if bridge is not None:
             gain = gain*np.interp(t, bridge.t, bridge.amplitude)
         if db is not None:
@@ -1017,6 +1024,9 @@ class Cello(BowedString):
     Use release=.82 for the full natural decay. Shorter releases compress it.
     Apply .param(bow_end="stop" | "lift" | "ring") to a note or complete
     slur to select a short stop, normal lift or early lift with a ringing bass.
+    register_balance (0..1) eases the overlap of the two body resonances
+    near A3 by up to 4.5 dB, tracking pitch through a connected phrase.
+    Use a lower setting to keep more of the instrument's natural emphasis.
     """
 
     program: int | None = 42
@@ -1028,6 +1038,7 @@ class Cello(BowedString):
     cello_model: str = "classic"
     bow_onset: float = 0.
     bow_release: float = 0.
+    register_balance: float = 0.
 
     def release_time_for(self, params):
         from notes.engine.cello_release import ending
@@ -1040,6 +1051,7 @@ class Cello(BowedString):
             raise ValueError('cello_model needs classic or chamber')
         bow_sensitivity('bow_onset', self.bow_onset)
         bow_sensitivity('bow_release', self.bow_release)
+        bow_sensitivity('register_balance', self.register_balance)
 
     def to_spec(self):
         spec = super().to_spec()
@@ -1049,6 +1061,8 @@ class Cello(BowedString):
             spec.pop('bow_onset')
         if not self.bow_release:
             spec.pop('bow_release')
+        if not self.register_balance:
+            spec.pop('register_balance')
         return spec
 
     @classmethod

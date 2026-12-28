@@ -77,7 +77,8 @@ def cello():
         phrase = phrase.bow_dynamics([(0.0, -2.0), (0.37, 1.2), (0.68, 0.4), (1.0, -4.0)]).param(bow_end=end)
         phrases.append((3 * bar, phrase))
     inst = Cello.stopped(
-        vibrato=0.087, pressure=0.49, bow_noise=0.016, bow_noise_lowpass=4200.0, bow_onset=1.0, release=0.18
+        vibrato=0.087, pressure=0.49, bow_noise=0.016, bow_noise_lowpass=4200.0, bow_onset=1.0, release=0.18,
+        register_balance=float(os.environ.get("NOTES_ARC_BALANCE", "0")),
     )
     contour = Fader(
         points=[(0, 0.0), (14, 0.0), (16, -2.0), (18, 0.0), (25, 0.0), (27, -3.0), (29, -2.0), (30, 0.6), (35.9, 0.0)]
