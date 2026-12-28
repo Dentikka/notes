@@ -162,6 +162,7 @@ class SingleCoilGuitar(Instrument):
     pick_softness: float = 0.
     pick_focus: float = 0.
     length_loss: float = 0.
+    wire_dispersion: float = 0.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -187,6 +188,8 @@ class SingleCoilGuitar(Instrument):
         before release. It leaves the vibrating string and score clock intact.
         length_loss=1 uses length-dependent modal losses on held notes,
         fading in after 300 ms. The global sustain control scales both rates.
+        wire_dispersion=1 adjusts stiffness by string. Explicit per-note
+        stiffness still takes priority.
         """
         options = dict(pick_model='dual', pick_lead=electric_launch.MAX_LEAD, polarization=.12)
         return cls.wide_pick(**{**options, **overrides})
@@ -247,6 +250,9 @@ class SingleCoilGuitar(Instrument):
         object.__setattr__(self, 'length_loss', _control('length_loss', self.length_loss, 0., 1.))
         if self.length_loss and self.pick_model != 'dual':
             raise ValueError('length_loss requires dual pick_model')
+        object.__setattr__(self, 'wire_dispersion', _control('wire_dispersion', self.wire_dispersion, 0., 1.))
+        if self.wire_dispersion and self.pick_model != 'dual':
+            raise ValueError('wire_dispersion requires dual pick_model')
         object.__setattr__(self, 'pick_lead', _control('pick_lead', self.pick_lead, 0., electric_launch.MAX_LEAD))
         if (self.pick_model == 'flex' or self.pick_lead) and self.voicing not in ('round', 'wide'):
             raise ValueError('flex and pick_lead require round or wide voicing')
@@ -322,6 +328,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('pick_focus')
         if not self.length_loss:
             spec.pop('length_loss')
+        if not self.wire_dispersion:
+            spec.pop('wire_dispersion')
         if self.pick_model == 'fixed':
             spec.pop('pick_model')
         if not self.pick_lead:
@@ -477,6 +485,8 @@ class SingleCoilGuitar(Instrument):
             relax = -np.expm1(-t/(.09393 if wide else .1151))
         if 'stiffness' in params:
             b = _control('stiffness', params['stiffness'], 0., .01)
+        elif self.wire_dispersion:
+            b *= 1. + self.wire_dispersion * (dual_pickup.DISPERSION[i] - 1.)
         mode = h*np.sqrt((1.+b*h*h)/(1.+b))
         touch = hardness-.7+.32*(v.vel-.75)-.28*legato
         profile = self.response

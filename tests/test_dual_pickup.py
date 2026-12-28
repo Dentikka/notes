@@ -91,6 +91,21 @@ def test_length_loss_keeps_attack_and_reverses_direction_with_fret():
         assert (np.linalg.norm(b[24000:32000]) > np.linalg.norm(a[24000:32000])) == (key == 59)
 
 
+def test_wire_dispersion_respects_explicit_stiffness():
+    base = SingleCoilGuitar.dual_pick(amplified=False)
+    model = replace(base, wire_dispersion=1.)
+    assert "wire_dispersion" not in base.to_spec()
+    assert build_instrument(model.to_spec()) == model
+    with pytest.raises(ValueError, match="wire_dispersion"):
+        replace(base, wire_dispersion=np.inf)
+    with pytest.raises(ValueError, match="wire_dispersion"):
+        SingleCoilGuitar.flex_pick(wire_dispersion=1.)
+    for params in (dict(string=2), dict(string=2, stiffness=.00013)):
+        v = Voice(440., 69, .42, .75, params)
+        waves = [g.voice(v, RenderContext(24000, 90.), np.random.default_rng(42)) for g in (base, model)]
+        assert np.array_equal(*waves) == ("stiffness" in params)
+
+
 def test_dual_geometry_and_loss():
     for wire, key in enumerate(OPEN):
         for fret in (0, 5, 12, 17, 22):

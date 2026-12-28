@@ -69,6 +69,7 @@ def lead():
         pick_softness=1.0,
         pick_focus=1.0,
         length_loss=float(os.getenv("NOTES_CURRENT_LOSS", "1")),
+        wire_dispersion=float(os.getenv("NOTES_CURRENT_DISPERSION", "0")),
         linked_stops=True,
         sympathetic_model="extended",
         sympathetic=0.82,

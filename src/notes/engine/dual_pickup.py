@@ -74,6 +74,11 @@ def envelope(p, wire, h, r, freq, position=None, pick=None):
     return level, slope, lift, magnet * contact
 
 
+# Relative to the wide-pick stiffness after its motion correction. Estimated
+# from strong partials 2-5, with a shared prior across all six strings.
+DISPERSION = (0.545, 0.419, 1.074, 0.607, 0.682, 0.791)
+
+
 def settled_loss(wire, h, ratio):
     """Late loss in dB/s. Shorter lengths dissipate energy more rapidly.
 
