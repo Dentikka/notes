@@ -7,6 +7,7 @@ from itertools import groupby
 
 import numpy as np
 
+from notes.engine.dsp import stable_seed
 from notes.ir.dynamics import bow_turn_controls
 from notes.ir.score import NoteEvent, TempoMap
 
@@ -44,19 +45,40 @@ def vibrato_profile(rows):
     return tuple(result)
 
 
-def bowed_vibrato(points, t, duration, depth, rate, delay):
+def finger_phase(phase, amount, rng):
+    """Smooth variation of cycle length around the integrated finger rate.
+
+    The derivative lies within 7.1% of the requested rate. The phase
+    deviation stays bounded even on long notes. Do not consume the draws
+    used by the bow, which would also change the noise in comparisons.
+    """
+    source = np.random.default_rng(stable_seed('finger', rng.bit_generator.state))
+    offsets = source.uniform(-np.pi, np.pi, 3)
+    change = np.zeros_like(phase)
+    for speed, depth, start in zip((.163, .287, .371), (.105, .09, .075), offsets, strict=True):
+        change += depth * (np.sin(speed * phase + start) - np.sin(start))
+    return phase + amount * change
+
+
+def bowed_vibrato(points, t, duration, depth, rate, delay, *, wander=0., rng=None):
     """Integrate instantaneous rate, holding endpoint controls into release."""
     if (not np.isfinite((depth, rate, delay)).all() or depth < 0 or rate <= 0 or delay < 0):
         raise ValueError('invalid profiled vibrato depth, rate or delay')
     if duration <= delay or depth == 0 or not len(t):
         return np.zeros_like(t)
     position = (t-delay)/(duration-delay)
-    knots, depths, rates = np.asarray(points).T
-    amp = depth*np.interp(position, knots, depths)
-    speed = rate*np.interp(position, knots, rates)
-    # Integrate only the active part of the interval crossing a fractional delay.
-    dt = np.diff(np.maximum(t-delay, 0.))
-    phase = np.r_[0., np.cumsum(dt*(speed[1:]+speed[:-1])*np.pi)]
+    if points:
+        knots, depths, rates = np.asarray(points).T
+        amp = depth*np.interp(position, knots, depths)
+        speed = rate*np.interp(position, knots, rates)
+        # Integrate only the active part of the interval crossing a fractional delay.
+        dt = np.diff(np.maximum(t-delay, 0.))
+        phase = np.r_[0., np.cumsum(dt*(speed[1:]+speed[:-1])*np.pi)]
+    else:
+        amp = depth*np.clip((t-delay)/.3, 0., 1.)
+        phase = 2.*np.pi*rate*np.maximum(t-delay, 0.)
+    if wander:
+        phase = finger_phase(phase, wander, rng)
     return amp*np.sin(phase)
 
 

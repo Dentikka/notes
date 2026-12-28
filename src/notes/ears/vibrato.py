@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy.ndimage import median_filter
+from scipy.signal import butter, find_peaks, sosfiltfilt
 
 from notes.ears.transcribe import pitch_track
 
@@ -16,6 +17,59 @@ class VibratoWindow:
     depth_cents: float | None
     support: float
     explained: float
+
+
+@dataclass(frozen=True)
+class VibratoCycles:
+    count: int
+    rate_hz: float
+    depth_cents: float
+    rate_change_hz: float
+    relative_depth_change: float
+
+
+def measure_vibrato_cycles(audio, sr, hz, *, min_rate=3.):
+    """Median cycle rate, depth and absolute changes on an isolated sustain.
+
+    The input must be a single held pitch, without lead-in or trailing
+    rests. For very slow vibrato, use min_rate=1.6 on longer notes.
+    Return None if fewer than four complete cycles survive. No
+    measured phases or pitch contours are retained.
+    """
+    x = np.asarray(audio, dtype=float)
+    if (isinstance(min_rate, (bool, np.bool_)) or not isinstance(min_rate, (float, int))
+            or not 1.5 <= min_rate <= 4.):
+        raise ValueError('min_rate must be between 1.5 and 4 Hz')
+    if (x.ndim != 1 or not np.isfinite(x).all() or not isinstance(sr, int) or sr < 8000
+            or not 50 <= hz <= sr/12 or len(x) < 1.4*sr):
+        raise ValueError('expected a finite mono note with at least 1.4 s of sustain')
+    hop = round(sr*.005)
+    fps = sr/hop
+    track = pitch_track(x, sr, .8*hz, 1.22*hz, hop=hop)
+    cents = 1200*np.log2(track.f0/hz)
+    good = np.isfinite(cents) & (abs(cents) < 100) & (track.level_db > track.level_db.max()-28)
+    if np.mean(good) < .8:
+        return None
+    z = median_filter(np.interp(track.t, track.t[good], cents[good]), size=3, mode='nearest')
+    band = sosfiltfilt(butter(3, (min_rate, 9.), btype='bandpass', fs=fps, output='sos'), z)
+    peaks, _ = find_peaks(band, distance=round(.095*fps), prominence=3.5)
+    pad = round(.14*fps)
+    peaks = peaks[(peaks >= pad) & (peaks < len(band)-pad)]
+    if len(peaks) < 5:
+        return None
+    left, top, right = band[peaks-1], band[peaks], band[peaks+1]
+    offset = .5*(left-right)/(left+right-2.*top)
+    rate = fps/np.diff(peaks+offset)
+    depth = np.array([.25*(band[i]+band[j]-2.*np.min(band[i:j]))
+                      for i, j in zip(peaks[:-1], peaks[1:], strict=True)])
+    valid = (rate >= min_rate) & (rate <= 9.) & (depth >= 2.)
+    adjacent = valid[:-1] & valid[1:]
+    if valid.sum() < 4 or adjacent.sum() < 3:
+        return None
+    scale = np.median(depth[valid])
+    return VibratoCycles(int(valid.sum()), float(np.median(rate[valid])), float(scale),
+                         float(np.median(abs(np.diff(rate)[adjacent]))),
+                         float(np.median(abs(np.diff(depth)[adjacent]))/scale))
 
 
 def measure_vibrato(audio, sr, hz, *, start, end):
