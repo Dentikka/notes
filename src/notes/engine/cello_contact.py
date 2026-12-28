@@ -78,7 +78,21 @@ def _wire_gain(index, velocity, pitch, amount):
     return 10.**(db/20.)
 
 
-def string_gains(voice, default, t, amount=0.):
+def _fingering_gain(name, velocity, pitch, amount, relative):
+    index = _wire(name, pitch)
+    if index == 4:
+        return np.ones(80)
+    gain = _wire_gain(index, velocity, pitch, amount)
+    if relative:
+        # Compare fingerings at the same written pitch and bow speed.
+        # Divide before interpolation so a shared response cancels even
+        # when both the reference string and the pitch change in a slur.
+        reference = _wire("auto", pitch)
+        gain /= _wire_gain(reference, velocity, pitch, amount)
+    return gain
+
+
+def string_gains(voice, default, t, amount=0., *, relative=False):
     """Interpolate gain at written string changes, independent of vibrato."""
     choice = voice.params.get("cello_string", default)
     path = voice.params.get("bow_points")
@@ -86,14 +100,18 @@ def string_gains(voice, default, t, amount=0.):
     if names is None and choice == "neutral":
         return None
     if not path:
-        gain = _wire_gain(_wire(choice, voice.pitch), voice.vel, voice.pitch, amount)
+        gain = _fingering_gain(choice, voice.vel, voice.pitch, amount, relative)
+        if np.all(gain == 1.):
+            return None
         return lambda k: gain[k-1]
     if names is None:
         names = (choice,) * len(path)
     table = np.array([
-        _wire_gain(_wire(default if name is None else name, voice.pitch + p[1]), p[2], voice.pitch + p[1], amount)
+        _fingering_gain(default if name is None else name, p[2], voice.pitch + p[1], amount, relative)
         for name, p in zip(names, path, strict=True)
     ])
+    if np.all(table == 1.):
+        return None
     if np.all(table == table[0]):
         return lambda k: table[0, k-1]
     knots = np.array([point[0] for point in path])
