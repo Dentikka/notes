@@ -838,8 +838,9 @@ class BowedString(Instrument):
             # Reserve the texture seed before evaluating the bridge.
             if texture:
                 texture_rng = np.random.default_rng(rng.integers(0, 2**63))
+            capture = bow_sensitivity('bow_capture', v.params.get('bow_capture', self.bow_capture))
             bridge = violin_bridge.bridge(v, self.violin_string, t, ctx.sr, freq, touch, grain, attack, rng,
-                                           self.violin_color)
+                                           self.violin_color, capture=0. if v.params.get('legato') else capture)
             freq *= np.exp2((1.-.19*texture)*np.interp(t, bridge.t, bridge.drift) / 1200.)
         if texture and n:
             if not np.isfinite(freq).all() or np.any(freq <= 0):
@@ -1012,6 +1013,7 @@ class Violin(BowedString):
     violin_string: str = "auto"
     violin_color: float = 0.
     bow_grain: float = 1.
+    bow_capture: float = 0.
 
     def __post_init__(self):
         super().__post_init__()
@@ -1022,15 +1024,26 @@ class Violin(BowedString):
         if self.violin_model != 'concert' and self.violin_color:
             raise ValueError('violin_color requires the concert model')
         bow_sensitivity('bow_grain', self.bow_grain)
+        bow_sensitivity('bow_capture', self.bow_capture)
+        if self.violin_model != 'concert' and self.bow_capture:
+            raise ValueError('bow_capture requires the concert model')
         if self.violin_model != 'concert' and self.violin_string != 'auto':
             raise ValueError('violin_string requires the concert model')
+
+    def to_spec(self):
+        spec = super().to_spec()
+        if not self.bow_capture:
+            spec.pop('bow_capture')
+        return spec
 
     @classmethod
     def concert(cls, **overrides):
         """Enable string-aware radiation, friction and pitch microvariation.
 
         Choose violin_string per note, including within a slur. Auto selects
-        the highest available string. Explicit G, D, A accept 0..17 semitones
+        the highest available string. bow_capture (0..1) adds a short
+        velocity-dependent friction transient once per bow phrase.
+        Explicit G, D, A accept 0..17 semitones
         above open, E accepts 0..29. bow_grain (0..1) scales the slow drift
         and harmonic flutter independently of bow_noise and vibrato.
         violin_color blends two radiation profiles in dB. 0 is the DPA

@@ -15,6 +15,54 @@ def wave(source, pitch=69.0, *, sr=16000, length=0.48, vel=0.65, seed=82, **para
     return source.voice(v, RenderContext(sr, 60.0), np.random.default_rng(seed))
 
 
+@pytest.mark.parametrize("rate", [16000, 44100, 96000])
+def test_capture_only_changes_initial_friction(rate):
+    base = Violin.concert()
+    model = replace(base, bow_capture=1.)
+    assert "bow_capture" not in base.to_spec()
+    assert build_instrument(model.to_spec()) == model
+    a = wave(base, sr=rate, length=1.2)
+    b = wave(model, sr=rate, length=1.2)
+    assert np.isfinite(b).all() and np.any(a[:rate//10] != b[:rate//10])
+    np.testing.assert_array_equal(a[round(.6*rate):], b[round(.6*rate):])
+    np.testing.assert_array_equal(a, wave(model, sr=rate, length=1.2, bow_capture=0.))
+    for opts in (dict(legato=True), dict(bow_noise=0.)):
+        np.testing.assert_array_equal(wave(base, sr=rate, **opts), wave(model, sr=rate, **opts))
+
+
+def test_bow_capture_on_a_slur():
+    line = cat(Note(67, .8), Note(72, .6), Note(69, .4).rebow()).slur("rise")
+
+    def play(amount):
+        track = Track("violin", Violin.concert(bow_capture=amount))
+        return Song(track(line), bpm=60., sample_rate=16000, seed=64, loudness=None).compile()
+
+    a, b = play(0.), play(1.)
+    assert a.events == b.events
+    x, y = render_score(a).audio, render_score(Score.from_json(b.to_json())).audio
+    assert np.any(x[:, :1600] != y[:, :1600])
+    np.testing.assert_array_equal(x[:, 10000:], y[:, 10000:])
+
+
+def test_bow_capture_bounds():
+    with pytest.raises(ValueError, match="bow_capture"):
+        Violin(bow_capture=1.)
+    for value in (True, np.nan, -1., 1.1):
+        with pytest.raises(ValueError, match="bow_capture"):
+            Violin.concert(bow_capture=value)
+        with pytest.raises(ValueError, match="bow_capture"):
+            wave(Violin.concert(), bow_capture=value)
+
+
+@pytest.mark.parametrize("wire,key", [("G", 58), ("D", 68), ("A", 73), ("E", 80)])
+def test_capture_respects_string_and_short_gate(wire, key):
+    source = Violin.concert(violin_string=wire, attack=.06)
+    a = wave(source, pitch=key, length=.19, sr=24000)
+    b = wave(source, pitch=key, length=.19, sr=24000, bow_capture=1.)
+    assert np.linalg.norm(b[:960] - a[:960]) > 1.e-6
+    np.testing.assert_array_equal(a[1800:], b[1800:])
+
+
 def test_disabled_and_spec():
     v = Violin()
     spec = v.to_spec()
