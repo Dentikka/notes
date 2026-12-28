@@ -116,6 +116,10 @@ class GuitarAmp(Effect):
         return self.level * db_to_gain(-4.6 - 8.7 * (1.0 - np.exp(-d / 0.28))) * y
 
 
+_STACK_MICS = ('stack_mic', 'stack_ribbon')
+_COMBO_MODELS = ('combo', 'practice', 'stack', *_STACK_MICS)
+
+
 @register_effect("cabinet")
 @dataclass(frozen=True, kw_only=True)
 class Cabinet(Effect):
@@ -136,6 +140,8 @@ class Cabinet(Effect):
     'stack' models a 4x12 with a close dynamic microphone and the
     linear part of its amplifier. Start with tone=.5 and room=0.
     'stack_mic' adds low-frequency phase rotation and a 0.429 ms path delay.
+    'stack_ribbon' uses a ribbon microphone response and a 1.007 ms path
+    delay, including the change in microphone placement.
     """
 
     tone: float = 0.5
@@ -143,9 +149,9 @@ class Cabinet(Effect):
     room: float = 0.2
 
     def __post_init__(self) -> None:
-        if self.model not in ("greenback", "filters", "combo", "practice", "stack", "stack_mic"):
+        if self.model not in ("greenback", "filters", *_COMBO_MODELS):
             raise ValueError(f"unknown cabinet model {self.model!r}")
-        if self.model in ('combo', 'practice', 'stack', 'stack_mic'):
+        if self.model in _COMBO_MODELS:
             for name in ('tone', 'room'):
                 value = getattr(self, name)
                 if (isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating))
@@ -153,18 +159,18 @@ class Cabinet(Effect):
                     raise ValueError(f'{name} must be finite in [0, 1]')
 
     def tail(self, ctx: RenderContext) -> float:
-        if self.model in ('combo', 'practice', 'stack', 'stack_mic'):
-            return combo_tail(self.model == 'practice', self.model in ('stack', 'stack_mic'),
-                              mic_phase=self.model == 'stack_mic')
+        if self.model in _COMBO_MODELS:
+            return combo_tail(self.model == 'practice', self.model.startswith('stack'),
+                              mic_phase=self.model in _STACK_MICS)
         return 0.05 if self.model == "greenback" else 0.0
 
     def process(self, x: np.ndarray, ctx: RenderContext) -> np.ndarray:
-        if self.model in ('combo', 'practice', 'stack', 'stack_mic'):
+        if self.model in _COMBO_MODELS:
             if not x.size:
                 return x.copy()
             ir = combo_ir(ctx.sr, round(float(self.tone), 4), round(float(self.room), 4),
-                          practice=self.model == 'practice', stack=self.model in ('stack', 'stack_mic'),
-                          mic_phase=self.model == 'stack_mic')
+                          practice=self.model == 'practice', stack=self.model.startswith('stack'),
+                          mic_phase=self.model in _STACK_MICS, ribbon=self.model == 'stack_ribbon')
             return oaconvolve(x, ir.reshape((1,) * (x.ndim-1)+(-1,)), axes=-1)[..., :x.shape[-1]]
         if self.model == "greenback":
             ir = speaker_ir(ctx.sr, round(float(self.tone), 4), round(float(self.room), 4))
