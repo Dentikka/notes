@@ -106,6 +106,31 @@ def test_wire_dispersion_respects_explicit_stiffness():
         assert np.array_equal(*waves) == ("stiffness" in params)
 
 
+def test_wound_loss_preserves_fundamentals_plain_strings_and_attack():
+    from notes.engine.dual_pickup import settled_loss
+
+    base = SingleCoilGuitar.dual_pick(amplified=False, length_loss=1., wire_dispersion=1.)
+    model = replace(base, wound_loss=1.)
+    assert "wound_loss" not in base.to_spec()
+    assert build_instrument(model.to_spec()) == model
+    with pytest.raises(ValueError, match="length_loss"):
+        replace(model, length_loss=0.)
+    for bad in (True, -.2, np.inf, 1.1):
+        with pytest.raises(ValueError, match="wound_loss"):
+            replace(model, wound_loss=bad)
+    h = np.arange(1., 57.)
+    for i, key in enumerate(OPEN):
+        a = settled_loss(i, h, 1.5)
+        b = settled_loss(i, h, 1.5, wound_loss=1.)
+        assert a[0] == b[0] and np.all(np.diff(b) > 0)
+        assert np.array_equal(a, b) == (i < 3)
+        ctx = RenderContext(16000, 110.)
+        v = Voice(440. * 2 ** ((key - 69) / 12), key, .9, .75, dict(string=i + 1))
+        x, y = [g.voice(v, ctx, np.random.default_rng(42)) for g in (base, model)]
+        np.testing.assert_array_equal(x[:4801], y[:4801])
+        assert np.array_equal(x, y) == (i < 3)
+
+
 def test_dual_geometry_and_loss():
     for wire, key in enumerate(OPEN):
         for fret in (0, 5, 12, 17, 22):
