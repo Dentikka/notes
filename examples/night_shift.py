@@ -92,6 +92,7 @@ def lead():
     guitar = SingleCoilGuitar.flex_pick(
         amplified=False, sympathetic_model="extended", sympathetic=1.48, pick_return=0.31,
         wire_response=float(os.environ.get("NOTES_SHIFT_WIRE", "0")),
+        linked_stops=os.environ.get("NOTES_SHIFT_LINK") == "1",
     )
     fx = (
         TwoStageDrive.rodent(input_db=-35.0),

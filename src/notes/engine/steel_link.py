@@ -1,4 +1,4 @@
-"""Short transitions between two stops on one steel guitar string.
+"""Short transitions between two stops on one acoustic or electric string.
 
 Only explicitly linked left-hand notes share modal phases. All state is
 local to a track render. A new pick or a hand mute ends a chain.
@@ -20,6 +20,8 @@ class Stop:
     previous_velocity: float
     phases: list[tuple[float, float, float]] = field(default_factory=list)
     rms: float = 0.0
+    previous_pitch: float = 0.0
+    electric_modes: dict[int, tuple[float, float, float]] = field(default_factory=dict)
 
     def rise(self):
         return np.sin(np.linspace(0.0, np.pi / 2, self.length)) ** 2
@@ -29,13 +31,13 @@ class Stop:
         self.rms = float(np.sqrt(np.mean(sound[max(0, start - round(0.04 * sr)) : start] ** 2)))
         sound[start : start + self.length] *= 1.0 - self.rise()
 
-    def arrive(self, sound, sr, velocity):
+    def arrive(self, sound, sr, velocity, target=.92):
         # Keep the new attack close to the pressure present just before
         # the stop, but allow a left-hand accent or a soft pull-off.
         segment = sound[: round(0.04 * sr)]
         level = np.sqrt(np.mean(segment**2))
         relative = np.clip(velocity / self.previous_velocity, 0.4, 1.8)
-        gain = np.clip(0.92 * self.rms * relative / max(level, 1.0e-12), 0.44, 1.75)
+        gain = np.clip(target * self.rms * relative / max(level, 1.0e-12), 0.44, 1.75)
         sound *= gain
         sound[: self.length] *= self.rise()
 
@@ -46,7 +48,7 @@ class LinkedPluck(Voice):
     outgoing: Stop | None = None
 
 
-def links(events, tempo, ctx, cuts):
+def links(events, tempo, ctx, cuts, *, electric=False):
     """Match an explicitly numbered idle-free string, respecting event cuts."""
     previous = {}
     incoming = {}
@@ -60,6 +62,8 @@ def links(events, tempo, ctx, cuts):
         if j is None or not e.vel or not e.param("legato", False) or cuts.get(j) != e.time:
             continue
         old = events[j]
+        if electric and (old.param("palm_mute") or e.param("palm_mute") or e.pitch == old.pitch):
+            continue
         if not old.vel or string in e.param("damp_strings", ()):
             continue
         onset = tempo.seconds(e.time)
