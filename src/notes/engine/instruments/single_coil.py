@@ -164,6 +164,7 @@ class SingleCoilGuitar(Instrument):
     length_loss: float = 0.
     wire_dispersion: float = 0.
     wound_loss: float = 0.
+    b_string_loss: float = 0.  # Frequency-dependent losses on the B string.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -193,6 +194,7 @@ class SingleCoilGuitar(Instrument):
         stiffness still takes priority.
         With length_loss enabled, wound_loss=1 refines overtone decay on
         strings 4-6 without changing the fundamental loss rate.
+        b_string_loss=1 adjusts partial losses on string 2 from 60 to 920 ms.
         """
         options = dict(pick_model='dual', pick_lead=electric_launch.MAX_LEAD, polarization=.12)
         return cls.wide_pick(**{**options, **overrides})
@@ -244,11 +246,13 @@ class SingleCoilGuitar(Instrument):
             raise ValueError('pick_model must be fixed, flex or dual')
         if self.pick_model == 'dual' and self.voicing != 'wide':
             raise ValueError('dual pick_model requires wide voicing')
-        for key in ('pick_softness', 'pick_focus', 'length_loss', 'wire_dispersion', 'wound_loss'):
+        for key in ('pick_softness', 'pick_focus', 'length_loss', 'wire_dispersion', 'wound_loss', 'b_string_loss'):
             value = _control(key, getattr(self, key), 0., 1.)
             if value and self.pick_model != 'dual':
                 raise ValueError(f'{key} requires dual pick_model')
             object.__setattr__(self, key, value)
+        if self.b_string_loss and not self.length_loss:
+            raise ValueError('b_string_loss requires length_loss')
         if self.wound_loss and not self.length_loss:
             raise ValueError('wound_loss requires length_loss')
         object.__setattr__(self, 'pick_lead', _control('pick_lead', self.pick_lead, 0., electric_launch.MAX_LEAD))
@@ -320,7 +324,7 @@ class SingleCoilGuitar(Instrument):
             spec.pop('linked_stops')
         if not self.wire_response:
             spec.pop('wire_response')
-        for key in ('pick_softness', 'pick_focus', 'length_loss', 'wire_dispersion', 'wound_loss'):
+        for key in ('pick_softness', 'pick_focus', 'length_loss', 'wire_dispersion', 'wound_loss', 'b_string_loss'):
             if not getattr(self, key):
                 spec.pop(key)
         if self.pick_model == 'fixed':
@@ -512,10 +516,15 @@ class SingleCoilGuitar(Instrument):
         edge_time = np.exp(-17.*t)
         lift *= self.attack_colour*(.23 if legato else 1.)
         slow = slope/self.sustain
+        plain = self.b_string_loss if i == 1 else 0.
         if self.length_loss:
             late_rate = dual_pickup.settled_loss(i, h, 1./scale, wound_loss=self.wound_loss)
             change_rate = (late_rate - slope) * self.length_loss / self.sustain
             elapsed = dual_pickup.loss_clock(t)
+            if plain:
+                settled = slope + self.length_loss * (late_rate - slope)
+                extra = dual_pickup.b_string_loss(mode*v.freq, 1./scale, slope, settled)
+                clock = dual_pickup.b_string_clock(t) * (plain/self.sustain)
         onset = np.exp(-t/tau)
         flex = self.pick_model == 'flex'
         softness = self.pick_softness if not legato else 0.
@@ -583,6 +592,8 @@ class SingleCoilGuitar(Instrument):
                 decay_db = slow[k]*t
                 if self.length_loss:
                     decay_db += change_rate[k]*elapsed
+                    if plain:
+                        decay_db += extra[k]*clock
                 envelope = np.exp((np.log(10.)/20.)*(lift[k]*onset-decay_db))
                 if softness:
                     change = held_db[k] + (attack_db[k]-held_db[k])*contact_decay

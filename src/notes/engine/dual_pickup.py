@@ -97,6 +97,33 @@ def settled_loss(wire, h, ratio, *, wound_loss=0.):
     return base * r**exponent + higher
 
 
+# Residual losses (dB/s) at 500 Hz intervals from 500 to 5000 Hz.
+# Open B string and change per octave of shortening. Robust fit to
+# changes in partial levels relative to the 30-130 ms window.
+_B_LOSS = (
+    (-.2, 5.9, -6.1, 12.8, 1.2, .7, -3.7, -.9, -.8, -.4),
+    (-.2, 1., -1.7, 6.1, -8.4, -4.9, -5.9, -2., -1., -.4),
+)
+
+
+def b_string_loss(hz, ratio, initial, settled):
+    base, shift = np.asarray(_B_LOSS)
+    rates = base + shift * np.clip(np.log2(ratio), 0., 1.75)
+    delta = np.interp(hz, np.arange(12) * 500., np.r_[0., rates, 0.])
+    # Keep both early and settled losses positive, even high on the neck.
+    delta = np.maximum(delta, -.85 * np.minimum(initial, settled))
+    delta[0] = 0.
+    return delta
+
+
+def b_string_clock(t):
+    """Integrate a smooth rate ramp and stop accumulating beyond the fit interval."""
+    def ramp(x):
+        u = np.clip(x, 0., .04)
+        return u*u/.08 + np.maximum(x-.04, 0.)
+    return ramp(t-.06) - ramp(t-.88)
+
+
 def loss_clock(t):
     """Integrated transition from initial to settled loss; no jump in slope."""
     u = np.maximum(0., t - .30)

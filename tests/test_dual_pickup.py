@@ -131,6 +131,32 @@ def test_wound_loss_preserves_fundamentals_plain_strings_and_attack():
         assert np.array_equal(x, y) == (i < 3)
 
 
+def test_b_string_loss_is_local_and_bounded():
+    from notes.engine.dual_pickup import b_string_clock, b_string_loss
+
+    base = SingleCoilGuitar.dual_pick(length_loss=1.)
+    model = replace(base, b_string_loss=1.)
+    assert "b_string_loss" not in base.to_spec()
+    assert build_instrument(model.to_spec()) == model
+    with pytest.raises(ValueError, match="length_loss"):
+        replace(model, length_loss=0.)
+    for bad in (True, -.2, np.inf, 1.1):
+        with pytest.raises(ValueError, match="b_string_loss"):
+            replace(model, b_string_loss=bad)
+    t = np.linspace(0., 2., 2001)
+    np.testing.assert_allclose(b_string_clock(t)[920:], .82)
+    assert np.min(np.diff(b_string_clock(t))) > -1.e-12
+    ctx = RenderContext(16000, 110.)
+    for i, key in enumerate(OPEN):
+        if i == 1:
+            change = b_string_loss(np.arange(1., 57.)*300., 3., 2., 1.)
+            assert change[0] == 0. and change.min() >= -.85
+        v = Voice(440. * 2 ** ((key - 69) / 12), key, .7, .75, dict(string=i + 1))
+        x, y = [g.voice(v, ctx, np.random.default_rng(42)) for g in (base, model)]
+        np.testing.assert_array_equal(x[:961], y[:961])
+        assert np.array_equal(x, y) == (i != 1)
+
+
 def test_dual_geometry_and_loss():
     for wire, key in enumerate(OPEN):
         for fret in (0, 5, 12, 17, 22):
