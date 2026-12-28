@@ -39,6 +39,11 @@ class PartialMotion:
     spread_db: float
     correlation: float
 
+    @property
+    def residual_db(self) -> float:
+        """Estimate level spread left after removing linear pitch coupling."""
+        return self.spread_db * max(0., 1. - self.correlation**2)**.5
+
 
 def partial_motion(audio, sr, hz, *, count=12, min_rate=3.):
     """Measure harmonic level changes along a monophonic pitch contour.

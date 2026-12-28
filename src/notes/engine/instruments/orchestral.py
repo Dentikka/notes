@@ -1,7 +1,7 @@
 """Procedural piano and bowed strings; no recorded samples required."""
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from scipy.signal import lfilter
@@ -11,6 +11,7 @@ from notes.engine.articulation import _partial_gain_points, _unison_strings, pit
 from notes.engine.base import Instrument, RenderContext, Voice
 from notes.engine.bow_phrase import (
     bow_curves,
+    bow_fluctuations,
     bow_levels,
     bow_response,
     bow_sensitivity,
@@ -755,6 +756,8 @@ class BowedString(Instrument):
     through frequency-dependent body resonances, also per note.
     A tuple instead gives signed dB slopes per ten cents for H1 onward.
     Unspecified partials keep their existing motion.
+    bow_fluctuation (0..1, also per note) adds partially correlated
+    level variation to the first 24 partials independently of pitch.
     bow_texture from 0 to 1 adds irregular pressure, intonation and
     partial motion. The controls run continuously across connected notes.
     Optional body_eq is a tuple of (frequency_Hz, Q, gain_dB) peaking filters,
@@ -787,10 +790,13 @@ class BowedString(Instrument):
     body_eq: tuple[tuple[float, float, float], ...] = ()
     partial_gain_points: tuple[tuple[float, ...], ...] = ()
 
+    bow_fluctuation: float = field(default=0., kw_only=True)
+
     def __post_init__(self) -> None:
         object.__setattr__(self, 'body_eq', _body_eq_bands(self.body_eq))
         object.__setattr__(self, 'partial_gain_points', _partial_gain_points(self.partial_gain_points))
         self._validate_noise_seed(self.bow_noise_seed)
+        object.__setattr__(self, 'bow_fluctuation', bow_sensitivity('bow_fluctuation', self.bow_fluctuation))
         object.__setattr__(self, 'bow_response', bow_response(self.bow_response))
         object.__setattr__(self, 'bow_dynamics', bow_dynamics_points(self.bow_dynamics))
         for key in ('bow_tilt', 'bow_noise_response', 'bow_texture', 'vibrato_wander'):
@@ -812,6 +818,8 @@ class BowedString(Instrument):
             spec.pop('bow_texture')
         if not self.vibrato_wander:
             spec.pop('vibrato_wander')
+        if not self.bow_fluctuation:
+            spec.pop('bow_fluctuation')
         if not self.vibrato_colour:
             spec.pop('vibrato_colour')
         return spec
@@ -973,6 +981,9 @@ class BowedString(Instrument):
         else:
             bound = max(v.freq, float(np.max(freq, initial=v.freq)))
         count = bridge.gain.shape[1] if bridge is not None else min(80, int(ctx.sr * 0.47 / bound))
+        amount = bow_sensitivity('bow_fluctuation', v.params.get('bow_fluctuation', self.bow_fluctuation))
+        if amount and n:
+            clock, levels = bow_fluctuations(t, min(count, 24), amount, rng)
         for k in range(1, count + 1):
             hz = (freq if moving or bridge is not None else v.freq) * k
             body = 0.35 + sum(g / (1 + ((hz - f / self.body_size) / (w / self.body_size)) ** 2)
@@ -987,6 +998,8 @@ class BowedString(Instrument):
             if coloured and k <= colour_count:
                 change = vibrato_colour(centre, finger, k, colour)
                 amp *= np.interp(t, t[knots], change)
+            if amount and n and k <= len(levels):
+                amp *= np.interp(t, clock, levels[k-1])
             partial = amp * np.sin(2 * np.pi * k * phase)
             if onset:
                 # The bright slip precedes the stable low-frequency motion.
