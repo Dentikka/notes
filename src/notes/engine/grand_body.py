@@ -17,7 +17,7 @@ _GROUPS = (
 )
 
 
-def soundboard(n, sr, key, velocity, rng):
+def soundboard(n, sr, key, velocity, rng, *, bloom=0.):
     """Free board modes and a delayed low thud, without the string carrier.
 
     Frequencies belong to a common board, not the played pitch. Strike
@@ -29,7 +29,16 @@ def soundboard(n, sr, key, velocity, rng):
         return np.zeros(n)
     out = np.zeros(n)
     treble = np.clip((key-42.)/39., 0., 1.)
+    amount = bloom*np.interp(key, (30., 43., 57., 75., 87., 96.), (0., .55, 1., 1., .64, 0.))
     for index, (lo, hi, count, level, fast, slow, share, delay) in enumerate(_GROUPS):
+        if amount:
+            # The low thud and the slower resonances need different envelopes.
+            # Transfer more of the strike to the latter without adding a
+            # second impulse or lengthening the hammer contact.
+            delay *= 1. - amount * (.83 if index == 0 else .12)
+            slow *= 1. + amount * (.52, .45, .34, .31, .28, .18)[index]
+            share *= 1. + amount * (.55, .50, .58, .48, .33, .18)[index]
+            level += amount * (-2.*treble, .3, .7, .4, -.7, -4.)[index]
         # The shorter modes respond more strongly to harder strokes.
         touch = (velocity/.65)**(1.05+.19*index)
         corner = (.40+.60*treble) if index < 3 else (.16+.84*treble)

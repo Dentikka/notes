@@ -101,6 +101,31 @@ def test_bad_options(bad):
         Piano(**bad)
 
 
+@pytest.mark.parametrize("rate", [16000, 44100, 48000])
+def test_board_bloom(rate):
+    base = Piano.grand(register_model="balanced")
+    assert 'board_bloom' not in base.to_spec()
+    model = replace(base, board_bloom=1.)
+    assert build_instrument(model.to_spec()) == model
+    for key in (24, 58, 76, 98):
+        x = wave(model, key, sr=rate)
+        assert np.isfinite(x).all() and not wave(model, key, vel=0., sr=rate).any()
+        assert np.array_equal(x, wave(base, key, sr=rate)) == (key in (24, 98))
+    for amount in (True, -1., 1.01, np.nan, np.inf):
+        with pytest.raises(ValueError, match='board_bloom'):
+            replace(base, board_bloom=amount)
+    with pytest.raises(ValueError, match='board_bloom'):
+        replace(base, grand_body=0., board_bloom=.5)
+
+
+def test_bloom_sustain_and_prefix():
+    def body(n, amount):
+        return soundboard(n, 24000, 63, .67, np.random.default_rng(42), bloom=amount)
+    extended = body(24000, 1.)
+    np.testing.assert_array_equal(extended[:4000], body(4000, 1.))
+    assert np.linalg.norm(extended[8400:]) > np.linalg.norm(body(24000, 0.)[8400:])
+
+
 @pytest.mark.parametrize('factory', [Piano, VoicedPiano])
 def test_grand_pedals_and_ir(factory):
     g = factory.grand(sympathetic=.3, resonance_diffusion=1., sustain=2.)

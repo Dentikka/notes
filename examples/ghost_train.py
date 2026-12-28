@@ -88,7 +88,8 @@ def keyboard():
                     continue
                 out.append((at(bar, tick, 6 * j), Note(k, Q(n, 3) * 0.84, (0.49 - 0.025 * j) * strength)))
     model = Piano.grand(
-        register_model="balanced", damper_model="graded", key_return=1.0, restrike=1.0, repetition_damping=1.0
+        register_model="balanced", damper_model="graded", key_return=1.0, restrike=1.0, repetition_damping=1.0,
+        board_bloom=float(os.environ.get("NOTES_GHOST_BLOOM", "0")),
     )
     return Track("piano", model, pan=0.085, gain=15.4, fx=(Room(decay=0.77, damp=0.59, mix=0.13),))(
         place(out, length=END)
