@@ -135,6 +135,7 @@ class Cabinet(Effect):
     with a lower bass corner and a different set of speaker resonances.
     'stack' models a 4x12 with a close dynamic microphone and the
     linear part of its amplifier. Start with tone=.5 and room=0.
+    'stack_mic' adds low-frequency phase rotation and a 0.429 ms path delay.
     """
 
     tone: float = 0.5
@@ -142,9 +143,9 @@ class Cabinet(Effect):
     room: float = 0.2
 
     def __post_init__(self) -> None:
-        if self.model not in ("greenback", "filters", "combo", "practice", "stack"):
-            raise ValueError(f"cabinet model must be greenback, filters, combo, practice or stack, got {self.model!r}")
-        if self.model in ('combo', 'practice', 'stack'):
+        if self.model not in ("greenback", "filters", "combo", "practice", "stack", "stack_mic"):
+            raise ValueError(f"unknown cabinet model {self.model!r}")
+        if self.model in ('combo', 'practice', 'stack', 'stack_mic'):
             for name in ('tone', 'room'):
                 value = getattr(self, name)
                 if (isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating))
@@ -152,16 +153,18 @@ class Cabinet(Effect):
                     raise ValueError(f'{name} must be finite in [0, 1]')
 
     def tail(self, ctx: RenderContext) -> float:
-        if self.model in ('combo', 'practice', 'stack'):
-            return combo_tail(self.model == 'practice', self.model == 'stack')
+        if self.model in ('combo', 'practice', 'stack', 'stack_mic'):
+            return combo_tail(self.model == 'practice', self.model in ('stack', 'stack_mic'),
+                              mic_phase=self.model == 'stack_mic')
         return 0.05 if self.model == "greenback" else 0.0
 
     def process(self, x: np.ndarray, ctx: RenderContext) -> np.ndarray:
-        if self.model in ('combo', 'practice', 'stack'):
+        if self.model in ('combo', 'practice', 'stack', 'stack_mic'):
             if not x.size:
                 return x.copy()
             ir = combo_ir(ctx.sr, round(float(self.tone), 4), round(float(self.room), 4),
-                          practice=self.model == 'practice', stack=self.model == 'stack')
+                          practice=self.model == 'practice', stack=self.model in ('stack', 'stack_mic'),
+                          mic_phase=self.model == 'stack_mic')
             return oaconvolve(x, ir.reshape((1,) * (x.ndim-1)+(-1,)), axes=-1)[..., :x.shape[-1]]
         if self.model == "greenback":
             ir = speaker_ir(ctx.sr, round(float(self.tone), 4), round(float(self.room), 4))

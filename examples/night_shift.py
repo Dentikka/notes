@@ -98,14 +98,15 @@ def lead():
     else:
         guitar = SingleCoilGuitar.flex_pick(wire_response=float(os.environ.get("NOTES_SHIFT_WIRE", "0")), **controls)
     speaker = os.environ.get("NOTES_SHIFT_CAB", "combo")
-    if speaker not in ("combo", "stack", "warm"):
-        raise ValueError("NOTES_SHIFT_CAB must be combo, stack or warm")
+    if speaker not in ("combo", "stack", "warm", "warm_mic"):
+        raise ValueError("NOTES_SHIFT_CAB must be combo, stack, warm or warm_mic")
     # Trim the presence region after the pedal for the warmer album mix.
-    warm = speaker == "warm"
+    warm = speaker in ("warm", "warm_mic")
+    cabinet = {"warm": "stack", "warm_mic": "stack_mic"}.get(speaker, speaker)
     contour = (Filter(kind="peak", cutoff=2150., gain_db=-8., q=.92),) if warm else ()
     fx = (
         TwoStageDrive.rodent(input_db=-35.0),
-        Cabinet(model="stack" if warm else speaker, tone=.12 if warm else .5, room=0.0),
+        Cabinet(model=cabinet, tone=.12 if warm else .5, room=0.0),
         Filter(cutoff=3850.0),
         *contour,
         Fader(

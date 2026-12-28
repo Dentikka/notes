@@ -9,7 +9,7 @@ from __future__ import annotations
 from functools import lru_cache
 
 import numpy as np
-from scipy.signal import sosfreqz
+from scipy.signal import lfilter, sosfreqz
 
 from notes.engine.dsp import biquad
 from notes.engine.effects.speaker import _minimum_phase
@@ -95,14 +95,33 @@ def response(hz, tone, *, practice=False, stack=False):
     return np.maximum(1e-7, 10.**(gain/20.)*abs(spectrum))
 
 
-def combo_tail(practice: bool, stack: bool = False) -> float:
+def combo_tail(practice: bool, stack: bool = False, *, mic_phase: bool = False) -> float:
+    if mic_phase:
+        return .175
     # The 109 Hz resonance in the practice combo rings longer.
     return .135 if practice or stack else .065
 
 
+def _mic_phase(raw, sr):
+    """Analytic excess phase of the EG-IPT stack, estimated on 79 DI/mic pairs."""
+    # Reverse the denominator of a resonant section to preserve its magnitude.
+    v = np.tan(np.pi * 77.15 / sr)
+    a = [1 + v/.757 + v*v, 2*(v*v - 1), 1 - v/.757 + v*v]
+    wave = lfilter(a[::-1], a, raw)
+    # Split the path delay into whole samples and a first-order all-pass.
+    # Keep the latter near one sample so its pole stays far from the unit circle.
+    lag = .00042874 * sr
+    whole = round(lag) - 1
+    fraction = lag - whole
+    k = (1 - fraction)/(1 + fraction)
+    wave = lfilter([k, 1.], [1., k], wave)
+    return np.pad(wave, (whole, 0))[:len(raw)]
+
+
 @lru_cache(maxsize=12)
-def combo_ir(sr: int, tone: float, room: float, *, practice: bool = False, stack: bool = False) -> np.ndarray:
-    """Generate minimum phase from the analytic curve. No stored impulse."""
+def combo_ir(sr: int, tone: float, room: float, *, practice: bool = False, stack: bool = False,
+             mic_phase: bool = False) -> np.ndarray:
+    """Generate the analytic response, optionally including the stack microphone path."""
     size = 1 << (max(4096, round(.4*sr))-1).bit_length()
     f = np.fft.rfftfreq(size, 1./sr)
     raw = _minimum_phase(response(f, tone, practice=practice, stack=stack))[:round(combo_tail(practice, stack)*sr)]
@@ -112,5 +131,12 @@ def combo_ir(sr: int, tone: float, room: float, *, practice: bool = False, stack
     for delay, gain in ((.0023, -.24), (.0057, .145), (.0092, .11), (.0164, -.072)):
         k = round(delay*sr)
         out[k:] += room*gain*raw[:-k]
+    if mic_phase:
+        if not stack or practice:
+            raise ValueError('mic_phase requires the stack response')
+        # Rotate the complete, tapered response. Allow the all-pass to
+        # ring out instead of windowing away its low-frequency energy.
+        n = round(combo_tail(practice, stack, mic_phase=True)*sr)
+        out = _mic_phase(np.pad(out, (0, n-len(out))), sr)
     out.flags.writeable = False
     return out

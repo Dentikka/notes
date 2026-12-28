@@ -10,12 +10,13 @@ from notes.engine.flatwound import flatwound_load
 
 
 @pytest.mark.parametrize('rate', [8000, 16000, 22050, 24000, 44100, 48000, 96000])
-@pytest.mark.parametrize('model', ['combo', 'practice', 'stack'])
+@pytest.mark.parametrize('model', ['combo', 'practice', 'stack', 'stack_mic'])
 def test_magnitude_phase_and_tail(rate, model):
     c = Cabinet(model=model, room=0.)
     assert build_effect(c.to_spec()) == c
     ctx = RenderContext(rate, 90)
-    ir = combo_ir(rate, .5, 0., practice=model=='practice', stack=model=='stack')
+    ir = combo_ir(rate, .5, 0., practice=model=='practice', stack=model.startswith('stack'),
+                  mic_phase=model=='stack_mic')
     assert len(ir) == ctx.samples(c.tail(ctx))
     assert not ir.flags.writeable and abs(ir.sum()) < .002
     signal = np.zeros((2, rate))
@@ -26,14 +27,28 @@ def test_magnitude_phase_and_tail(rate, model):
     assert not y[1].any() and np.count_nonzero(signal) == 1
     hz = np.arange(80, min(9000, int(.45*rate)))
     actual = abs(np.fft.rfft(y[0]))[hz]
-    expected = response(hz, .5, practice=model=='practice', stack=model=='stack')
+    expected = response(hz, .5, practice=model=='practice', stack=model.startswith('stack'))
     assert np.max(abs(20*np.log10(actual/expected))) < .04
 
 
-@pytest.mark.parametrize('model', ['combo', 'practice', 'stack'])
+@pytest.mark.parametrize('rate', [8000, 44100, 48000, 96000])
+def test_stack_mic_rotates_bass_and_delays_treble(rate):
+    a = combo_ir(rate, .5, 0., stack=True)
+    b = combo_ir(rate, .5, 0., stack=True, mic_phase=True)
+    assert not np.any(b[:round(.00042874*rate)-1])
+    bins = [77, 1000]
+    ratio = np.fft.rfft(b, rate)[bins] / np.fft.rfft(a, rate)[bins]
+    np.testing.assert_allclose(abs(ratio), 1., atol=1e-4)
+    residual = ratio * np.exp(2j*np.pi*np.array(bins)*.00042874)
+    assert residual[0].real < -.99
+    assert .14 < np.angle(residual[1]) < .28
+
+
+@pytest.mark.parametrize('model', ['combo', 'practice', 'stack', 'stack_mic'])
 def test_combo_controls(model):
     air = np.array([180., 3300., 5000., 14000.])
-    dull, flat, bright = (response(air, t, practice=model=='practice', stack=model=='stack') for t in [0., .5, 1.])
+    dull, flat, bright = (response(air, t, practice=model=='practice', stack=model.startswith('stack'))
+                          for t in [0., .5, 1.])
     assert abs(bright[0]-dull[0]) < .02
     assert np.all(bright[1:3] > flat[1:3]) and np.all(flat[1:3] > dull[1:3])
     assert flat[3] < .05
@@ -48,7 +63,7 @@ def test_combo_controls(model):
 
 @pytest.mark.parametrize('key,val', [('tone', True), ('tone', float('nan')), ('tone', 1.1),
                                      ('room', -1.), ('room', float('inf'))])
-@pytest.mark.parametrize('model', ['combo', 'practice', 'stack'])
+@pytest.mark.parametrize('model', ['combo', 'practice', 'stack', 'stack_mic'])
 def test_invalid_combo(key, val, model):
     with pytest.raises(ValueError):
         Cabinet(model=model, **{key: val})
