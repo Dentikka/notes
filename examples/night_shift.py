@@ -94,7 +94,7 @@ def lead():
         linked_stops=os.environ.get("NOTES_SHIFT_LINK") == "1",
     )
     if os.environ.get("NOTES_SHIFT_DUAL") == "1":
-        guitar = SingleCoilGuitar.dual_pick(**controls)
+        guitar = SingleCoilGuitar.dual_pick(pick_softness=float(os.environ.get("NOTES_SHIFT_SOFT", "0")), **controls)
     else:
         guitar = SingleCoilGuitar.flex_pick(wire_response=float(os.environ.get("NOTES_SHIFT_WIRE", "0")), **controls)
     speaker = os.environ.get("NOTES_SHIFT_CAB", "combo")

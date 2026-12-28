@@ -29,6 +29,35 @@ def test_dual_pickup_voice(rate):
         assert not np.array_equal(y, shifted.voice(v, ctx, np.random.default_rng(42)))
 
 
+def test_pick_softness_is_limited_to_picked_dual_notes():
+    base = SingleCoilGuitar.dual_pick(amplified=False)
+    assert "pick_softness" not in base.to_spec()
+    soft = replace(base, pick_softness=1.0)
+    assert build_instrument(soft.to_spec()) == soft
+    with pytest.raises(ValueError, match="pick_softness"):
+        SingleCoilGuitar.flex_pick(pick_softness=1.0)
+    for bad in (-0.1, 1.1, np.nan):
+        with pytest.raises(ValueError, match="pick_softness"):
+            replace(base, pick_softness=bad)
+
+    ctx = RenderContext(24000, 100.0)
+
+    def play(guitar, legato=False):
+        voice = Voice(440.0, 69, 0.6, 0.75, dict(string=1, legato=legato))
+        return guitar.voice(voice, ctx, np.random.default_rng(42))
+
+    np.testing.assert_array_equal(play(base, True), play(soft, True))
+    a, b = play(base), play(soft)
+    assert a.shape == b.shape and np.isfinite(b).all()
+
+    def treble(x, offset):
+        power = abs(np.fft.rfft(x[offset:offset+1200] * np.hanning(1200))) ** 2
+        return power[150:240].sum() / power.sum()
+
+    assert treble(b, 0) < treble(a, 0)
+    assert treble(b, 9600) > treble(a, 9600)
+
+
 def test_dual_geometry_and_loss():
     for wire, key in enumerate(OPEN):
         for fret in (0, 5, 12, 17, 22):

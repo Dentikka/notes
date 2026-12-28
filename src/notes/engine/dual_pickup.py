@@ -74,6 +74,18 @@ def envelope(p, wire, h, r, freq, position=None, pick=None):
     return level, slope, lift, magnet * contact
 
 
+def pick_edge(wire, hz):
+    """Initial and settled partial corrections in dB, high E first.
+
+    Pool the broad pick response across strings. Around 2.3 kHz the
+    strongest excess is on the plain high E and B strings.
+    """
+    mid = np.exp(-0.5 * (np.log2(hz / 2290.0) / 0.19) ** 2)
+    high = np.exp(-0.5 * (np.log2(hz / 3650.0) / 0.47) ** 2)
+    body = (-6.0, -3.0, 0.0, -1.5, -1.5, 0.0)[wire] * mid
+    return body - 3.0 * high, body + 1.5 * high
+
+
 def modes(i, h, ratio, hz, position, pick, touch):
     level, slope, lift, phase = envelope(PARAMETERS, i, h, ratio, hz, position, pick)
     level += 5.5 * touch * np.log2(h)
