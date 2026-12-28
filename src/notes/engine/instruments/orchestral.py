@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 from scipy.signal import lfilter
 
-from notes.engine import bow_texture, key_return, violin_bridge
+from notes.engine import bow_texture, cello_contact, key_return, violin_bridge
 from notes.engine.articulation import _partial_gain_points, _unison_strings, pitch_curve
 from notes.engine.base import Instrument, RenderContext, Voice
 from notes.engine.bow_phrase import (
@@ -773,7 +773,9 @@ class BowedString(Instrument):
         db = bow_levels(dynamics, t, v.dur)
         tilt = bow_sensitivity('bow_tilt', v.params.get('bow_tilt', self.bow_tilt))
         friction = bow_sensitivity('bow_noise_response', v.params.get('bow_noise_response', self.bow_noise_response))
-        shape = db is not None and tilt > 0
+        string_gain = cello_contact.string_gains(v, self.cello_string, t) if isinstance(self, Cello) else None
+        use_tilt = db is not None and tilt > 0
+        shape = use_tilt or string_gain is not None
         if shape:
             original_power = np.zeros(n)
             tilted_power = np.zeros(n)
@@ -894,7 +896,9 @@ class BowedString(Instrument):
             if shape:
                 # Normalize the actual partial amplitudes, including body and
                 # manual gains, without tracking peaks or individual phases.
-                factor = 10.**(np.clip(db*(tilt*np.log2(k)), -18., 18.)/20.)
+                factor = 10.**(np.clip(db*(tilt*np.log2(k)), -18., 18.)/20.) if use_tilt else 1.
+                if string_gain is not None:
+                    factor = factor * string_gain(k)
                 original_power += np.square(amp)
                 tilted_power += np.square(amp*factor)
                 partial *= factor
@@ -1027,6 +1031,10 @@ class Cello(BowedString):
     register_balance (0..1) eases the overlap of the two body resonances
     near A3 by up to 4.5 dB, tracking pitch through a connected phrase.
     Use a lower setting to keep more of the instrument's natural emphasis.
+    cello_string selects C, G, D or A for a note or an entire instrument.
+    Auto selects the highest playable open string. The default 'neutral'
+    retains the original response. Within a slur each note can choose a
+    string using .param(cello_string="D"). Only timbre changes.
     """
 
     program: int | None = 42
@@ -1039,6 +1047,7 @@ class Cello(BowedString):
     bow_onset: float = 0.
     bow_release: float = 0.
     register_balance: float = 0.
+    cello_string: str = "neutral"
 
     def release_time_for(self, params):
         from notes.engine.cello_release import ending
@@ -1052,6 +1061,7 @@ class Cello(BowedString):
         bow_sensitivity('bow_onset', self.bow_onset)
         bow_sensitivity('bow_release', self.bow_release)
         bow_sensitivity('register_balance', self.register_balance)
+        cello_contact.check_string(self.cello_string)
 
     def to_spec(self):
         spec = super().to_spec()
@@ -1063,6 +1073,8 @@ class Cello(BowedString):
             spec.pop('bow_release')
         if not self.register_balance:
             spec.pop('register_balance')
+        if self.cello_string == 'neutral':
+            spec.pop('cello_string')
         return spec
 
     @classmethod
