@@ -45,22 +45,33 @@ PARAMETERS = (
 )
 
 
-def envelope(p, wire, h, r, freq, position=None, pick=None, *, neck_only=False):
+# Site, aperture, floor, tilt, high-frequency compensation and pick geometry.
+# "standard" uses 79 EG-IPT picked notes. The other effective responses use
+# IDMT-SMT-GUITAR dataset1 neck DI, frets 0/4/8/12 (24 notes per instrument).
+# Reduce the upper shelf using the 1.2-5 kHz residual on frets 2/6/10.
+# https://zenodo.org/records/7544110 — Fraunhofer IDMT
+NECK_PROFILES = {
+    "standard": (.2081, .23, .412, -.276, 3.34, PARAMETERS[3], PARAMETERS[4], PARAMETERS[6]),
+    "single": (.24339, .19656, .10249, .89688, 7.35, .17863, 1.01918, .01717),
+    "humbucker": (.20538, .28012, .28619, .45708, 6.0, .16247, .886, .03190),
+}
+
+
+def envelope(p, wire, h, r, freq, position=None, pick=None, *, neck_only=False, neck_profile="standard"):
     """Two finite sensing regions and a pluck that follows part of the fret shift."""
     center, spacing, balance, point, follow, aperture, spread, floor = p[:8]
     if position is not None:
         center = position
-    if pick is not None:
-        point = pick
     near = np.clip((center - spacing / 2) * r, 0.01, 0.96)
     far = np.clip((center + spacing / 2) * r, 0.01, 0.96)
     magnet = (1 - balance) * np.sin(np.pi * h * near) + balance * np.sin(np.pi * h * far)
     if neck_only:
-        # Fit only the picked notes preceding 79 EG-IPT HB-neck changes.
-        # Position refers to the active site when only one pickup is on.
-        site = .2081 if position is None else position
+        site, aperture, floor, tilt, air, point, follow, spread = NECK_PROFILES[neck_profile]
+        if position is not None:
+            site = position
         magnet = np.sin(np.pi * h * np.clip(site * r, .01, .96))
-        aperture, floor = .23, .412
+    if pick is not None:
+        point = pick
     x = h * r
     sensing = (magnet**2 + floor**2) / (1 + (aperture * x) ** 4)
     finger = h * r**follow
@@ -75,7 +86,7 @@ def envelope(p, wire, h, r, freq, position=None, pick=None, *, neck_only=False):
     level += np.asarray(p[20:26])[wire] * np.log2(h)
     if neck_only:
         # Bound extrapolation beyond the harmonics used in the fit.
-        level += 3.34 * np.log2(1. + (np.minimum(hz, 4000.) / 1500.)**2) - .276 * np.log2(h)
+        level += air * np.log2(1. + (np.minimum(hz, 4000.) / 1500.)**2) + tilt * np.log2(h)
     slope = np.maximum(
         2.0, base + np.asarray(p[26:32])[wire] + order * (h - 1) ** 1.35 * r**scale + losses * (hz / 1200.0) ** 1.25
     )
@@ -151,14 +162,14 @@ def pick_edge(wire, hz):
     return body - 3.0 * high, body + 1.5 * high
 
 
-def fret_gains(gain, h, ratio, interval, amount, pick=None):
+def fret_gains(gain, h, ratio, interval, amount, pick=None, *, neck_profile="standard"):
     """Excitation after a left-hand stop, without a second pick stroke.
 
     Reduce the comb of the nominal pick and redistribute partials according
     to the separation of the two stops. Effective weights fitted separately
     on ascending and descending EG-IPT HB-couple transitions (1-3 frets).
     """
-    point, follow, spread = PARAMETERS[3], PARAMETERS[4], PARAMETERS[6]
+    point, follow, spread = NECK_PROFILES[neck_profile][-3:]
 
     def relative(position, width):
         blur = np.exp(-2. * (np.pi * width * h)**2)
@@ -176,8 +187,10 @@ def fret_gains(gain, h, ratio, interval, amount, pick=None):
     return shaped * (np.linalg.norm(gain) / max(np.linalg.norm(shaped), 1.e-12))
 
 
-def modes(i, h, ratio, hz, position, pick, touch, *, neck_only=False):
-    level, slope, lift, phase = envelope(PARAMETERS, i, h, ratio, hz, position, pick, neck_only=neck_only)
+def modes(i, h, ratio, hz, position, pick, touch, *, neck_only=False, neck_profile="standard"):
+    level, slope, lift, phase = envelope(
+        PARAMETERS, i, h, ratio, hz, position, pick, neck_only=neck_only, neck_profile=neck_profile
+    )
     level += 5.5 * touch * np.log2(h)
     # Normalize at the bridge, before the electrical load. Keep the
     # established flex pick drive level for gain staging with pedals.

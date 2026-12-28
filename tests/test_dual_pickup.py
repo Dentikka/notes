@@ -52,15 +52,42 @@ def test_neck_only_switch_and_bounds():
     np.testing.assert_array_equal(y, render_score(Score.from_json(b.to_json())).audio)
 
 
-def test_neck_site_changes_readout_but_not_losses():
+def test_neck_profiles_require_active_neck_and_roundtrip():
+    base = SingleCoilGuitar.dual_pick(neck_only=True, linked_stops=True, fret_response=1., amplified=False)
+    assert "neck_profile" not in base.to_spec()
+    for bad in (False, None, "parallel", ["single"]):
+        with pytest.raises(ValueError, match="neck_profile"):
+            replace(base, neck_profile=bad)
+    part = place([(0, Note(62, .2, .75).param(string=3)),
+                  (.2, Note(59, .25, .68).param(string=3, legato=True))])
+    results = []
+    for name in ("standard", "single", "humbucker"):
+        model = replace(base, neck_profile=name)
+        if name != "standard":
+            with pytest.raises(ValueError, match="neck_only"):
+                replace(model, neck_only=False)
+        s = Song(Track("lead", model)(part), bpm=60, sample_rate=24000, seed=52, loudness=None).compile()
+        y = render_score(s).audio
+        assert np.isfinite(y).all()
+        np.testing.assert_array_equal(y, render_score(Score.from_json(s.to_json())).audio)
+        for earlier in results:
+            assert not np.allclose(earlier[:, :4800], y[:, :4800])
+            assert not np.allclose(earlier[:, 4800:9400], y[:, 4800:9400])
+        results.append(y)
+
+
+@pytest.mark.parametrize("profile", ["standard", "single", "humbucker"])
+def test_neck_site_changes_readout_but_not_losses(profile):
     h = np.arange(1., 57.)
     for i, key in enumerate(OPEN):
         for fret in (0, 9, 17, 22):
             ratio = 2 ** (fret/12)
             args = (i, h, ratio, 440 * 2 ** ((key+fret-69)/12))
             mixed = modes(*args, None, None, 0.)
-            neck = modes(*args, None, None, 0., neck_only=True)
-            shifted = modes(*args, .18, None, 0., neck_only=True)
+            neck = modes(*args, None, None, 0., neck_only=True, neck_profile=profile)
+            shifted = modes(*args, .18, None, 0., neck_only=True, neck_profile=profile)
+            edge = modes(*args, None, .08, 0., neck_only=True, neck_profile=profile)
+            assert not np.allclose(edge[0], neck[0])
             assert np.linalg.norm(neck[0]) == pytest.approx(.48)
             assert not np.allclose(mixed[0], neck[0])
             assert not np.allclose(shifted[0], neck[0])
