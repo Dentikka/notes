@@ -56,8 +56,13 @@ NECK_PROFILES = {
     "humbucker": (.20538, .28012, .28619, .45708, 6.0, .16247, .886, .03190),
 }
 
+# Same parameter order, IDMT-SMT-GUITAR Ibanez bridge humbucker.
+# Estimated on the open strings and frets 4, 8 and 12 only.
+BRIDGE_PROFILE = (.07112, .25958, .24482, .55402, 6.1589, .16127, 1.24197, .02801)
 
-def envelope(p, wire, h, r, freq, position=None, pick=None, *, neck_only=False, neck_profile="standard"):
+
+def envelope(p, wire, h, r, freq, position=None, pick=None, *, neck_only=False, neck_profile="standard",
+             bridge_only=False):
     """Two finite sensing regions and a pluck that follows part of the fret shift."""
     center, spacing, balance, point, follow, aperture, spread, floor = p[:8]
     if position is not None:
@@ -65,8 +70,9 @@ def envelope(p, wire, h, r, freq, position=None, pick=None, *, neck_only=False, 
     near = np.clip((center - spacing / 2) * r, 0.01, 0.96)
     far = np.clip((center + spacing / 2) * r, 0.01, 0.96)
     magnet = (1 - balance) * np.sin(np.pi * h * near) + balance * np.sin(np.pi * h * far)
-    if neck_only:
-        site, aperture, floor, tilt, air, point, follow, spread = NECK_PROFILES[neck_profile]
+    if neck_only or bridge_only:
+        profile = BRIDGE_PROFILE if bridge_only else NECK_PROFILES[neck_profile]
+        site, aperture, floor, tilt, air, point, follow, spread = profile
         if position is not None:
             site = position
         magnet = np.sin(np.pi * h * np.clip(site * r, .01, .96))
@@ -84,7 +90,7 @@ def envelope(p, wire, h, r, freq, position=None, pick=None, *, neck_only=False, 
     level -= high * np.log10(1 + (hz / roll) ** 4)
     level += third * (h == 3) + fourth * (h == 4) + second * (h == 2)
     level += np.asarray(p[20:26])[wire] * np.log2(h)
-    if neck_only:
+    if neck_only or bridge_only:
         # Bound extrapolation beyond the harmonics used in the fit.
         level += air * np.log2(1. + (np.minimum(hz, 4000.) / 1500.)**2) + tilt * np.log2(h)
     slope = np.maximum(
@@ -162,14 +168,14 @@ def pick_edge(wire, hz):
     return body - 3.0 * high, body + 1.5 * high
 
 
-def fret_gains(gain, h, ratio, interval, amount, pick=None, *, neck_profile="standard"):
+def fret_gains(gain, h, ratio, interval, amount, pick=None, *, neck_profile="standard", bridge_only=False):
     """Excitation after a left-hand stop, without a second pick stroke.
 
     Reduce the comb of the nominal pick and redistribute partials according
     to the separation of the two stops. Effective weights fitted separately
     on ascending and descending EG-IPT HB-couple transitions (1-3 frets).
     """
-    point, follow, spread = NECK_PROFILES[neck_profile][-3:]
+    point, follow, spread = (BRIDGE_PROFILE if bridge_only else NECK_PROFILES[neck_profile])[-3:]
 
     def relative(position, width):
         blur = np.exp(-2. * (np.pi * width * h)**2)
@@ -187,13 +193,34 @@ def fret_gains(gain, h, ratio, interval, amount, pick=None, *, neck_profile="sta
     return shaped * (np.linalg.norm(gain) / max(np.linalg.norm(shaped), 1.e-12))
 
 
-def modes(i, h, ratio, hz, position, pick, touch, *, neck_only=False, neck_profile="standard"):
+def bridge_response(wire, h, hz):
+    """Settled level and short-lived excess for the bridge humbucker.
+
+    The bridge signal from the wound strings has a bright pick pulse,
+    but its high partials settle much faster than the plain strings.
+    """
+    band = np.clip((hz - 800.)/1400., 0., 1.)
+    if wire < 2:
+        return -1.5*np.maximum(0., np.log2(h/3.)) + 3.*np.clip((hz-1700.)/1100., 0., 1.), 0.
+    if wire == 2:
+        return -2.5*band, 2.5*band
+    order = np.clip(np.log2(h/3.), 0., 1.75)
+    return -17.*band, np.minimum(11., 6.*band + 4.*order)
+
+
+def modes(i, h, ratio, hz, position, pick, touch, *, neck_only=False, neck_profile="standard", bridge_only=False):
     level, slope, lift, phase = envelope(
-        PARAMETERS, i, h, ratio, hz, position, pick, neck_only=neck_only, neck_profile=neck_profile
+        PARAMETERS, i, h, ratio, hz, position, pick, neck_only=neck_only, neck_profile=neck_profile,
+        bridge_only=bridge_only
     )
     level += 5.5 * touch * np.log2(h)
+    lift = np.clip(lift, -5., 9.)
+    if bridge_only:
+        settled, transient = bridge_response(i, h, hz*h)
+        level += settled
+        lift += transient
     # Normalize at the bridge, before the electrical load. Keep the
     # established flex pick drive level for gain staging with pedals.
     amp = 10.0 ** (level / 20.0)
     gain = -np.copysign(0.48 * amp / np.linalg.norm(amp), phase)
-    return gain, slope, np.clip(lift, -5.0, 9.0), 0.067
+    return gain, slope, lift, 0.067
