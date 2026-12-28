@@ -29,6 +29,47 @@ def test_dual_pickup_voice(rate):
         assert not np.array_equal(y, shifted.voice(v, ctx, np.random.default_rng(42)))
 
 
+@pytest.mark.parametrize("rate", [16000, 44100, 48000])
+def test_bridge_switch_and_legato(rate):
+    base = SingleCoilGuitar.dual_pick(amplified=False, linked_stops=True, fret_response=1.)
+    bridge = replace(base, bridge_only=True)
+    assert "bridge_only" not in base.to_spec()
+    assert build_instrument(bridge.to_spec()) == bridge
+    with pytest.raises(ValueError, match="bridge_only"):
+        replace(bridge, neck_only=True)
+    for bad in (1, 0., None, "bridge"):
+        with pytest.raises(ValueError, match="bridge_only"):
+            replace(base, bridge_only=bad)
+    with pytest.raises(ValueError, match="bridge_only"):
+        SingleCoilGuitar.flex_pick(bridge_only=True)
+    line = place([(0, Note(45, .2, .8).param(string=5)),
+                  (.2, Note(48, .25, .75).param(string=5, legato=True))])
+    a, b = [Song(Track("lead", g)(line), bpm=60., sample_rate=rate, seed=851, loudness=None).compile()
+            for g in (base, bridge)]
+    assert a.events == b.events
+    x, y = [render_score(s).audio for s in (a, b)]
+    assert np.isfinite(y).all()
+    for t in (0., .2):
+        j = round(t*rate)
+        assert not np.allclose(x[:, j:j+1000], y[:, j:j+1000])
+    np.testing.assert_array_equal(y, render_score(Score.from_json(b.to_json())).audio)
+
+
+def test_bridge_keeps_low_modes_and_limits_high_attack():
+    from notes.engine.dual_pickup import bridge_response
+
+    h = np.arange(1., 57.)
+    for wire in (3, 4, 5):
+        settled, transient = bridge_response(wire, h, h*110.)
+        assert settled[0] == transient[0] == 0.
+        assert np.all(settled[h*110. > 2200] < -10.)
+        assert 0. < max(transient) <= 11.
+        for fret in (0, 7, 17, 22):
+            ratio = 2 ** (fret/12)
+            gain, *rest = modes(wire, h, ratio, 110.*ratio, None, None, 0., bridge_only=True)
+            assert np.linalg.norm(gain) == pytest.approx(.48)
+
+
 def test_neck_only_switch_and_bounds():
     base = SingleCoilGuitar.dual_pick(amplified=False, linked_stops=True, fret_response=1.)
     assert "neck_only" not in base.to_spec()

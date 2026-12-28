@@ -168,6 +168,7 @@ class SingleCoilGuitar(Instrument):
     fret_response: float | tuple[float, float] = 0.
     neck_only: bool = False
     neck_profile: str = "standard"
+    bridge_only: bool = False
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -190,6 +191,8 @@ class SingleCoilGuitar(Instrument):
         position directly. Muted voices and the electrical load are unchanged.
         For neck_only=True, neck_profile selects "standard", "single" or
         "humbucker". These are instrument and pick voicings, not coil wiring.
+        bridge_only=True selects a single bridge humbucker on the same
+        free-string path. It cannot be combined with neck_only.
 
         For a direct signal use amplified=False. The integrated layout
         supersedes the optional layout and wire_response of flex_pick.
@@ -264,6 +267,8 @@ class SingleCoilGuitar(Instrument):
             raise ValueError('invalid neck_profile')
         if not self.neck_only and self.neck_profile != 'standard':
             raise ValueError('neck_profile requires neck_only')
+        if type(self.bridge_only) is not bool or (self.bridge_only and (self.neck_only or self.pick_model != 'dual')):
+            raise ValueError('bridge_only requires dual pick_model and neck_only=False')
         response = self.fret_response
         if isinstance(response, (tuple, list)):
             if len(response) != 2:
@@ -357,6 +362,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('neck_only')
         if self.neck_profile == 'standard':
             spec.pop('neck_profile')
+        if not self.bridge_only:
+            spec.pop('bridge_only')
         if not self.wire_response:
             spec.pop('wire_response')
         for key in ('pick_softness', 'pick_focus', 'length_loss', 'wire_dispersion', 'wound_loss', 'b_string_loss'):
@@ -529,7 +536,7 @@ class SingleCoilGuitar(Instrument):
             if self.pick_model == 'dual':
                 gain, slope, lift, tau = dual_pickup.modes(
                     i, h, 1./scale, v.freq, self.pickup_position, pick, touch, neck_only=self.neck_only,
-                    neck_profile=self.neck_profile
+                    neck_profile=self.neck_profile, bridge_only=self.bridge_only
                 )
             elif self.layout is None:
                 gain, slope, lift, tau = model(i, h, 1./scale, v.freq, self.pickup_position, pick, touch)
@@ -558,7 +565,7 @@ class SingleCoilGuitar(Instrument):
                 strength = strength[0 if interval > 0 else 1]
             if strength:
                 gain = dual_pickup.fret_gains(gain, h, 1./scale, interval, strength, pick,
-                                              neck_profile=self.neck_profile)
+                                              neck_profile=self.neck_profile, bridge_only=self.bridge_only)
         edge_time = np.exp(-17.*t)
         lift *= self.attack_colour*(.23 if legato else 1.)
         slow = slope/self.sustain
