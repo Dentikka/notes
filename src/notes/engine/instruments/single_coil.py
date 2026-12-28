@@ -159,6 +159,7 @@ class SingleCoilGuitar(Instrument):
     pick_model: str = 'fixed'
     pick_lead: float = 0.
     layout: PickupLayout | Mapping[str, float] | None = None
+    pick_softness: float = 0.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -178,6 +179,8 @@ class SingleCoilGuitar(Instrument):
 
         For a direct signal use amplified=False. The integrated layout
         supersedes the optional layout and wire_response of flex_pick.
+        Set pick_softness in [0, 1] to soften the initial upper partials
+        and retain their shimmer as the picked string decays.
         """
         options = dict(pick_model='dual', pick_lead=electric_launch.MAX_LEAD, polarization=.12)
         return cls.wide_pick(**{**options, **overrides})
@@ -229,6 +232,9 @@ class SingleCoilGuitar(Instrument):
             raise ValueError('pick_model must be fixed, flex or dual')
         if self.pick_model == 'dual' and self.voicing != 'wide':
             raise ValueError('dual pick_model requires wide voicing')
+        object.__setattr__(self, 'pick_softness', _control('pick_softness', self.pick_softness, 0., 1.))
+        if self.pick_softness and self.pick_model != 'dual':
+            raise ValueError('pick_softness requires dual pick_model')
         object.__setattr__(self, 'pick_lead', _control('pick_lead', self.pick_lead, 0., electric_launch.MAX_LEAD))
         if (self.pick_model == 'flex' or self.pick_lead) and self.voicing not in ('round', 'wide'):
             raise ValueError('flex and pick_lead require round or wide voicing')
@@ -298,6 +304,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('linked_stops')
         if not self.wire_response:
             spec.pop('wire_response')
+        if not self.pick_softness:
+            spec.pop('pick_softness')
         if self.pick_model == 'fixed':
             spec.pop('pick_model')
         if not self.pick_lead:
@@ -487,6 +495,10 @@ class SingleCoilGuitar(Instrument):
         slow = slope/self.sustain
         onset = np.exp(-t/tau)
         flex = self.pick_model == 'flex'
+        softness = self.pick_softness if not legato else 0.
+        if softness:
+            attack_db, held_db = dual_pickup.pick_edge(i, mode*v.freq)
+            contact_decay = np.exp(-t/.13)
         moving_pick = flex or self.pick_model == 'dual'
         if moving_pick:
             twist, rotation, shift = electric_launch.differential(h, i, 1./scale, v.freq, wide)
@@ -546,6 +558,9 @@ class SingleCoilGuitar(Instrument):
                 if self.polarization:
                     wave += other
                 envelope = np.exp((np.log(10.)/20.)*(lift[k]*onset-slow[k]*t))
+                if softness:
+                    change = held_db[k] + (attack_db[k]-held_db[k])*contact_decay
+                    envelope *= np.exp((np.log(10.)/20.)*softness*change)
                 if flex and (k < 15 or self.layout is not None):
                     delta = level[k]-decay[k]*loss_clock+prompt[k]*release
                     envelope *= np.exp((np.log(10.)/20.)*delta)
