@@ -142,6 +142,31 @@ def pick_edge(wire, hz):
     return body - 3.0 * high, body + 1.5 * high
 
 
+def fret_gains(gain, h, ratio, interval, amount, pick=None):
+    """Excitation after a left-hand stop, without a second pick stroke.
+
+    Reduce the comb of the nominal pick and redistribute partials according
+    to the separation of the two stops. Effective weights fitted separately
+    on ascending and descending EG-IPT HB-couple transitions (1-3 frets).
+    """
+    point, follow, spread = PARAMETERS[3], PARAMETERS[4], PARAMETERS[6]
+
+    def relative(position, width):
+        blur = np.exp(-2. * (np.pi * width * h)**2)
+        power = blur * np.sin(np.pi * position * h)**2 + .5 * (1.-blur)
+        return 10. * np.log10(power / power[0])
+
+    scale = ratio**follow
+    comb = relative(min(.96, (point if pick is None else pick)*scale), spread*scale)
+    span = 1. - 2.**(-min(abs(interval), 3.) / 12.)
+    finger = relative(span, .014)
+    a, b = (.64, .51) if interval > 0 else (.86, .24)
+    # Do not extrapolate deep cancellations to unmeasured partials.
+    delta = np.clip(-a*comb - b*finger, -9., 9.) * np.clip((14.-h)/4., 0., 1.)
+    shaped = gain * 10.**(amount * delta / 20.)
+    return shaped * (np.linalg.norm(gain) / max(np.linalg.norm(shaped), 1.e-12))
+
+
 def modes(i, h, ratio, hz, position, pick, touch):
     level, slope, lift, phase = envelope(PARAMETERS, i, h, ratio, hz, position, pick)
     level += 5.5 * touch * np.log2(h)

@@ -165,6 +165,7 @@ class SingleCoilGuitar(Instrument):
     wire_dispersion: float = 0.
     wound_loss: float = 0.
     b_string_loss: float = 0.  # Frequency-dependent losses on the B string.
+    fret_response: float | tuple[float, float] = 0.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -195,6 +196,9 @@ class SingleCoilGuitar(Instrument):
         With length_loss enabled, wound_loss=1 refines overtone decay on
         strings 4-6 without changing the fundamental loss rate.
         b_string_loss=1 adjusts partial losses on string 2 from 60 to 920 ms.
+        With linked_stops=True, fret_response=1 changes the excitation
+        of linked hammer-ons and pull-offs according to the interval.
+        A pair (hammer-on, pull-off) controls the two techniques separately.
         """
         options = dict(pick_model='dual', pick_lead=electric_launch.MAX_LEAD, polarization=.12)
         return cls.wide_pick(**{**options, **overrides})
@@ -246,6 +250,17 @@ class SingleCoilGuitar(Instrument):
             raise ValueError('pick_model must be fixed, flex or dual')
         if self.pick_model == 'dual' and self.voicing != 'wide':
             raise ValueError('dual pick_model requires wide voicing')
+        response = self.fret_response
+        if isinstance(response, (tuple, list)):
+            if len(response) != 2:
+                raise ValueError('fret_response requires two strengths or one shared strength')
+            up, down = (_control('fret_response', x, 0., 1.) for x in response)
+            response = up if up == down else (up, down)
+        else:
+            response = _control('fret_response', response, 0., 1.)
+        if response and (self.pick_model != 'dual' or not self.linked_stops):
+            raise ValueError('fret_response requires dual pick_model and linked_stops')
+        object.__setattr__(self, 'fret_response', response)
         for key in ('pick_softness', 'pick_focus', 'length_loss', 'wire_dispersion', 'wound_loss', 'b_string_loss'):
             value = _control(key, getattr(self, key), 0., 1.)
             if value and self.pick_model != 'dual':
@@ -322,6 +337,8 @@ class SingleCoilGuitar(Instrument):
         spec = super().to_spec()
         if not self.linked_stops:
             spec.pop('linked_stops')
+        if not self.fret_response:
+            spec.pop('fret_response')
         if not self.wire_response:
             spec.pop('wire_response')
         for key in ('pick_softness', 'pick_focus', 'length_loss', 'wire_dispersion', 'wound_loss', 'b_string_loss'):
@@ -513,6 +530,13 @@ class SingleCoilGuitar(Instrument):
             gain = np.copysign(10.**(db/20.), signs)
             gain /= np.linalg.norm(gain)
             edge = _wire_contact(i, v.freq*mode, signs, hardness)*contact*(not legato)
+        if incoming is not None and self.fret_response:
+            interval = v.pitch-incoming.previous_pitch
+            strength = self.fret_response
+            if isinstance(strength, tuple):
+                strength = strength[0 if interval > 0 else 1]
+            if strength:
+                gain = dual_pickup.fret_gains(gain, h, 1./scale, interval, strength, pick)
         edge_time = np.exp(-17.*t)
         lift *= self.attack_colour*(.23 if legato else 1.)
         slow = slope/self.sustain
