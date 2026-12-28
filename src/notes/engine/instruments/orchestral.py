@@ -226,6 +226,7 @@ class Piano(Instrument):
     register_model: str = 'uniform'
     grand_body: float = 0.
     board_bloom: float = 0.
+    stretch_tuning: float = 0.
     sympathetic: float = 0.
     resonance_time: float = 1.
     resonance_diffusion: float = 0.
@@ -242,6 +243,8 @@ class Piano(Instrument):
         shifts energy to longer-lived board modes. string_scale sets the
         inharmonicity law. Per-note hammer_mass_scale and felt_stiffness_scale
         replace the graduated values, as do non-unit constructor values.
+        stretch_tuning (0..1) lowers the bass and raises the treble around
+        A4, including sympathetic strings. Zero keeps equal temperament.
         No tuning offset or sustain pedal is applied automatically.
         """
         from notes.engine.grand import string_scale
@@ -258,6 +261,8 @@ class Piano(Instrument):
             spec.pop('grand_body')
         if not self.board_bloom:
             spec.pop('board_bloom')
+        if not self.stretch_tuning:
+            spec.pop('stretch_tuning')
         if not self.repeat_lift:
             spec.pop('repeat_lift')
         if not self.restrike:
@@ -272,6 +277,11 @@ class Piano(Instrument):
 
     def __post_init__(self) -> None:
         validate_resonance(self)
+        if (isinstance(self.stretch_tuning, bool) or not isinstance(self.stretch_tuning, (int, float))
+                or not 0 <= self.stretch_tuning <= 1):
+            raise ValueError('stretch_tuning must be finite in [0,1]')
+        if self.stretch_tuning and self.model not in ('hammer', 'hammer_damped'):
+            raise ValueError('stretch_tuning requires a hammer piano')
         if self.register_model not in ('uniform', 'scaled', 'grand', 'balanced'):
             raise ValueError('register_model must be uniform, scaled, grand or balanced')
         if self.register_model != 'uniform' and self.model != 'hammer_damped':
@@ -420,6 +430,10 @@ class Piano(Instrument):
         return self._render_key(v, ctx, rng)
 
     def _render_key(self, v: Voice, ctx: RenderContext, rng: np.random.Generator, *, damping=None) -> np.ndarray:
+        if self.stretch_tuning:
+            from notes.engine.grand import tuning_ratio
+
+            v = replace(v, freq=v.freq*tuning_ratio(v.pitch, self.stretch_tuning))
         points = _partial_gain_points(v.params.get('partial_gain_points', self.partial_gain_points))
         strings = _unison_strings(v.params.get('unison_strings', self.unison_strings))
         speeds = _hammer_speed_points(v.params.get('hammer_speed_points', self.hammer_speed_points))

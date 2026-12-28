@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from notes import Note, Piano, Score, Song, Track, VoicedPiano
 from notes.engine import RenderContext, Voice, build_instrument, render_score
-from notes.engine.grand import action, modes, prompt
+from notes.engine.grand import action, modes, prompt, tuning_ratio
 from notes.engine.grand_body import soundboard
 from notes.engine.hammer import struck_string
 
@@ -124,6 +124,30 @@ def test_bloom_sustain_and_prefix():
     extended = body(24000, 1.)
     np.testing.assert_array_equal(extended[:4000], body(4000, 1.))
     assert np.linalg.norm(extended[8400:]) > np.linalg.norm(body(24000, 0.)[8400:])
+
+
+def test_stretch_is_relative_to_a4_and_preserves_old_scores():
+    base = Piano.grand()
+    tuned = replace(base, stretch_tuning=1.)
+    assert 'stretch_tuning' not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    ratios = [tuning_ratio(k, 1.) for k in range(21, 109)]
+    assert np.all(np.diff(ratios) >= 0)
+    assert ratios[0] < 1. == tuning_ratio(69, 1.) < ratios[-1]
+    np.testing.assert_array_equal(wave(base, 69), wave(tuned, 69))
+    for k in (36, 81, 96):
+        assert tuning_ratio(k, .5)**2 == pytest.approx(tuning_ratio(k, 1.))
+        freq = 442.*2**((k-69)/12.)
+        v = Voice(freq, k, .22, .58, {})
+        ctx = RenderContext(24000, 60., a4=442.)
+        expected = replace(v, freq=freq*tuning_ratio(k, 1.))
+        np.testing.assert_array_equal(tuned.voice(v, ctx, np.random.default_rng(42)),
+                                      base.voice(expected, ctx, np.random.default_rng(42)))
+    for bad in (True, -1., 1.5, np.nan, np.inf):
+        with pytest.raises(ValueError, match='stretch_tuning'):
+            replace(base, stretch_tuning=bad)
+    with pytest.raises(ValueError, match='stretch_tuning'):
+        Piano(stretch_tuning=.5)
 
 
 @pytest.mark.parametrize('factory', [Piano, VoicedPiano])
