@@ -44,7 +44,8 @@ class Strike:
             return None
         return state.real * self.amount, state.imag * (self.amount / omega)
 
-    def transfer(self, omega, q, speed, t60, sr, length, stop, detune, strings, damping, prompt_loss, sustain):
+    def transfer(self, omega, q, speed, t60, sr, length, stop, detune, strings, damping, prompt_loss, sustain,
+                 partners=None):
         """Evaluate modes at future attacks, including damper and unison history.
 
         The combined state is velocity + i * angular frequency * displacement.
@@ -74,7 +75,11 @@ class Strike:
         state = speed + 1j * omega * q
         main = state * np.exp(1j * omega * t)
         blend = -np.expm1(-t / 0.06)
-        if strings is None:
+        if partners is not None:
+            share, ratio = partners
+            other = state * np.exp(1j * omega * ratio * t)
+            main += share * blend * (other - main)
+        elif strings is None:
             other = state * np.exp(1j * omega * 2 ** (detune / 1200.0) * t)
             main += 0.23 * blend * (other - main)
         elif strings > 1:

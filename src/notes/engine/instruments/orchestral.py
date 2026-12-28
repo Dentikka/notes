@@ -227,6 +227,7 @@ class Piano(Instrument):
     grand_body: float = 0.
     board_bloom: float = 0.
     stretch_tuning: float = 0.
+    unison_motion: float = 0.
     sympathetic: float = 0.
     resonance_time: float = 1.
     resonance_diffusion: float = 0.
@@ -245,6 +246,8 @@ class Piano(Instrument):
         replace the graduated values, as do non-unit constructor values.
         stretch_tuning (0..1) lowers the bass and raises the treble around
         A4, including sympathetic strings. Zero keeps equal temperament.
+        unison_motion (0..1) varies free-string beating by harmonic order
+        on keys 70 to 88. Explicit unison_strings overrides this control.
         No tuning offset or sustain pedal is applied automatically.
         """
         from notes.engine.grand import string_scale
@@ -263,6 +266,8 @@ class Piano(Instrument):
             spec.pop('board_bloom')
         if not self.stretch_tuning:
             spec.pop('stretch_tuning')
+        if not self.unison_motion:
+            spec.pop('unison_motion')
         if not self.repeat_lift:
             spec.pop('repeat_lift')
         if not self.restrike:
@@ -277,6 +282,10 @@ class Piano(Instrument):
 
     def __post_init__(self) -> None:
         validate_resonance(self)
+        if (isinstance(self.unison_motion, bool) or not isinstance(self.unison_motion, (int, float))
+                or not 0 <= self.unison_motion <= 1
+                or (self.unison_motion and self.register_model not in ('grand', 'balanced'))):
+            raise ValueError('unison_motion requires grand or balanced and a value in [0,1]')
         if (isinstance(self.stretch_tuning, bool) or not isinstance(self.stretch_tuning, (int, float))
                 or not 0 <= self.stretch_tuning <= 1):
             raise ValueError('stretch_tuning must be finite in [0,1]')
@@ -518,6 +527,7 @@ class Piano(Instrument):
                 readout_options['ring_method'] = self.ring_method
             if self.register_model in ('grand', 'balanced'):
                 readout_options['grand_key'] = v.pitch
+                readout_options['unison_motion'] = self.unison_motion
                 readout_options['balanced'] = self.register_model == 'balanced'
             y = struck_string(v.freq, n, ctx.sr, v.vel, brightness=self.brightness,
                               stiffness=stiffness, sustain=self.sustain, detune=self.detune,

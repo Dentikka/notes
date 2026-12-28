@@ -126,6 +126,32 @@ def test_bloom_sustain_and_prefix():
     assert np.linalg.norm(extended[8400:]) > np.linalg.norm(body(24000, 0.)[8400:])
 
 
+@pytest.mark.parametrize("key", [39, 57, 69, 70, 75, 81, 88, 89])
+def test_unison_motion_and_manual_override(key):
+    base = Piano.grand(register_model="balanced", damper_model="graded")
+    assert 'unison_motion' not in base.to_spec()
+    tuned = replace(base, unison_motion=1.)
+    assert build_instrument(tuned.to_spec()) == tuned
+    a = wave(tuned, key, gate=.52, sr=24000)
+    assert np.isfinite(a).all()
+    assert np.array_equal(a, wave(base, key, gate=.52, sr=24000)) == (key <= 69 or key >= 89)
+    np.testing.assert_allclose(a, wave(replace(tuned, ring_method='direct'), key, gate=.52, sr=24000),
+                               atol=2.e-11, rtol=1.e-9)
+    np.testing.assert_array_equal(wave(tuned, key, unison_strings=2), wave(base, key, unison_strings=2))
+
+
+def test_unison_motion_restrike_round_trip():
+    for bad in (True, -1., 1.1, np.nan, np.inf):
+        with pytest.raises(ValueError, match='unison_motion'):
+            Piano.grand(unison_motion=bad)
+    with pytest.raises(ValueError, match='unison_motion'):
+        Piano(unison_motion=1.)
+    piano = Piano.grand(damper_model='graded', unison_motion=.82, restrike=1.)
+    notes = Note(76, .18, .64) | Note(76, .24, .55).shift(.22)
+    score = Song(Track("keys", piano, sustain_pedal=((0., 1.), (.55, 0.)))(notes), sample_rate=16000).compile()
+    np.testing.assert_array_equal(render_score(score).audio, render_score(Score.from_json(score.to_json())).audio)
+
+
 def test_stretch_is_relative_to_a4_and_preserves_old_scores():
     base = Piano.grand()
     tuned = replace(base, stretch_tuning=1.)

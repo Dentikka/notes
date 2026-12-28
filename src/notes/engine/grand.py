@@ -27,6 +27,28 @@ def tuning_ratio(key, amount):
     return 2.**(amount*cents/1200.)
 
 
+def unison_response(key, harmonics, detune, amount):
+    """Relative weight and angular frequency ratio of the free partner.
+
+    Smooth trends from sustained Salamander partials, not measured phases.
+    Keep the default at the ends of the observed register and above H10.
+    """
+    if not 69. < key < 89.:
+        return None
+    amount *= min(1., (key - 69.) / 3.)
+    region = (63., 78., 89.)
+    orders = (1., 2., 4., 7., 10.)
+
+    def surface(middle, high, default):
+        anchors = [np.interp(key, region, (a, b, default))
+                   for a, b in zip(middle, high, strict=True)]
+        return default + amount * (np.interp(harmonics, orders, [*anchors, default]) - default)
+
+    share = surface((.38, .34, .18, .18), (.30, .37, .33, .21), .23)
+    span = surface((1.14, 1.34, 2., 2.1), (.9, .92, .95, 1.12), 1.)
+    return share, np.exp2(detune * span / 1200.)
+
+
 def string_scale():
     return tuple((int(k),float(b),0.,1.) for k,b in zip(KEYS,STIFFNESS,strict=True))
 

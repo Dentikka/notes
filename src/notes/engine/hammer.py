@@ -10,7 +10,7 @@ from scipy.signal import resample_poly
 
 from notes.engine.articulation import _partial_gain_points, _unison_strings
 from notes.engine.grand import modes as grand_modes
-from notes.engine.grand import prompt
+from notes.engine.grand import prompt, unison_response
 
 
 def _radiation_loss_scale(value: object) -> float:
@@ -60,7 +60,7 @@ def _damp(readout, number, first, damping):
 
 
 def _block_ring(output, sr, start, release, modes, detune, strings, controls, prompt_loss=None, sustain=8.,
-                damping=None, first=0):
+                damping=None, first=0, partners=None):
     """Accumulate free, damped unisons after the unchanged contact head."""
     n = len(output)
     if not n:
@@ -74,7 +74,11 @@ def _block_ring(output, sr, start, release, modes, detune, strings, controls, pr
     for number, w, qi, vi, b, decay, lift in modes:
         state = complex(vi, w*qi)
         main = _block_mode(n, sr, start, w, state, decay)
-        if strings is None:
+        if partners is not None:
+            share, ratio = (p[number-1] for p in partners)
+            partner = _block_mode(n, sr, start, w*ratio, state, decay)
+            main += share * (1.-onset) * (partner-main)
+        elif strings is None:
             partner = _block_mode(n, sr, start, w*2**(detune/1200.), state, decay)
             main = main*(1.-blend)+partner*blend
         elif strings > 1:
@@ -137,6 +141,7 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
                   ring_method: str = 'direct',
                   grand_key: float | None = None,
                   balanced: bool = False,
+                  unison_motion: float = 0.,
                   _damping: tuple[int, np.ndarray, np.ndarray] | None = None,
                   _strike=None,
                   _modal_state: dict | None = None,
@@ -197,6 +202,9 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
     points = _partial_gain_points(partial_gain_points)
     controls = np.asarray(points) if points else None
     strings = _unison_strings(unison_strings)
+    if (isinstance(unison_motion, bool) or not isinstance(unison_motion, (int, float))
+            or not 0 <= unison_motion <= 1 or (unison_motion and grand_key is None)):
+        raise ValueError('unison_motion needs a grand key and a finite value in [0,1]')
     if strings is not None and (not np.isfinite(detune) or detune < 0):
         raise ValueError('explicit unison detune must be finite and nonnegative')
     if n <= 0:
@@ -216,6 +224,12 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
             and detune >= 1200*np.log2(.45*sr/max(frequencies))):
         raise ValueError('explicit unison frequencies must remain below .45 of the sample rate')
     omega = 2 * np.pi * frequencies
+    partners = None
+    if unison_motion and strings is None:
+        partners = unison_response(grand_key, k, detune, unison_motion)
+        if partners is not None and (not np.all(np.isfinite(partners[1]))
+                                     or np.any(frequencies*partners[1] >= .45*sr)):
+            raise ValueError('unison frequencies must remain below .45 of the sample rate')
     coupling = np.sin(np.pi * k * 0.135)
     bridge = np.sin(np.pi * k * 0.965)
     # The old near-bridge velocity tap boosts overtones relative to the fundamental.
@@ -307,7 +321,7 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
     if _strike is not None and touched:
         length = n if _damping is None else _damping[0]+len(_damping[1])
         _strike.transfer(omega, q, speed, t60, sr, length, stop/rate, detune, strings,
-                         _damping, prompt_loss, sustain)
+                         _damping, prompt_loss, sustain, partners)
     if incident is not None and _audit is not None:
         _audit['combined_energy'] = .5*mass*float(np.sum((speed+old_speed)**2+(omega*(q+old_q))**2))
     # Decimate only the integrated contact. Pad with free ringing to avoid an edge transient.
@@ -356,14 +370,19 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
     if ring_method == 'blocks':
         modes = zip(k.astype(int), omega, q, speed, bridge, t60, onset_lift, strict=True)
         _block_ring(y[count:], sr, count/sr-stop/rate, stop/rate, modes, detune, strings, controls,
-                    prompt_loss, sustain, _damping, count)
+                    prompt_loss, sustain, _damping, count, partners)
         output = y*.11
         return output*compensation if compensation != 1. else output
     times = np.arange(count, n) / sr - stop / rate
     for number, w, qi, vi, b, decay, lift in zip(k.astype(int), omega, q, speed, bridge, t60, onset_lift, strict=True):
         phase = w * times
         primary = vi * np.cos(phase) - w * qi * np.sin(phase)
-        if strings is None:
+        if partners is not None:
+            share, ratio = (p[number-1] for p in partners)
+            partner_phase = w * ratio * times
+            partner = vi * np.cos(partner_phase) - w * qi * np.sin(partner_phase)
+            ringing = primary + share * (1.-np.exp(-times/.06)) * (partner-primary)
+        elif strings is None:
             partner_phase = w * 2 ** (detune / 1200) * times
             partner = vi * np.cos(partner_phase) - w * qi * np.sin(partner_phase)
             # Preserve the original unequal secondary polarization exactly.
