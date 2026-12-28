@@ -7,6 +7,7 @@ to later strikes on the same key. All state belongs to one track render.
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass
 
@@ -109,17 +110,48 @@ def hammer_travel(gap, velocity, reset):
     return float(1. - .76 * reset * soft * (1. - ready))
 
 
-def strikes(events, tempo, sr, amount, preparation=0.0, reset=0.0):
+def repeat_speed(interval, gap, pitch, velocity):
+    """Relative launch speed of a soft, separated repetition.
+
+    The early MAPS RE strokes grow as the interval shortens. Keep the
+    change local to that regime. At short gaps hammer reset takes over.
+    """
+    touch = np.clip((50. - velocity*127.) / 40., 0., 1.)
+    timing = np.interp(interval, (.23, .38, .52, .71, .91), (0., 1., .78, .43, 0.))
+    span = np.interp(pitch, (28., 36., 84., 89.), (0., 1., 1., 0.))
+    timing *= np.interp(gap, (.106, .17), (0., 1.))
+    return float(.20 * touch * timing * span)
+
+
+def _alternating(neighbors, pitch, start, end):
+    """A nearby key played between repeats is a separate finger gesture.
+
+    Allow two-note chords at the boundaries and bass accompaniment.
+    """
+    pad = (end - start) * .2
+    for step in (-2, -1, 1, 2):
+        onsets = neighbors.get(pitch + step, ())
+        i = bisect_left(onsets, start + pad)
+        if i < len(onsets) and onsets[i] <= end - pad:
+            return True
+    return False
+
+
+def strikes(events, tempo, sr, amount, preparation=0.0, reset=0.0, repeat_touch=0.0):
     """Allocate O(notes * modes) state. Never mix keys, tracks or concurrent takes."""
     amount = strength(amount)
     preparation = strength(preparation, "repetition_damping")
     reset = strength(reset, "hammer_reset")
-    if not amount and not preparation and not reset:
+    repeat_touch = strength(repeat_touch, "repeat_touch")
+    if not amount and not preparation and not reset and not repeat_touch:
         return {}
     by_key = defaultdict(list)
     for i, e in enumerate(events):
         if e.vel:
             by_key[e.pitch].append((i, round(tempo.seconds(e.time) * sr)))
+    neighbors = {}
+    if repeat_touch:
+        neighbors = {key: [t for _, t in items] for key, items in by_key.items()}
     plan = {}
     for items in by_key.values():
         if len(items) < 2:
@@ -142,14 +174,17 @@ def strikes(events, tempo, sr, amount, preparation=0.0, reset=0.0):
                     touch = np.clip((events[i].vel * 127.0 - 27.0) / 17.0, 0.0, 1.0)
                     early = preparation * speed * touch * span
             travel = 1.
-            if reset and j and times[j] > times[j - 1]:
+            if (reset or repeat_touch) and j and times[j] > times[j - 1]:
                 previous = events[items[j - 1][0]]
                 gap = (times[j] - round(tempo.seconds(previous.end) * sr)) / sr
                 # The isolated repeated-key measurements cover separated
                 # strokes. Do not penalize ties, overlapping notes or slow
                 # legato repeats. Fade out at the undamped and bass extremes.
                 interval = (times[j] - times[j - 1]) / sr
-                if 0. < gap < .106 and interval < .30:
+                if (repeat_touch and gap > .106
+                        and not _alternating(neighbors, events[i].pitch, times[j-1], times[j])):
+                    travel += repeat_touch * repeat_speed(interval, gap, events[i].pitch, events[i].vel)
+                if reset and 0. < gap < .106 and interval < .30:
                     speed = np.interp(interval, (.21, .30), (1., 0.))
                     span = np.interp(events[i].pitch, (30., 45., 82., 89.), (0., 1., 1., 0.))
                     travel = hammer_travel(gap, events[i].vel, reset * span * speed)
