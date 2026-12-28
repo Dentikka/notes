@@ -32,6 +32,49 @@ def stem(s):
     return _render_track(s, "p")[1]
 
 
+def test_separated_repetition_builds_without_moving_the_beat():
+    model = replace(SOURCE, repeat_touch=1.)
+    assert "repeat_touch" not in SOURCE.to_spec()
+    assert build_instrument(model.to_spec()) == model
+    pair = [(0, Note(62, .2, .14)), (.64, Note(62, .24, .14))]
+    ref, updated = (score(p, pair) for p in (SOURCE, model))
+    assert ref.events == updated.events
+    a, b = stem(ref), stem(updated)
+    onset = round(updated.tempo_map().seconds(pair[1][0])*RATE)
+    np.testing.assert_array_equal(a[:, :onset], b[:, :onset])
+    assert np.linalg.norm(b[:, onset:onset+1400]) > np.linalg.norm(a[:, onset:onset+1400])
+    np.testing.assert_array_equal(b, stem(Score.from_json(updated.to_json())))
+    for note in (Note(62, .24, .14).param(hammer_speed=.9), Note(62, .24, .6), Note(61, .24, .14)):
+        notes = [pair[0], (.64, note)]
+        np.testing.assert_array_equal(stem(score(SOURCE, notes)), stem(score(model, notes)))
+
+
+def test_repeat_touch_respects_reset_ties_and_long_rests():
+    with pytest.raises(ValueError, match="repeat_touch"):
+        Piano.grand(repeat_touch=1.)
+    for bad in (True, np.nan, np.inf, -.01, 1.01):
+        with pytest.raises(ValueError, match="repeat_touch"):
+            replace(SOURCE, repeat_touch=bad)
+    for t, gate in ((0., .1), (.15, .16), (.2, .2), (.18, .13), (1.2, .1)):
+        events = [SimpleNamespace(time=s, end=s+gate, pitch=62, vel=.2) for s in (0., t)]
+        a = strikes(events, CLOCK, RATE, 0., reset=1.)
+        b = strikes(events, CLOCK, RATE, 0., reset=1., repeat_touch=1.)
+        assert b[0].travel == 1. and b[1].travel == a[1].travel
+
+
+def test_repeat_touch_distinguishes_trills_and_lower_accompaniment():
+    def travel(pitch, time, velocity=.2):
+        events = [SimpleNamespace(time=t, end=t+.16, pitch=p, vel=v)
+                  for t, p, v in [(0., 62, .2), (time, pitch, velocity), (.5, 62, .2)]]
+        return strikes(events, CLOCK, RATE, 0., repeat_touch=1.)[2].travel
+
+    for pitch in (60, 61, 63, 64):
+        assert travel(pitch, .25) == 1.
+        assert travel(pitch, .0) > 1.
+        assert travel(pitch, .25, 0.) > 1.
+    assert travel(38, .25) > 1.
+
+
 def test_hammer_reset_changes_only_quiet_same_key_returns():
     model = replace(LIVE, hammer_reset=1.)
     assert "hammer_reset" not in LIVE.to_spec()
