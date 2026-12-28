@@ -22,7 +22,7 @@ LINES = [
 ]
 
 
-def build(mic):
+def build(mic, filter_position=.5):
     events = []
     for i, bar in enumerate(LINES):
         tick = 0
@@ -57,7 +57,7 @@ def build(mic):
         pick_return=0.31,
     )
     fx = (
-        TwoStageDrive.rodent(input_db=-35.0),
+        TwoStageDrive.rodent(input_db=-35.0, filter_position=filter_position),
         Cabinet(model=mic, room=0.0, tone=0.16),
         Filter(cutoff=3850.0),
         Filter(kind="peak", cutoff=2300.0, gain_db=-7.5, q=0.92),
@@ -75,4 +75,4 @@ def build(mic):
     )
 
 
-song = build(os.getenv("NOTES_MIC", "stack_ribbon"))
+song = build(os.getenv("NOTES_MIC", "stack_ribbon"), float(os.getenv("NOTES_RODENT_FILTER", ".5")))
