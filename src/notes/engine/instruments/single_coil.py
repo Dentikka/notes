@@ -100,6 +100,8 @@ class SingleCoilGuitar(Instrument):
     ringing notes. Muted notes can use the separate contact model.
     wide_pick() has two sensing regions. For these two profiles,
     harmonic_motion controls relative phase and stiffness correction.
+    wire_response (0..1) adjusts the flex pick's treble loss and the
+    initial tension rise for each string and speaking length.
     nickel_neck() has separate excitation and loss curves for ringing
     and hand-stopped strings at the neck. For a muted note palm_close
     gives the time in seconds until the palm closes on the string.
@@ -131,6 +133,7 @@ class SingleCoilGuitar(Instrument):
     response: CoilResponse | Mapping[str, float] | None = None
     polarization: float = .19
     pitch_attack: float = 5.
+    wire_response: float = 0.
     pick_noise: float = .38
     release: float = .06
     level: float = .30
@@ -202,6 +205,9 @@ class SingleCoilGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
+        _control('wire_response', self.wire_response, 0., 1.)
+        if self.wire_response and self.pick_model != 'flex':
+            raise ValueError('wire_response requires flex_pick')
         if self.pick_model not in ('fixed', 'flex'):
             raise ValueError('pick_model must be fixed or flex')
         object.__setattr__(self, 'pick_lead', _control('pick_lead', self.pick_lead, 0., electric_launch.MAX_LEAD))
@@ -269,6 +275,8 @@ class SingleCoilGuitar(Instrument):
 
     def to_spec(self):
         spec = super().to_spec()
+        if not self.wire_response:
+            spec.pop('wire_response')
         if self.pick_model == 'fixed':
             spec.pop('pick_model')
         if not self.pick_lead:
@@ -394,7 +402,13 @@ class SingleCoilGuitar(Instrument):
         if curve is None:
             curve = np.zeros(n)
         if not legato:
-            curve += (.01*self.pitch_attack*v.vel)*np.exp(-t/.075)
+            stretch = 1.
+            if self.wire_response:
+                # The same displacement stretches a shorter speaking length more.
+                base = (.31, .19, .29, .20, .17, .42) if self.voicing == 'wide' else (.27, .49, .59, .24, .33, .30)
+                target = min(1.7, base[i] * (.68 + .32/scale**2))
+                stretch += self.wire_response * (target - 1.)
+            curve += (.01*self.pitch_attack*v.vel)*stretch*np.exp(-t/.075)
         ratio = np.exp2(curve/12.)
         if not np.isfinite(ratio).all() or np.any(ratio <= 0):
             raise ValueError('invalid pitch curve')
@@ -463,6 +477,9 @@ class SingleCoilGuitar(Instrument):
             decay = np.maximum(decay, -.7*slope)
             release = np.exp(-t/.065)*self.attack_colour*(.23 if legato else 1.)
             movement = -np.expm1(-t/.084)
+            if self.wire_response:
+                start_db, late_db = electric_launch.treble(i, mode*v.freq, wide)
+                settle = -np.expm1(-t/(.16*self.sustain))
         y = np.zeros(n)
         for k, m in enumerate(mode):
             freq = v.freq*m
@@ -486,6 +503,9 @@ class SingleCoilGuitar(Instrument):
                 if flex and (k < 15 or self.layout is not None):
                     delta = level[k]-decay[k]*loss_clock+prompt[k]*release
                     envelope *= np.exp((np.log(10.)/20.)*delta)
+                if self.wire_response and (start_db[k] or late_db[k]):
+                    change = start_db[k] + (late_db[k] - start_db[k])*settle
+                    envelope *= np.exp((np.log(10.)/20.)*self.wire_response*change)
                 y += (gain[k]*envelope+edge[k]*edge_time)*wave*ceiling
             else:
                 # Scale integrated losses, including the fret correction.

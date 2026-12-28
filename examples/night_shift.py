@@ -1,5 +1,6 @@
 """Night Shift. Power trio in five, with a rising answer to the low riff."""
 
+import os
 from fractions import Fraction as Q
 
 from notes import (
@@ -89,7 +90,8 @@ def lead():
             tick += n
         assert tick == 20, (b, tick)
     guitar = SingleCoilGuitar.flex_pick(
-        amplified=False, sympathetic_model="extended", sympathetic=1.48, pick_return=0.31
+        amplified=False, sympathetic_model="extended", sympathetic=1.48, pick_return=0.31,
+        wire_response=float(os.environ.get("NOTES_SHIFT_WIRE", "0")),
     )
     fx = (
         TwoStageDrive.rodent(input_db=-35.0),

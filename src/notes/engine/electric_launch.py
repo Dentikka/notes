@@ -111,3 +111,24 @@ def preparation(n, sr, freq, wire, wide, rng, level):
     pluck += (0.145 if wide else -0.32) * np.exp(t / 0.00136)
     ramp = np.minimum(np.arange(n) / (sr * 0.008), 1.0) * np.minimum(np.arange(n - 1, -1, -1) / (sr * 0.00022), 1.0)
     return pluck * ramp * level
+
+
+def treble(wire, hz, wide):
+    """Early and settled modal changes in dB, indexed high E to low E.
+
+    Smoothed from the even frets of two ToneTwist DI guitars. Above 6 kHz
+    the recorded noise floor limits the usable late response. Only boost
+    existing upper modes, tapering to zero before the 12.5 kHz cutoff.
+    """
+    knots = (1700, 2250, 2750, 3600, 4150, 5100, 6600, 8400, 11500)
+    if wide:
+        edge = (-2., -1., -2., -2., -1., -5.)[wire]
+        air = (1., 5., 5., 6., 6., 8.)[wire]
+        start = (0., .5, edge, edge, .5 * air, air, 9., 9., 0.)
+        late = (0., 0., edge + 3., edge + 3., air, air + 6., 14., 12., 0.)
+    else:
+        edge = (0., 0., -1.6, -1.5, -2.5, -4.)[wire]
+        air = (6., 1., 1., 4., 1., -4.)[wire]
+        start = (0., 0., edge, edge, .5 * air, air, 10., 9., 0.)
+        late = (0., 0., edge, edge, air, air + 2., 12., 11., 0.)
+    return np.interp(hz, knots, start), np.interp(hz, knots, late)
