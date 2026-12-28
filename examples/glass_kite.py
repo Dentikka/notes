@@ -1,5 +1,6 @@
 """Glass Kite. Three-beat folk dance. The two bows pass one tune between them."""
 
+import os
 from fractions import Fraction as Q
 
 from notes import Cello, Fader, Note, Room, Song, SteelGuitar, Track, Violin, cat, place, strum
@@ -115,7 +116,10 @@ def strings():
         release=0.28,
         vibrato_profile=((0.0, 0.07, 0.91), (0.28, 0.92, 1.0), (0.64, 1.04, 1.0), (1.0, 0.51, 0.94)),
     )
-    c = Cello.stopped(vibrato=0.082, pressure=0.49, bow_noise=0.016, bow_noise_lowpass=4200.0)
+    c = Cello.stopped(
+        vibrato=0.082, pressure=0.49, bow_noise=0.016, bow_noise_lowpass=4200.0,
+        bow_onset=float(os.environ.get("NOTES_KITE_ONSET", "0")),
+    )
     return Track("violin", v, gain=-5.85, pan=-0.16, fx=(shape, space))(place(high, length=END)) | Track(
         "cello", c, gain=-5.3, pan=0.15, fx=(shape, space)
     )(place(low, length=END))
