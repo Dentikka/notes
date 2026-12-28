@@ -1,7 +1,7 @@
 """Rate and peak pitch excursion of sustained, monophonic note windows."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy.ndimage import median_filter
@@ -9,6 +9,7 @@ from scipy.signal import butter, fftconvolve, find_peaks, sosfiltfilt
 
 from notes.ears.transcribe import pitch_track
 from notes.engine.base import RenderContext, Voice
+from notes.engine.bow_phrase import bow_response
 from notes.engine.instruments.orchestral import Cello, Violin
 
 
@@ -112,16 +113,50 @@ def fit_vibrato_colour(audio, sr, hz, *, count=12, min_rate=3., baseline=None):
                  if m.relative_db >= -35. and abs(m.correlation) >= .25 else 0. for m in measured)
 
 
-def fit_bowed_note(instrument, audio, sr, pitch, *, velocity=.65, count=12, min_rate=3., seed=784):
+def _bowed_spectrum(reference, baseline, points):
+    """Regularize a local transfer estimate and preserve modeled harmonic power."""
+    if not reference or not baseline:
+        raise ValueError("no reliable vibrato cycles in baseline")
+    target, dry = (np.array([p.relative_db for p in rows]) for rows in (reference, baseline))
+    # Avoid fitting the microphone noise floor or boosting a missing mode.
+    weight = np.interp(np.minimum(target, dry), (-48., -32.), (0., .85))
+    delta = np.clip(weight * (target - dry), -12., 12.)
+    power = 10.**(dry/10.)
+    # Center the correction in dB, respecting the gain bounds on both sides.
+    lo, hi = -12., 12.
+    for _ in range(32):
+        mid = (lo + hi)/2
+        gains = 10.**(np.clip(delta - mid, -12., 12.)/20.)
+        if power @ (gains**2) > power.sum():
+            lo = mid
+        else:
+            hi = mid
+    result = []
+    for t, *old in points or ((0.,),):
+        old.extend([1.] * (len(gains)-len(old)))
+        for i, gain in enumerate(gains):
+            old[i] = min(16., float(gain)*old[i])
+        result.append((t, *old))
+    return tuple(result)
+
+
+def fit_bowed_note(instrument, audio, sr, pitch, *, velocity=.65, count=12, min_rate=3., seed=784,
+                   fit_spectrum=False):
     """Return Note.param arguments from one sustained violin or cello note.
 
     Supply the intended MIDI pitch and dry mono audio. The comparison voice
     uses the instrument's fingering, envelope and vibrato profile. Reuse
     the returned colour at this pitch, overriding depth or rate as needed.
     No waveform, phase or time series is returned.
+
+    With fit_spectrum=True also match the relative partial levels of this
+    pitch. The resulting partial_gain_points include any existing instrument
+    gain curves. Independent bow fluctuations are disabled only for analysis.
     """
     if not isinstance(instrument, (Violin, Cello)):
         raise TypeError("expected Violin or Cello")
+    if type(fit_spectrum) is not bool:
+        raise ValueError("fit_spectrum must be a boolean")
     if type(pitch) is not int or not 0 <= pitch <= 127:
         raise ValueError("expected an integer MIDI pitch")
     if isinstance(velocity, bool) or not isinstance(velocity, (int, float)) or not 0. < velocity <= 1.:
@@ -131,10 +166,44 @@ def fit_bowed_note(instrument, audio, sr, pitch, *, velocity=.65, count=12, min_
     if cycles is None:
         raise ValueError("no reliable vibrato cycles")
     params = dict(vibrato=cycles.depth_cents/100., vibrato_rate=cycles.rate_hz)
-    voice = Voice(hz, pitch, len(audio)/sr, velocity, dict(params, vibrato_colour=0.))
+    controls = dict(params, vibrato_colour=0.)
+    if fit_spectrum:
+        controls["bow_fluctuation"] = 0.
+    voice = Voice(hz, pitch, len(audio)/sr, velocity, controls)
     dry = instrument.voice(voice, RenderContext(sr, 60.), np.random.default_rng(seed))[:len(audio)]
-    params["vibrato_colour"] = fit_vibrato_colour(audio, sr, hz, count=count, min_rate=min_rate, baseline=dry)
+    if fit_spectrum:
+        ref, base = (partial_motion(y, sr, hz, count=count, min_rate=min_rate) for y in (audio, dry))
+        params["partial_gain_points"] = _bowed_spectrum(ref, base, instrument.partial_gain_points)
+        params["vibrato_colour"] = tuple(
+            float(np.clip(.65*m.slope_db - b.slope_db, -4., 4.))
+            if m.relative_db >= -35. and abs(m.correlation) >= .25 else 0.
+            for m, b in zip(ref, base, strict=True))
+    else:
+        params["vibrato_colour"] = fit_vibrato_colour(audio, sr, hz, count=count, min_rate=min_rate, baseline=dry)
     return params
+
+
+def fit_bow_response(instrument, notes, sr, *, count=12, min_rate=3., seed=784):
+    """Fit a replacement bow_response table for slurs and individual notes.
+
+    Each item is (MIDI key, normalized velocity, mono sustain). Existing
+    response rows are replaced. Static and time-varying partial gains are
+    excluded from the calibration voice. The output contains only relative
+    levels, one dB correction per harmonic. Missing high partials use 0 dB.
+    """
+    if not isinstance(instrument, (Violin, Cello)):
+        raise TypeError("expected Violin or Cello")
+    source = replace(instrument, bow_response=(), partial_gain_points=())
+    rows = []
+    for pitch, velocity, audio in notes:
+        params = fit_bowed_note(source, audio, sr, pitch, velocity=velocity, count=count,
+                                min_rate=min_rate, seed=seed, fit_spectrum=True)
+        gains = params["partial_gain_points"][0][1:]
+        db = [float(20.*np.log10(g)) for g in gains]
+        rows.append((pitch, velocity, *db, *([0.] * (count-len(db)))))
+    if not rows:
+        raise ValueError("expected at least one held note")
+    return bow_response(rows)
 
 
 def measure_vibrato_cycles(audio, sr, hz, *, min_rate=3.):
