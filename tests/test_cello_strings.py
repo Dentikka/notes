@@ -26,11 +26,32 @@ def test_select_string_without_changing_written_pitch():
         tone("E")
 
 
+def test_position_colour_only_changes_selected_strings():
+    from dataclasses import replace
+
+    ctx = RenderContext(24000, 90)
+    base = Cello.stopped()
+    assert "position_colour" not in base.to_spec()
+    for bad in (-1., True, np.inf, 1.1):
+        with pytest.raises(ValueError, match="position_colour"):
+            replace(base, position_colour=bad)
+    for wire, key in (("neutral", 60), ("G", 60), ("auto", 67), ("A", 76)):
+        model = replace(base, cello_string=wire, position_colour=1.)
+        assert build_instrument(model.to_spec()) == model
+        note = Voice(440. * 2**((key-69)/12), key, .64, .65, {})
+        x = model.voice(note, ctx, np.random.default_rng(42))
+        y = tone(wire, key)
+        assert np.isfinite(x).all()
+        assert np.array_equal(x, y) == (wire == "neutral" or key >= 76)
+        assert abs(20*np.log10(np.linalg.norm(x)/np.linalg.norm(y))) < .5
+
+
+@pytest.mark.parametrize("amount", [0., 1.])
 @pytest.mark.parametrize("model", [Cello.stopped, Cello.chamber])
-def test_one_bow_changes_string_and_returns_to_default(model):
+def test_one_bow_changes_string_and_returns_to_default(model, amount):
     a = Note(60, 0.5)
     line = cat(a, a.param(cello_string="A").rebow(), a).slur("solo")
-    inst = model(cello_string="D", vibrato=0.093, bow_onset=1.0, bow_release=1.0)
+    inst = model(cello_string="D", vibrato=0.093, bow_onset=1.0, bow_release=1.0, position_colour=amount)
     score = Song(Track("part", inst)(line), bpm=60, seed=71, sample_rate=16000, loudness=None).compile()
     (single,) = bow_phrases(score.events_of("part"), score.tempo_map(), cello_fingerings=True)
     assert single.param("_cello_strings") == (None, "A", "A", None)

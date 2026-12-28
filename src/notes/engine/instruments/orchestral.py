@@ -773,7 +773,9 @@ class BowedString(Instrument):
         db = bow_levels(dynamics, t, v.dur)
         tilt = bow_sensitivity('bow_tilt', v.params.get('bow_tilt', self.bow_tilt))
         friction = bow_sensitivity('bow_noise_response', v.params.get('bow_noise_response', self.bow_noise_response))
-        string_gain = cello_contact.string_gains(v, self.cello_string, t) if isinstance(self, Cello) else None
+        string_gain = None
+        if isinstance(self, Cello):
+            string_gain = cello_contact.string_gains(v, self.cello_string, t, self.position_colour)
         use_tilt = db is not None and tilt > 0
         shape = use_tilt or string_gain is not None
         if shape:
@@ -1035,6 +1037,8 @@ class Cello(BowedString):
     Auto selects the highest playable open string. The default 'neutral'
     retains the original response. Within a slur each note can choose a
     string using .param(cello_string="D"). Only timbre changes.
+    position_colour (0..1) adds a register and stopping-length response
+    for selected strings, including auto. Neutral notes are unaffected.
     """
 
     program: int | None = 42
@@ -1048,6 +1052,7 @@ class Cello(BowedString):
     bow_release: float = 0.
     register_balance: float = 0.
     cello_string: str = "neutral"
+    position_colour: float = 0.
 
     def release_time_for(self, params):
         from notes.engine.cello_release import ending
@@ -1062,6 +1067,7 @@ class Cello(BowedString):
         bow_sensitivity('bow_release', self.bow_release)
         bow_sensitivity('register_balance', self.register_balance)
         cello_contact.check_string(self.cello_string)
+        bow_sensitivity('position_colour', self.position_colour)
 
     def to_spec(self):
         spec = super().to_spec()
@@ -1075,6 +1081,8 @@ class Cello(BowedString):
             spec.pop('register_balance')
         if self.cello_string == 'neutral':
             spec.pop('cello_string')
+        if not self.position_colour:
+            spec.pop('position_colour')
         return spec
 
     @classmethod

@@ -39,7 +39,29 @@ def _wire(name, pitch):
     return index
 
 
-def _wire_gain(index, velocity):
+# Joint fit on Iowa arco scales. The first term follows partial frequency,
+# the second follows the number of octaves stopped above each open string.
+_BRIDGE_HZ = (100., 200., 400., 800., 1200., 1800., 2500., 3500., 5000., 7500.)
+_BRIDGE_DB = (-14.73, -1.40, -2.11, 1.77, .38, 5.56, 6.73, .83, -6.86, -4.94)
+_STOP_DB = (
+    (2.36, -.06, -1.13, -1.47, -2.49),
+    (3.26, 1.01, .25, -1.55, -2.57),
+    (4.13, 3.47, .33, -1.35, -.73),
+    (4.74, 3.66, -.86, -1.24, -.80),
+)
+
+
+def _position_db(index, pitch, h):
+    octaves = np.clip((pitch - _OPEN[index])/12., 0., 2.)
+    hz = 440.*np.exp2((pitch-69.)/12.)*h
+    bridge = np.interp(np.log2(hz), np.log2(_BRIDGE_HZ), _BRIDGE_DB)
+    stopped = octaves*np.interp(h, (1, 2, 4, 8, 16), _STOP_DB[index])
+    # Fade out beyond the register and partial orders covered in the fit.
+    register = np.interp(pitch, (36., 43., 70., 76.), (0., 1., 1., 0.))
+    return register * np.clip((24.-h)/8., 0., 1.) * np.clip(bridge+stopped, -8., 8.)
+
+
+def _wire_gain(index, velocity, pitch, amount):
     if index == 4:
         return np.ones(80)
     # A shared bridge correction, estimated from the same mf notes. Roll
@@ -49,10 +71,14 @@ def _wire_gain(index, velocity):
     strength = np.interp(velocity, (.32, .65, .88), (1., .8, .35))
     common = np.array((-2., -.5, .5, 1.5, 2.25, 2.4, 2.4, 1.))
     curve = common + strength * colour
-    return 10.**(np.interp(np.arange(1, 81), (*_ORDERS, 24), np.r_[curve, 0.])/20.)
+    h = np.arange(1, 81)
+    db = np.interp(h, (*_ORDERS, 24), np.r_[curve, 0.])
+    if amount:
+        db += amount * _position_db(index, pitch, h)
+    return 10.**(db/20.)
 
 
-def string_gains(voice, default, t):
+def string_gains(voice, default, t, amount=0.):
     """Interpolate gain at written string changes, independent of vibrato."""
     choice = voice.params.get("cello_string", default)
     path = voice.params.get("bow_points")
@@ -60,12 +86,12 @@ def string_gains(voice, default, t):
     if names is None and choice == "neutral":
         return None
     if not path:
-        gain = _wire_gain(_wire(choice, voice.pitch), voice.vel)
+        gain = _wire_gain(_wire(choice, voice.pitch), voice.vel, voice.pitch, amount)
         return lambda k: gain[k-1]
     if names is None:
         names = (choice,) * len(path)
     table = np.array([
-        _wire_gain(_wire(default if name is None else name, voice.pitch + p[1]), p[2])
+        _wire_gain(_wire(default if name is None else name, voice.pitch + p[1]), p[2], voice.pitch + p[1], amount)
         for name, p in zip(names, path, strict=True)
     ])
     if np.all(table == table[0]):
