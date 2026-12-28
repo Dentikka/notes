@@ -75,7 +75,19 @@ STACK_PEAKS = (
 )
 
 
-def response(hz, tone, *, practice=False, stack=False):
+# Relative colour of the ribbon and dynamic paths, estimated on 40 paired
+# EG-IPT HB-neck exercises (Fiorini, Brochec, Borg and Pasini, CC BY 4.0).
+# https://zenodo.org/records/15205644. No recorded impulses or phase tables.
+RIBBON_PEAKS = (
+    (76.500, 1.340, 13.276), (238.613, 3.062, -2.592), (412.664, 2.555, 4.541),
+    (635.186, 1.785, 7.192), (742.910, 12., -4.761), (769.734, 9.277, 3.735),
+    (1164.317, 8.083, -9.512), (1392.307, 4.389, -5.231), (1583.314, 12., 5.635),
+    (1701.201, 12., -7.869), (2268.637, 3.191, -4.344), (2430., .677, 7.569),
+    (3395.317, 12., -2.759), (4973.856, 12., 5.687),
+)
+
+
+def response(hz, tone, *, practice=False, stack=False, ribbon=False):
     """Keep centres and bandwidths fixed in Hz across rendering rates."""
     fs = 48000
     if stack:
@@ -90,6 +102,12 @@ def response(hz, tone, *, practice=False, stack=False):
     sections = [np.r_[*biquad('highpass', bass, fs, q_bass)]]
     sections.extend(np.r_[*biquad('lowpass', cut, fs, q)] for q in poles)
     sections.extend(np.r_[*biquad('peak', f, fs, q, g)] for f, q, g in peaks)
+    if ribbon:
+        if not stack or practice:
+            raise ValueError('ribbon requires the stack response')
+        gain -= 5.
+        sections.extend(np.r_[*biquad('peak', f, fs, q, g)] for f, q, g in RIBBON_PEAKS)
+        sections.append(np.r_[*biquad('highshelf', 5050., fs, .7, -.625)])
     sections.append(np.r_[*biquad('highshelf', 2430., fs, .7, 15.*(tone-.5))])
     spectrum = sosfreqz(sections, worN=np.minimum(hz, fs/2), fs=fs)[1]
     return np.maximum(1e-7, 10.**(gain/20.)*abs(spectrum))
@@ -102,7 +120,7 @@ def combo_tail(practice: bool, stack: bool = False, *, mic_phase: bool = False) 
     return .135 if practice or stack else .065
 
 
-def _mic_phase(raw, sr):
+def _mic_phase(raw, sr, *, ribbon=False):
     """Analytic excess phase of the EG-IPT stack, estimated on 79 DI/mic pairs."""
     # Reverse the denominator of a resonant section to preserve its magnitude.
     v = np.tan(np.pi * 77.15 / sr)
@@ -110,7 +128,7 @@ def _mic_phase(raw, sr):
     wave = lfilter(a[::-1], a, raw)
     # Split the path delay into whole samples and a first-order all-pass.
     # Keep the latter near one sample so its pole stays far from the unit circle.
-    lag = .00042874 * sr
+    lag = (.00100674 if ribbon else .00042874) * sr
     whole = round(lag) - 1
     fraction = lag - whole
     k = (1 - fraction)/(1 + fraction)
@@ -120,11 +138,12 @@ def _mic_phase(raw, sr):
 
 @lru_cache(maxsize=12)
 def combo_ir(sr: int, tone: float, room: float, *, practice: bool = False, stack: bool = False,
-             mic_phase: bool = False) -> np.ndarray:
+             mic_phase: bool = False, ribbon: bool = False) -> np.ndarray:
     """Generate the analytic response, optionally including the stack microphone path."""
     size = 1 << (max(4096, round(.4*sr))-1).bit_length()
     f = np.fft.rfftfreq(size, 1./sr)
-    raw = _minimum_phase(response(f, tone, practice=practice, stack=stack))[:round(combo_tail(practice, stack)*sr)]
+    curve = response(f, tone, practice=practice, stack=stack, ribbon=ribbon)
+    raw = _minimum_phase(curve)[:round(combo_tail(practice, stack)*sr)]
     raw[-round(.012*sr):] *= np.linspace(1., 0., round(.012*sr))**2
     out = raw.copy()
     # Optional extra short early reflections. Use room=0 for calibration.
@@ -137,6 +156,6 @@ def combo_ir(sr: int, tone: float, room: float, *, practice: bool = False, stack
         # Rotate the complete, tapered response. Allow the all-pass to
         # ring out instead of windowing away its low-frequency energy.
         n = round(combo_tail(practice, stack, mic_phase=True)*sr)
-        out = _mic_phase(np.pad(out, (0, n-len(out))), sr)
+        out = _mic_phase(np.pad(out, (0, n-len(out))), sr, ribbon=ribbon)
     out.flags.writeable = False
     return out
