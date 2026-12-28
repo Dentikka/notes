@@ -4,10 +4,40 @@ from notes import Cello, Note, Song, Track, Violin
 from notes.ears import fit_bowed_note
 from notes.ears.vibrato import fit_vibrato_colour, measure_vibrato, measure_vibrato_cycles, partial_motion
 from notes.engine import RenderContext, Voice, render_score
-from notes.engine.bow_phrase import bowed_vibrato, finger_phase
+from notes.engine.bow_phrase import bow_fluctuations, bowed_vibrato, finger_phase
 from notes.ir import Score
 
 SR = 22050
+
+
+def test_fluctuation_prefix_bounds_and_rng():
+    rng = np.random.default_rng(42)
+    _, a = bow_fluctuations(np.arange(2*SR)/SR, 24, 1., rng)
+    _, b = bow_fluctuations(np.arange(SR)/SR, 12, 1., rng)
+    assert rng.normal() == np.random.default_rng(42).normal()
+    np.testing.assert_array_equal(np.array(a)[:12, :len(b[0])], b)
+    assert np.max(abs(20*np.log10(a))) < 5.001
+    assert np.std(a[0]) < np.std(a[10])
+
+
+@pytest.mark.parametrize("cls,key", [(Cello.arco, 50), (Violin.concert, 68)])
+def test_residual_bow_motion(cls, key):
+    def play(amount, **params):
+        source = cls(vibrato=.12, vibrato_rate=5., bow_fluctuation=amount)
+        v = Voice(hz, key, 2.4, .65, params)
+        return source.voice(v, RenderContext(SR, 60), np.random.default_rng(17))[:round(2.4*SR)]
+    hz = 440.*2**((key-69)/12)
+    assert "bow_fluctuation" not in cls().to_spec()
+    a, b = play(0.), play(1.)
+    np.testing.assert_array_equal(a, play(1., bow_fluctuation=0.))
+    np.testing.assert_array_equal(b, play(0., bow_fluctuation=1.))
+    spread = [np.median([p.residual_db for p in partial_motion(y, SR, hz)]) for y in (a, b)]
+    assert spread[1] > spread[0]+.3
+    score = Song(Track("lead", cls(bow_fluctuation=.8))(Note(key, .6)), sample_rate=SR).compile()
+    np.testing.assert_array_equal(render_score(score).audio, render_score(Score.from_json(score.to_json())).audio)
+    for bad in (True, np.nan, -.1, 1.01):
+        with pytest.raises(ValueError, match="bow_fluctuation"):
+            cls(bow_fluctuation=bad)
 
 
 @pytest.mark.parametrize("cls,key", [(Cello.arco, 50), (Violin.concert, 68)])

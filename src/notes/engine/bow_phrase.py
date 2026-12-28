@@ -82,6 +82,31 @@ def bowed_vibrato(points, t, duration, depth, rate, delay, *, wander=0., rng=Non
     return amp*np.sin(phase)
 
 
+def bow_fluctuations(t, count, amount, rng):
+    """Residual partial levels in the 3–9 Hz band after pitch-linked colour.
+
+    Use a fixed control clock independent of note length. Shared motion
+    couples nearby partials without imposing one tremolo on the whole bow.
+    """
+    source = np.random.default_rng(stable_seed('bow-fluctuation', rng.bit_generator.state))
+    clock = np.arange(int(np.ceil(t[-1]*125))+2) / 125.
+    # One shared excursion per group plus an independent component.
+    def excursions():
+        rates = source.uniform(3.5, 8.5, 8)
+        phases = source.uniform(-np.pi, np.pi, 8)
+        return .5*np.sin(2*np.pi*clock[:, None]*rates + phases).sum(axis=1)
+
+    gains = []
+    fade = np.minimum(clock/.16, 1.) * amount
+    for k in range(1, count+1):
+        if (k-1) % 4 == 0:
+            shared = excursions()
+        spread = np.interp(k, (1, 2, 4, 7, 12, 24), (.48, .85, 1.24, 1.72, 1.96, 1.35))
+        db = fade * spread * (.4*shared + np.sqrt(.84)*excursions())
+        gains.append(np.exp2(np.clip(db, -5., 5.)/6.0206))
+    return clock, gains
+
+
 def colour_control(value):
     if not isinstance(value, (tuple, list)):
         return bow_sensitivity("vibrato_colour", value)
