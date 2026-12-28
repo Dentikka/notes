@@ -146,6 +146,8 @@ class Piano(Instrument):
     of that key back into the next hammer contact on its track.
     repetition_damping (0..1) shortens the damper lag during a quick return
     to the same key. Physical gate and controller times remain unchanged.
+    hammer_reset (0..1) reduces the launch speed of separated soft repeats
+    with a key-up gap below 106 ms. Explicit hammer_speed takes precedence.
     brightness controls hammer hardness, detune is unison spread in cents.
     model="soundboard" enables hammer-position coloration and two-stage decay;
     model="hammer" integrates a nonlinear felt contact exciting string modes.
@@ -216,6 +218,8 @@ class Piano(Instrument):
     repeat_lift: bool = False
     restrike: float = 0.
     repetition_damping: float = 0.
+    # Reduce hammer speed after very short key-up intervals at soft dynamics.
+    hammer_reset: float = 0.
     key_return: float = 0.
     undamped_from: int | None = None
     ring_method: str = 'direct'
@@ -260,6 +264,8 @@ class Piano(Instrument):
             spec.pop('restrike')
         if not self.repetition_damping:
             spec.pop('repetition_damping')
+        if not self.hammer_reset:
+            spec.pop('hammer_reset')
         if not self.key_return:
             spec.pop('key_return')
         return spec
@@ -289,6 +295,9 @@ class Piano(Instrument):
             raise ValueError('repeat_lift must be boolean')
         object.__setattr__(self, 'key_return', key_return.control(self.key_return))
         object.__setattr__(self, 'restrike', restrike_strength(self.restrike))
+        object.__setattr__(self, 'hammer_reset', restrike_strength(self.hammer_reset, 'hammer_reset'))
+        if self.hammer_reset and self.damper_model != 'graded':
+            raise ValueError('hammer_reset requires graded dampers')
         object.__setattr__(self, 'repetition_damping', restrike_strength(self.repetition_damping, 'repetition_damping'))
         if (self.restrike or self.repetition_damping) and self.damper_model != 'graded':
             raise ValueError('restrike and repetition_damping require graded dampers')
@@ -473,6 +482,12 @@ class Piano(Instrument):
                     readout_options['hammer_speed'] = v.params['hammer_speed']
             elif speeds:
                 readout_options['hammer_speed'] = float(np.interp(v.vel, *np.asarray(speeds).T))
+            travel = 1.
+            if self.hammer_reset and isinstance(v, PianoVoice) and v.strike and 'hammer_speed' not in v.params:
+                travel = v.strike.travel
+                if travel < 1.:
+                    speed = readout_options.get('hammer_speed', .6 + 3.4*v.vel)
+                    readout_options['hammer_speed'] = speed*travel
             if felt != 1:
                 readout_options['felt_stiffness_scale'] = felt
             if oversample != 1:
@@ -498,7 +513,7 @@ class Piano(Instrument):
             if self.grand_body and readout_options.get('hammer_speed') != 0.:
                 from notes.engine.grand_body import soundboard
 
-                y += self.grand_body*soundboard(n, ctx.sr, v.pitch, v.vel, rng, bloom=self.board_bloom)
+                y += self.grand_body*travel*soundboard(n, ctx.sr, v.pitch, v.vel, rng, bloom=self.board_bloom)
             if self.register_model == 'balanced':
                 from notes.engine.grand import build_up
 
