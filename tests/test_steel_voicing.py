@@ -6,13 +6,59 @@ import pytest
 from notes import Note, Song, SteelGuitar, Track, cat
 from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.coil import OPEN
-from notes.engine.steel_voice import voicing
+from notes.engine.steel_voice import body_losses, coupling_clocks, voicing
 from notes.ir import Score
 
 
 def pluck(guitar, key, wire, sr, velocity, **params):
     v = Voice(440.0 * np.exp2((key - 69) / 12.0), key, 0.29, velocity, dict(string=wire, **params))
     return guitar.voice_with_lead(v, RenderContext(sr, 90), np.random.default_rng(413))
+
+
+def test_body_loss_is_local_and_nonnegative():
+    hz = np.array([82., 103.58, 140., 183.43, 207.91, 310., 440.])
+    prompt, slow = body_losses(hz)
+    assert prompt[1] > 60 and prompt[3] > 45 and slow[4] > 4
+    assert prompt[2] < 1 and np.all(prompt[-2:] == 0) and np.all(slow[-2:] == 0)
+    for sustain in (.1, 1., 5.):
+        t = np.arange(6001) / 1000.
+        a, b = coupling_clocks(t, sustain)
+        assert np.all(a[t < .07*sustain] == 0) and np.all(b[t < .07*sustain] == 0)
+        assert np.all(np.diff(a) >= -1.e-12) and np.all(np.diff(b) >= 0)
+        assert np.max(a) <= .4
+
+
+@pytest.mark.parametrize("rate", [16000, 44100, 48000])
+def test_body_coupling_keeps_preparation_attack_and_high_notes(rate):
+    base = SteelGuitar.concert()
+    coupled = replace(base, body_coupling=1.)
+    assert "body_coupling" not in base.to_spec()
+    assert build_instrument(coupled.to_spec()) == coupled
+    for key, wire in ((42, 6), (54, 4), (64, 1)):
+        p, a = pluck(base, key, wire, rate, .63)
+        q, b = pluck(coupled, key, wire, rate, .63)
+        np.testing.assert_array_equal(p, q)
+        np.testing.assert_array_equal(a[:int(.07*rate)], b[:int(.07*rate)])
+        assert np.isfinite(b).all() and len(a) == len(b)
+        assert np.array_equal(a,b) == (key == 64)
+
+
+def test_body_coupling_rejects_bad_settings():
+    with pytest.raises(ValueError, match="body_coupling"):
+        SteelGuitar(body_coupling=1.)
+    for value in (True, -.1, 1.1, np.inf, (1.,), (0., 1., np.nan)):
+        with pytest.raises(ValueError, match="body_coupling"):
+            SteelGuitar.concert(body_coupling=value)
+
+
+def test_body_modes_are_independent():
+    f = np.array([103.58, 183.43, 207.91])
+    modes = [body_losses(f, row) for row in np.eye(3)]
+    np.testing.assert_allclose(np.sum(modes, axis=0), body_losses(f))
+    assert not modes[0][1].any() and not modes[1][1].any() and not modes[2][0].any()
+    model = SteelGuitar.concert(body_coupling=[0., .7, .8])
+    assert build_instrument(model.to_spec()) == model
+    assert SteelGuitar.concert(body_coupling=1.) == SteelGuitar.concert(body_coupling=(1., 1., 1.))
 
 
 def test_identity_and_struck_string_roundtrip():
