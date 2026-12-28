@@ -1,0 +1,112 @@
+"""Directional timbre differences on paired notes or isolated hits."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+import numpy as np
+
+from notes.ears.timbre import _aligned
+
+
+def timbre_signature(audio: np.ndarray, rate: int, *, local: bool = False) -> dict[str, float]:
+    """Gain-invariant dB features of the first half second after onset.
+
+    Use floating-point channels-first signals, resampled to the same rate
+    for both members of a pair, with less than 200 ms of leading silence.
+    References and renders must both contain the entire window.
+    By default, weight spectral fractions by segment energy relative to
+    the strongest segment and floor at -35 dB. Use local=True to inspect
+    quiet tails separately, down to -50 dB within each segment.
+    """
+    x = np.atleast_2d(audio)
+    if not isinstance(rate, (int, np.integer)) or not 22050 <= rate <= 96000:
+        raise ValueError("expected 22050 to 96000 Hz")
+    if x.ndim != 2 or len(x) not in (1, 2) or x.dtype.kind != "f" or not np.isfinite(x).all():
+        raise ValueError("expected finite mono or stereo floating point audio")
+    x = _aligned(x.astype(float), int(rate), 0.5, reference=True)
+    cuts = [0, round(0.08 * rate), round(0.25 * rate), x.shape[1]]
+    levels = {}
+    features = {}
+    edges = [30, 120, 500, 2000, 5000, 9500]
+    for name, a, b in zip(("attack", "body", "tail"), cuts[:-1], cuts[1:], strict=True):
+        seg = x[:, a:b]
+        levels[name] = float(10 * np.log10(max(1.0e-10, np.mean(seg**2))))
+        window = np.hanning(b - a)
+        transform = np.fft.rfft(seg * window, axis=-1)
+        power = np.mean(abs(transform) ** 2, axis=0)
+        indices = np.searchsorted(np.fft.rfftfreq(b - a, 1 / rate), edges)
+        bands = np.diff(np.r_[0.0, np.cumsum(power)][indices])
+        # Stop normalizing up the recording floor below -40 dB relative
+        # to the early peak. Parseval for a one-sided windowed spectrum.
+        floor = 1.0e-4 * (b - a) * np.sum(window**2) / 2
+        relative = np.maximum(1.0e-5, bands / max(floor, bands.sum()))
+        for lo, hi, energy in zip(edges[:-1], edges[1:], relative, strict=True):
+            features[f"{name}/{lo}-{hi}"] = float(10 * np.log10(energy))
+    if not local:
+        peak = max(levels.values())
+        for key in features:
+            features[key] = max(-35., features[key] + (levels[key.partition("/")[0]] - peak))
+    features["attack/body"] = levels["attack"] - levels["body"]
+    features["tail/body"] = levels["tail"] - levels["body"]
+    features["crest"] = float(10 * np.log10(np.max(np.mean(x * x, axis=0)) / np.mean(x * x)))
+    return features
+
+
+@dataclass(frozen=True)
+class TimbreDiagnosis:
+    feature: str | None
+    fit_db: float
+    held_db: float
+    confirmed: int
+    reversed: int
+    inconclusive: int
+
+
+def diagnose_timbre(
+    fit: Mapping[str, tuple[Mapping[str, float], Mapping[str, float]]],
+    held: Mapping[str, tuple[Mapping[str, float], Mapping[str, float]]],
+    *,
+    margin_db: float = 1.0,
+) -> TimbreDiagnosis:
+    """Choose one signed diagnostic on fit pairs and check it unchanged on held pairs.
+
+    Supply (reference, synthetic) signatures. Split by key or recording session
+    before calling. Positive means louder or more prominent in the synthesis.
+    Require at least 75% agreement beyond the margin, then prefer more votes,
+    then larger median difference. This is not a human listening score.
+    """
+    if len(fit) < 3 or not held or set(fit).intersection(held):
+        raise ValueError("need three fitting cases and a disjoint nonempty check set")
+    if not np.isfinite(margin_db) or margin_db <= 0.0:
+        raise ValueError("expected a positive finite dB margin")
+    names = sorted(next(iter(fit.values()))[0])
+    if not names:
+        raise ValueError("missing features")
+
+    def differences(pairs):
+        values = []
+        for ref, syn in pairs.values():
+            if sorted(ref) != names or sorted(syn) != names:
+                raise ValueError("inconsistent features")
+            values.append([float(syn[k]) - float(ref[k]) for k in names])
+        x = np.asarray(values)
+        if not np.isfinite(x).all():
+            raise ValueError("nonfinite difference")
+        return x
+
+    train = differences(fit)
+    test = differences(held)
+    center = np.median(train, axis=0)
+    votes = np.sum(train * np.sign(center) >= margin_db, axis=0)
+    best = max(range(len(names)), key=lambda j: (votes[j], abs(center[j])))
+    if votes[best] < 0.75 * len(fit):
+        return TimbreDiagnosis(None, 0.0, 0.0, 0, 0, len(held))
+    delta = test[:, best] * np.sign(center[best])
+    return TimbreDiagnosis(
+        names[best],
+        float(center[best]),
+        float(np.median(test[:, best])),
+        int(sum(delta >= margin_db)),
+        int(sum(delta <= -margin_db)),
+        int(sum(abs(delta) < margin_db)),
+    )
