@@ -89,11 +89,14 @@ def lead():
             events.append((5 * b + Q(tick, 4), Note(p, gate, volume).param(**voice)))
             tick += n
         assert tick == 20, (b, tick)
-    guitar = SingleCoilGuitar.flex_pick(
+    controls = dict(
         amplified=False, sympathetic_model="extended", sympathetic=1.48, pick_return=0.31,
-        wire_response=float(os.environ.get("NOTES_SHIFT_WIRE", "0")),
         linked_stops=os.environ.get("NOTES_SHIFT_LINK") == "1",
     )
+    if os.environ.get("NOTES_SHIFT_DUAL") == "1":
+        guitar = SingleCoilGuitar.dual_pick(**controls)
+    else:
+        guitar = SingleCoilGuitar.flex_pick(wire_response=float(os.environ.get("NOTES_SHIFT_WIRE", "0")), **controls)
     speaker = os.environ.get("NOTES_SHIFT_CAB", "combo")
     if speaker not in ("combo", "stack", "warm"):
         raise ValueError("NOTES_SHIFT_CAB must be combo, stack or warm")
