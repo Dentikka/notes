@@ -65,3 +65,29 @@ def test_windowed_analysis_of_fast_trills_matches_after_scaling(report):
     for field in ("gap", "level", "colour"):
         assert len(before[field]) == 28
         np.testing.assert_allclose(before[field], after[field], atol=1.0e-10)
+
+
+@pytest.mark.parametrize("size", [14, 28])
+def test_initial_offset_is_local_in_adjacent_differences(report, size):
+    row = case(size)
+    if size == 28:
+        row["both"]["level"] = [5., -4.] * 14
+    expected = report.errors(row, "level") / 14
+    np.testing.assert_allclose(report.errors(row, "adjacent"), expected)
+    groups = report.summarize([row], {"case": {"compromised": True}})
+    assert groups["all"] == groups["first_compromised"]
+    assert "first_reliable" not in groups
+
+
+def test_weak_initial_window_and_next_stroke_exclusion(report):
+    t = 22050
+    levels = np.full(44100, -80.)
+    levels[t + 2600:t + 6000] = -21.
+    missed = report.first_window(levels, t, t + 9000, "RE")
+    assert missed["late"] and missed["weak"] and missed["compromised"]
+    assert missed["peak_minus_anchor_db"] == 59.
+    levels[t + 350:t + 2200] = -42.
+    clear = report.first_window(levels, t, t + 2500, "TR1")
+    assert not clear["compromised"] and clear["peak_minus_anchor_db"] == 0.
+    with pytest.raises(ValueError):
+        report.first_window(levels, 100, t, "RE")
