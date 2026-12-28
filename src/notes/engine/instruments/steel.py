@@ -11,7 +11,7 @@ from notes.engine.dsp import filt
 from notes.engine.hammer import _block_mode
 from notes.engine.instruments.strings import _STANDARD_TUNING, _gate
 from notes.engine.open_strings import validate_sympathetic
-from notes.engine.pick_contact import MAX_LEAD, loading, preparation, release_contact
+from notes.engine.pick_contact import MAX_LEAD, loading, pick_edge, preparation, release_contact
 from notes.engine.registry import register_instrument
 from notes.engine.steel import modes
 from notes.engine.steel_link import LinkedPluck
@@ -25,6 +25,16 @@ def _check(name, x, low, high):
             or not low <= x <= high):
         raise ValueError(f'{name} must be finite in [{low}, {high}]')
     return float(x)
+
+
+def _edge_controls(value, attack, body):
+    pair = value if isinstance(value, (tuple, list)) else (value, value)
+    if len(pair) != 2:
+        raise ValueError('pick_edge needs a strength or a pair (partials, scrape)')
+    amounts = tuple(_check('pick_edge', x, 0., 1.) for x in pair)
+    if any(amounts) and (attack != 'prepared' or body != 'concert'):
+        raise ValueError('pick_edge requires a prepared concert voice')
+    return amounts
 
 
 def _contact(n, sr, velocity, pitch, rng):
@@ -107,6 +117,7 @@ class SteelGuitar(Instrument):
     linked_stops: bool = False
     body_model: str = 'standard'
     body_coupling: float | tuple[float, float, float] = 0.
+    pick_edge: float | tuple[float, float] = 0.
 
     @classmethod
     def concert(cls, **overrides):
@@ -116,6 +127,9 @@ class SteelGuitar(Instrument):
         including upper partials of bass notes. Pass a triple to set the
         104 Hz air, 183 Hz plate and 208 Hz slow losses independently.
         Zero preserves earlier scores.
+        pick_edge (0..1, also per note) balances early upper partials and
+        pick scrape by string and touch. Supply a pair (partials, scrape)
+        for independent amounts. Legato bypasses both adjustments.
         """
         return cls.responsive(**{'body_model': 'concert', **overrides})
 
@@ -128,6 +142,7 @@ class SteelGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
+        object.__setattr__(self, 'pick_edge', _edge_controls(self.pick_edge, self.attack, self.body_model))
         amounts = self.body_coupling
         if not isinstance(amounts, (tuple, list)):
             amounts = (amounts,) * 3
@@ -162,6 +177,8 @@ class SteelGuitar(Instrument):
 
     def to_spec(self):
         spec = super().to_spec()
+        if not any(self.pick_edge):
+            spec.pop('pick_edge')
         if not any(self.body_coupling):
             spec.pop('body_coupling')
         if self.body_model == 'standard':
@@ -222,6 +239,9 @@ class SteelGuitar(Instrument):
                 raise ValueError('attack_cents requires positive tension')
         damping = _check('loss_amount', p.get('loss_amount', self.loss_amount), 0., 1.)
         legato = bool(p.get('legato', False))
+        edge, friction = self.pick_edge
+        if 'pick_edge' in p:
+            edge, friction = _edge_controls(p['pick_edge'], self.attack, self.body_model)
         sr = ctx.sr
         gate = ctx.samples(v.dur)
         incoming = v.incoming if isinstance(v, LinkedPluck) else None
@@ -282,6 +302,12 @@ class SteelGuitar(Instrument):
             prompt_rate, slow_rate = body_losses(freq, self.body_coupling)
             prompt_clock, plate_clock = coupling_clocks(t, self.sustain)
         fast = np.exp(-t/.16)-np.exp(-.055/.16)
+        scrape_db = 0.
+        if (edge or friction) and not legato:
+            boost, scrape = pick_edge(string, v.vel, freq)
+            scrape_db = friction * scrape
+            u = np.clip((t-.05)/.21, 0., 1.)
+            early = edge * (1. - u*u*(3. - 2.*u))
         y = np.zeros(n)
         for k, f in enumerate(freq):
             angle = rng.normal(0., .75)
@@ -312,6 +338,8 @@ class SteelGuitar(Instrument):
                     wave += self.polarization*np.cos(w*delta*clock+cross)*np.exp(-np.log(1000.)/76.*rate[k]*t)
                 wave *= np.clip((.47-f*ratio/sr)/.07, 0., 1.)
             envelope = .055*rate[k]+lift[k]*fast
+            if edge and not legato and boost[k]:
+                envelope += boost[k]*early
             if concert and k < 29:
                 envelope += burst[k]*front+late[k]*tail
             if coupled and f < 310.:
@@ -328,7 +356,7 @@ class SteelGuitar(Instrument):
                 # The number of noise draws at release depends on gate
                 # length. Give the earlier gesture its own random stream.
                 hand = np.random.default_rng(rng.integers(0, 2**63))
-                y += self.contact*release_contact(n, sr, v.vel, v.pitch, rng)
+                y += self.contact*release_contact(n, sr, v.vel, v.pitch, rng, scrape_db=scrape_db)
                 sampled = preparation(v.vel, hand)
                 tension = np.linalg.norm(gain)*self.contact*self.level
                 lead = loading(sr, sampled if length is None else length, v.freq, tension, v.vel, string, hand)

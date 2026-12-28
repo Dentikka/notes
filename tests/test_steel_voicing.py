@@ -15,6 +15,39 @@ def pluck(guitar, key, wire, sr, velocity, **params):
     return guitar.voice_with_lead(v, RenderContext(sr, 90), np.random.default_rng(413))
 
 
+@pytest.mark.parametrize("rate", [16000, 24000, 44100, 48000])
+def test_pick_edge_is_local_to_release(rate):
+    base = SteelGuitar.concert()
+    assert 'pick_edge' not in base.to_spec()
+    edge = replace(base, pick_edge=1.)
+    assert build_instrument(edge.to_spec()) == edge
+    for key, wire in [(43, 6), (50, 5), (53, 4), (59, 3), (62, 2), (69, 1)]:
+        before, x = pluck(base, key, wire, rate, .9)
+        after, y = pluck(edge, key, wire, rate, .9)
+        np.testing.assert_array_equal(before, after)
+        np.testing.assert_array_equal(x, pluck(edge, key, wire, rate, .9, pick_edge=0.)[1])
+        assert np.isfinite(y).all() and np.any(x != y)
+        z = pluck(base, key, wire, rate, .9, pick_edge=(1., 0.))[1]
+        assert np.array_equal(x, z) == (wire <= 3)
+        np.testing.assert_array_equal(x[round(.26*rate):], z[round(.26*rate):])
+        np.testing.assert_array_equal(pluck(base, key, wire, rate, .9, legato=True)[1],
+                                      pluck(edge, key, wire, rate, .9, legato=True)[1])
+
+
+def test_pick_edge_validation_and_ir():
+    with pytest.raises(ValueError, match="pick_edge"):
+        SteelGuitar(pick_edge=1.)
+    for bad in (True, np.nan, -.1, 1.01, (0.,), (.9, False)):
+        with pytest.raises(ValueError, match="pick_edge"):
+            SteelGuitar.concert(pick_edge=bad)
+        with pytest.raises(ValueError, match="pick_edge"):
+            pluck(SteelGuitar.concert(), 50, 5, 24000, .8, pick_edge=bad)
+    inst = SteelGuitar.concert(pick_edge=(.4, .9))
+    line = cat(Note(43, .23), Note(67, .39).param(pick_edge=(.5, 1.)))
+    s = Song(Track('acoustic', inst)(line), bpm=60, sample_rate=24000).compile()
+    np.testing.assert_array_equal(render_score(s).audio, render_score(Score.from_json(s.to_json())).audio)
+
+
 def test_body_loss_is_local_and_nonnegative():
     hz = np.array([82., 103.58, 140., 183.43, 207.91, 310., 440.])
     prompt, slow = body_losses(hz)
