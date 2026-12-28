@@ -1,12 +1,30 @@
 import numpy as np
 import pytest
 from notes import Cello, Note, Song, Track, Violin
+from notes.ears import fit_bowed_note
 from notes.ears.vibrato import fit_vibrato_colour, measure_vibrato, measure_vibrato_cycles, partial_motion
 from notes.engine import RenderContext, Voice, render_score
 from notes.engine.bow_phrase import bowed_vibrato, finger_phase
 from notes.ir import Score
 
 SR = 22050
+
+
+@pytest.mark.parametrize("cls,key", [(Cello.arco, 50), (Violin.concert, 68)])
+def test_automatic_bowed_note_fit_and_replay(cls, key):
+    source = cls(vibrato=.16, vibrato_rate=5.1, vibrato_colour=1.)
+    voice = Voice(440*2**((key-69)/12), key, 2.4, .65, {})
+    audio = source.voice(voice, RenderContext(SR, 60), np.random.default_rng(42))[:round(2.4*SR)]
+    params = fit_bowed_note(source, audio, SR, key)
+    assert params.keys() == {"vibrato", "vibrato_rate", "vibrato_colour"}
+    assert params["vibrato_rate"] == pytest.approx(5.1, abs=.2)
+    assert len(params["vibrato_colour"]) == 12
+    assert params == fit_bowed_note(source, audio, SR, key)
+    note = Note(key, .85, .65).param(**params)
+    score = Song(Track("lead", cls())(note), bpm=60., sample_rate=SR).compile()
+    np.testing.assert_array_equal(render_score(score).audio, render_score(Score.from_json(score.to_json())).audio)
+    with pytest.raises(ValueError, match="cycles"):
+        fit_bowed_note(source, np.zeros_like(audio), SR, key)
 
 
 def test_partial_motion_tracks_a_moving_carrier_and_signed_slopes():
@@ -20,8 +38,25 @@ def test_partial_motion_tracks_a_moving_carrier_and_signed_slopes():
     assert a[2].slope_db == pytest.approx(-1., abs=.15)
     slopes = fit_vibrato_colour(x, SR, 220., count=3)
     assert slopes[1] > 1. and slopes[2] < -.5
+    assert fit_vibrato_colour(x, SR, 220., count=3, baseline=x) == (0., 0., 0.)
+    with pytest.raises(ValueError, match="baseline"):
+        fit_vibrato_colour(x, SR, 220., baseline=np.zeros(2*SR))
     with pytest.raises(ValueError, match='cycles'):
         fit_vibrato_colour(np.zeros(2*SR), SR, 220.)
+
+
+def test_colour_residual_subtracts_the_existing_body_motion():
+    def tone(seconds, shift, slope):
+        t = np.arange(round(seconds*SR))/SR
+        swing = np.sin(2*np.pi*5.2*t+shift)
+        phase = 2*np.pi*np.cumsum(220.*np.exp2(swing/120.))/SR
+        return np.cos(phase)+.42*np.sin(2*phase)*10.**(slope*swing/20.)
+
+    ref = tone(3., .1, 1.8)
+    for existing in (-1.2, 1., 2.8):
+        control = fit_vibrato_colour(ref, SR, 220., count=2, baseline=tone(2.5, 1.6, existing))
+        assert control[1] == pytest.approx(1.8-existing, abs=.2)
+    assert fit_vibrato_colour(ref, SR, 220., count=2, baseline=tone(2.5, .2, -4.))[1] == 4.
 
 
 @pytest.mark.parametrize("cls", [Violin.concert, Cello.arco])
