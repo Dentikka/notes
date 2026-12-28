@@ -15,8 +15,10 @@ from notes.engine.bow_phrase import (
     bow_response,
     bow_sensitivity,
     bowed_vibrato,
+    colour_control,
     response_gains,
     soften_changes,
+    vibrato_colour,
     vibrato_profile,
 )
 from notes.engine.bow_turn import damp_turns, turn_curves
@@ -721,6 +723,10 @@ class BowedString(Instrument):
     changes the sound without a dynamics curve.
     vibrato_wander (0..1, also per note) varies cycle length smoothly
     around the requested rate without changing the depth envelope.
+    vibrato_colour (0..1) lets partial levels follow the finger motion
+    through frequency-dependent body resonances, also per note.
+    A tuple instead gives signed dB slopes per ten cents for H1 onward.
+    Unspecified partials keep their existing motion.
     bow_texture from 0 to 1 adds irregular pressure, intonation and
     partial motion. The controls run continuously across connected notes.
     Optional body_eq is a tuple of (frequency_Hz, Q, gain_dB) peaking filters,
@@ -748,6 +754,7 @@ class BowedString(Instrument):
     vibrato_rate: float = 5.3
     vibrato_profile: tuple[tuple[float, float, float], ...] = ()
     vibrato_wander: float = 0.
+    vibrato_colour: float | tuple[float, ...] = 0.
     level: float = 0.32
     body_eq: tuple[tuple[float, float, float], ...] = ()
     partial_gain_points: tuple[tuple[float, ...], ...] = ()
@@ -760,6 +767,7 @@ class BowedString(Instrument):
         object.__setattr__(self, 'bow_dynamics', bow_dynamics_points(self.bow_dynamics))
         for key in ('bow_tilt', 'bow_noise_response', 'bow_texture', 'vibrato_wander'):
             object.__setattr__(self, key, bow_sensitivity(key, getattr(self, key)))
+        object.__setattr__(self, 'vibrato_colour', colour_control(self.vibrato_colour))
         object.__setattr__(self, 'vibrato_profile', vibrato_profile(self.vibrato_profile))
         for name in ('bow_noise_highpass', 'bow_noise_lowpass'):
             object.__setattr__(self, name, self._noise_corner(name, getattr(self, name)))
@@ -776,6 +784,8 @@ class BowedString(Instrument):
             spec.pop('bow_texture')
         if not self.vibrato_wander:
             spec.pop('vibrato_wander')
+        if not self.vibrato_colour:
+            spec.pop('vibrato_colour')
         return spec
 
     @staticmethod
@@ -836,6 +846,9 @@ class BowedString(Instrument):
         profile = (vibrato_profile(v.params['vibrato_profile']) if 'vibrato_profile' in v.params
                    else self.vibrato_profile)
         wander = bow_sensitivity('vibrato_wander', v.params.get('vibrato_wander', self.vibrato_wander))
+        colour = colour_control(v.params.get('vibrato_colour', self.vibrato_colour))
+        colour_count = len(colour) if isinstance(colour, tuple) else 27
+        motion = None
         if profile or wander:
             depth = float(params.pop('vibrato'))
         curve = pitch_curve(params, n, ctx.sr, rng=rng)
@@ -843,6 +856,9 @@ class BowedString(Instrument):
             motion = bowed_vibrato(profile, t, v.dur, depth, float(params['vibrato_rate']),
                                     float(params.get('vibrato_delay', 0. if profile else .2)), wander=wander, rng=rng)
             curve = motion if curve is None else curve+motion
+        elif colour:
+            motion = pitch_curve({key: params[key] for key in ('vibrato', 'vibrato_rate', 'vibrato_delay')
+                                  if key in params}, n, ctx.sr)
         moving = 'bow_points' in v.params
         turns = v.params.get('_bow_turns', ())
         damping = bow_sensitivity('bow_turn_damping', v.params.get('bow_turn_damping', 0.))
@@ -856,6 +872,13 @@ class BowedString(Instrument):
             offsets, touch = bow_curves(v.params['bow_points'], t)
             curve = offsets if curve is None else curve+offsets
         freq = np.full(n, v.freq) if curve is None else v.freq * 2 ** (curve / 12)
+        coloured = colour and motion is not None and np.any(motion)
+        if coloured:
+            # Keep shifts between notes in the centre trajectory, so
+            # a slide cannot be mistaken for an enormous vibrato.
+            knots = np.unique(np.r_[np.arange(0, n, max(1, ctx.samples(.001))), n-1])
+            centre = freq[knots] * np.exp2(-motion[knots]/12.)
+            finger = motion[knots]
         attack = 0.025 if v.params.get("legato", False) else self.attack
         texture = bow_sensitivity('bow_texture', v.params.get('bow_texture', self.bow_texture))
         chamber = isinstance(self, Cello) and self.cello_model == 'chamber' and n > 0
@@ -895,6 +918,9 @@ class BowedString(Instrument):
             tail = lift(t, t[end], release, final, amount, ring=ending == "ring")
             # Stop adding finger vibrato to the freely ringing tail.
             freq[end:] += amount * (final-freq[end:])
+            if coloured:
+                releasing = knots >= end
+                finger[releasing] += amount * (motion[end]-finger[releasing])
         rows = bow_response(v.params['bow_response']) if 'bow_response' in v.params else self.bow_response
         if rows and n:
             # Interpolate controls at 1 ms intervals, leaving audio phase at full rate.
@@ -930,6 +956,9 @@ class BowedString(Instrument):
                 amp *= np.clip((.47*ctx.sr-hz)/(.04*ctx.sr), 0., 1.)
             if stroke is not None:
                 amp *= np.interp(t, stroke.time, stroke.gain[:, k-1])
+            if coloured and k <= colour_count:
+                change = vibrato_colour(centre, finger, k, colour)
+                amp *= np.interp(t, t[knots], change)
             partial = amp * np.sin(2 * np.pi * k * phase)
             if onset:
                 # The bright slip precedes the stable low-frequency motion.
