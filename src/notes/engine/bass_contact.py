@@ -76,6 +76,23 @@ def impact(mode, frequency, ratio):
     return start, 0.0
 
 
+def palm_loss(t, wire, ratio, amount, primary, partner):
+    """Fundamental loss after a palm-muted strike, as an extra dB envelope.
+
+    The correction follows the stopped length on each string. Fit on 107
+    IDMT-SMT-Bass notes, ordered G to E. Beyond fret 12 hold the last rate.
+    """
+    rates = ((-4.30, 3.51, 10., 5.52), (-5., -1.18, 4.87, 10.),
+             (-1.76, -2.01, 1.13, 6.91), (-.56, -.28, 2.33, 1.95))
+    delta = np.interp(-12.*np.log2(ratio), (0., 5., 8., 12.), rates[wire])
+    # Keep both polarizations decaying even with custom modal lifetimes.
+    slowest = min(primary, partner*60./67.)
+    delta = max(-.5*slowest, amount*delta)
+    elapsed = np.maximum(0., t-.10)
+    elapsed += .07*np.expm1(-elapsed/.07)
+    return np.minimum(18., -delta*elapsed)
+
+
 def palm_limit(t, gain, lift, loss, prompt, excess, relax, prompt_tau):
     """Keep transient energy finite when the palm excites many modes.
 

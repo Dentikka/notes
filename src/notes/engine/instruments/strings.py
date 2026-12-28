@@ -532,6 +532,8 @@ class BassGuitar(Instrument):
     BassGuitar.studio() selects a modal string and delayed fret impacts.
     In Studio, strike_model='travel' launches a pair of wavefronts and
     ties the collision to the string and fret. Legato bypasses the launch.
+    palm_response (0..1) adjusts the late fundamental loss on muted
+    studio notes by string and fret. It leaves the first 100 ms intact.
     The waveguide remains the default. A legacy note always uses it.
     In a track, sympathetic (0..3) excites idle strings via the bridge.
     Use damp_strings=(4, 3) on a note to stop the low E and A as well.
@@ -561,6 +563,7 @@ class BassGuitar(Instrument):
     bass_model: str = 'waveguide'
     bass_profile: tuple[tuple[float, ...], ...] = ()
     strike_model: str = 'fixed'
+    palm_response: float = 0.
 
     @classmethod
     def studio(cls, **overrides):
@@ -589,6 +592,13 @@ class BassGuitar(Instrument):
             raise ValueError('strike_model must be fixed or travel')
         if self.strike_model == 'travel' and self.bass_model != 'studio':
             raise ValueError('strike_model=travel requires the studio bass')
+        if (isinstance(self.palm_response, (bool, np.bool_)) or
+                not isinstance(self.palm_response, (int, float, np.integer, np.floating)) or
+                not 0 <= self.palm_response <= 1):
+            raise ValueError('palm_response must be finite in [0,1]')
+        if self.palm_response and self.bass_model != 'studio':
+            raise ValueError('palm_response requires the studio bass')
+        object.__setattr__(self, 'palm_response', float(self.palm_response))
         object.__setattr__(self, 'bass_profile', validate_profile(self.bass_profile))
         if self.bass_profile and self.bass_model != 'studio':
             raise ValueError('bass_profile requires bass_model=studio')
@@ -616,6 +626,8 @@ class BassGuitar(Instrument):
             spec.pop('bass_profile')
         if self.strike_model == 'fixed':
             spec.pop('strike_model')
+        if not self.palm_response:
+            spec.pop('palm_response')
         if not self.sympathetic:
             spec.pop('sympathetic')
         return spec

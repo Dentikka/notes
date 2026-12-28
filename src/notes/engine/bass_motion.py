@@ -4,7 +4,7 @@ import numpy as np
 
 from notes.engine import bass_response as model
 from notes.engine.bass import OPEN, STYLES
-from notes.engine.bass_contact import CONTACTS, impact, launch, palm_limit
+from notes.engine.bass_contact import CONTACTS, impact, launch, palm_limit, palm_loss
 from notes.engine.dsp import filt
 from notes.engine.hammer import _block_mode
 
@@ -144,6 +144,8 @@ def motion(n, sr, rng, bass, v, mode, ratio, stiffness, pickup, contact, losses,
         exponent = _DB * fast[k] * prompt
         if stroke:
             exponent += _DB * excess[k] * front
+        if k == 0 and mode == "mute" and bass.palm_response:
+            exponent += _DB * palm_loss(t, w, ratio, bass.palm_response, primary[k], partner[k])
         y += wave * np.exp(exponent)
     rise = stroke.rise if stroke else (0.0025, 0.012, 0.003 + 0.001 * w, 0.0015, 0.0025)[m]
     if stroke and mode == "mute":

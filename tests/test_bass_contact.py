@@ -88,6 +88,34 @@ def audit(monkeypatch):
     return runpy.run_path(str(folder / "bass_contact_audit.py"))
 
 
+@pytest.mark.parametrize("base", [FIXED, TRAVEL])
+def test_palm_response_only_affects_held_mutes(base):
+    source = replace(base, palm_response=1.)
+    assert "palm_response" not in base.to_spec()
+    for mode in ("finger", "pick", "thumb", "pop"):
+        np.testing.assert_array_equal(play(base, technique=mode), play(source, technique=mode))
+    for fret in (0, 12):
+        opts = dict(string=2, key=38+fret, time=1.2, rate=24000, technique="mute")
+        x, y = play(base, **opts), play(source, **opts)
+        assert x.shape == y.shape and np.isfinite(y).all()
+        np.testing.assert_allclose(x[:2160], y[:2160], atol=1.e-10)
+        assert (np.linalg.norm(y[18000:27000]) > np.linalg.norm(x[18000:27000])) == (fret == 0)
+        opts["technique"] = "finger"
+        np.testing.assert_array_equal(y, play(source, palm_mute=True, **opts))
+    note = Note(48, .7).param(string=2, technique="mute")
+    score = Song(Track("bass", source)(note), sample_rate=16000, bpm=90).compile()
+    np.testing.assert_array_equal(render_score(score).audio, render_score(Score.from_json(score.to_json())).audio)
+
+
+def test_palm_response_rejects_bad_values_and_non_studio_voices():
+    for value in (True, np.nan, -1., 1.1):
+        with pytest.raises(ValueError, match="palm_response"):
+            replace(TRAVEL, palm_response=value)
+    for make in (BassGuitar, BassGuitar.articulated, BassGuitar.roundwound):
+        with pytest.raises(ValueError, match="studio"):
+            make(palm_response=.5)
+
+
 def test_onset_check_keeps_original_and_requires_a_sustained_attack(audit):
     before = audit["before_attack"]
     x = np.full(60000, 0.01)
