@@ -41,6 +41,42 @@ def test_gap_and_chain(rate, wide):
     np.testing.assert_array_equal(b, stem(Score.from_json(s.to_json())))
 
 
+def test_fret_response_only_changes_linked_notes():
+    base = SingleCoilGuitar.dual_pick(amplified=False, linked_stops=True)
+    model = replace(base, fret_response=1.)
+    assert "fret_response" not in base.to_spec()
+    assert build_instrument(model.to_spec()) == model
+    with pytest.raises(ValueError, match="fret_response"):
+        replace(model, linked_stops=False)
+    with pytest.raises(ValueError, match="fret_response"):
+        replace(LIVE, fret_response=.7)
+    for bad in (-1., True, 1.1, np.nan, (1.,), (.4, np.nan), (0., 0., 1.)):
+        with pytest.raises(ValueError, match="fret_response"):
+            replace(model, fret_response=bad)
+    first = Note(59, .25, .75).param(string=3)
+    for second, active in [(61, True), (57, True), (59, False)]:
+        part = [(0, first), (.25, Note(second, .24, .75).param(string=3, legato=True))]
+        x, y = [stem(score(inst, part)) for inst in (base, model)]
+        np.testing.assert_array_equal(x[:, :5900], y[:, :5900])
+        assert np.isfinite(y).all() and np.array_equal(x, y) != active
+        up = score(replace(model, fret_response=(1., 0.)), part)
+        np.testing.assert_array_equal(stem(Score.from_json(up.to_json())), y if second > 59 else x)
+    picked = [(0, first), (.25, Note(61, .24, .75).param(string=3))]
+    np.testing.assert_array_equal(stem(score(base, picked)), stem(score(model, picked)))
+
+
+def test_fret_gain_preserves_polarity_and_norm():
+    from notes.engine.dual_pickup import fret_gains
+
+    h = np.arange(1., 57.)
+    source = (-1.)**h / h
+    for ratio in (1., 2., 4.):
+        for interval in (-12., -2., 1., 3., 12.):
+            gain = fret_gains(source, h, ratio, interval, 1.)
+            np.testing.assert_array_equal(np.sign(source), np.sign(gain))
+            assert np.linalg.norm(gain) == pytest.approx(np.linalg.norm(source))
+
+
 def test_polarization_transfer():
     ctx = RenderContext(24000, 60.0)
     link = Stop(6000, 180, 0.7)
