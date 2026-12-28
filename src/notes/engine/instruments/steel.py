@@ -118,6 +118,7 @@ class SteelGuitar(Instrument):
     body_model: str = 'standard'
     body_coupling: float | tuple[float, float, float] = 0.
     pick_edge: float | tuple[float, float] = 0.
+    stereo_width: float = 0.
 
     @classmethod
     def concert(cls, **overrides):
@@ -130,6 +131,9 @@ class SteelGuitar(Instrument):
         pick_edge (0..1, also per note) balances early upper partials and
         pick scrape by string and touch. Supply a pair (partials, scrape)
         for independent amounts. Legato bypasses both adjustments.
+        stereo_width adds a short stereo reflection path in the track
+        mixer. 1 is close, 3 is wide, negative values mirror the pair.
+        The direct voice stays mono.
         """
         return cls.responsive(**{'body_model': 'concert', **overrides})
 
@@ -142,6 +146,7 @@ class SteelGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
+        object.__setattr__(self, 'stereo_width', _check('stereo_width', self.stereo_width, -3., 3.))
         object.__setattr__(self, 'pick_edge', _edge_controls(self.pick_edge, self.attack, self.body_model))
         amounts = self.body_coupling
         if not isinstance(amounts, (tuple, list)):
@@ -177,6 +182,8 @@ class SteelGuitar(Instrument):
 
     def to_spec(self):
         spec = super().to_spec()
+        if not self.stereo_width:
+            spec.pop('stereo_width')
         if not any(self.pick_edge):
             spec.pop('pick_edge')
         if not any(self.body_coupling):
