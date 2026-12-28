@@ -114,7 +114,7 @@ def melody():
                 pos += n
         assert pos == 16, (i, pos)
     fx = amp(True) + (Delay(time=0.75, mix=0.105, feedback=0.21, tone=2050.0), Room(size=0.57, decay=1.21, mix=0.12))
-    return Track("lead", electric(), gain=4.8, pan=0.115, fx=fx)(place(events, length=END))
+    return Track("lead", electric(), gain=7.6, pan=0.115, fx=fx)(place(events, length=END))
 
 
 def band():
@@ -205,10 +205,10 @@ def band():
                 add(t, "ride", 0.54 if t % 4 == 0 else 0.34, ride_position=0.64)
             else:
                 add(t, "hat", 0.45 if t % 4 == 0 else 0.3, hat_openness=0.33 if t == 14 else 0.14)
-    part = Track("riff", electric(), gain=-0.65, pan=-0.31, fx=amp(False) + (Room(decay=0.72, mix=0.08),))(
+    part = Track("riff", electric(), gain=1.1, pan=-0.31, fx=amp(False) + (Room(decay=0.72, mix=0.08),))(
         place(riff, length=END)
     )
-    part |= Track("bass", BassGuitar.studio(strike_model="travel"), gain=-3.1)(place(bass, length=END))
+    part |= Track("bass", BassGuitar.studio(strike_model="travel"), gain=-3.9)(place(bass, length=END))
     part |= Track(
         "kit",
         RockKit.acoustic(
