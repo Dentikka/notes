@@ -3,7 +3,7 @@
 import os
 from fractions import Fraction as Q
 
-from notes import Cello, Note, Piano, Room, Song, Track, cat, place
+from notes import Cello, Fader, Note, Piano, Room, Song, Track, cat, place
 
 # Bass, inner fifth or sixth, then the melody in eighths.
 CHART = [
@@ -51,9 +51,10 @@ def piano():
         repetition_damping=1.0,
         hammer_reset=0.5,
     )
-    return Track("piano", inst, gain=11.0, pan=0.12, sustain_pedal=pedal, fx=(Room(size=0.54, decay=1.3, mix=0.135),))(
-        place(part, length=36)
-    )
+    contour = Fader(points=[(0, 3.2), (9, 2.8), (12, 0.0), (23, 0.0), (25, -0.9), (30, 0.5), (35.9, 2.0)])
+    return Track(
+        "piano", inst, gain=11.0, pan=0.12, sustain_pedal=pedal, fx=(contour, Room(size=0.54, decay=1.3, mix=0.135))
+    )(place(part, length=36))
 
 
 def cello():
@@ -78,7 +79,10 @@ def cello():
     inst = Cello.stopped(
         vibrato=0.087, pressure=0.49, bow_noise=0.016, bow_noise_lowpass=4200.0, bow_onset=1.0, release=0.18
     )
-    return Track("cello", inst, gain=-5.4, pan=-0.12, fx=(Room(size=0.54, decay=1.3, mix=0.14),))(
+    contour = Fader(
+        points=[(0, 0.0), (14, 0.0), (16, -2.0), (18, 0.0), (25, 0.0), (27, -3.0), (29, -2.0), (30, 0.6), (35.9, 0.0)]
+    )
+    return Track("cello", inst, gain=-17.4, pan=-0.12, fx=(contour, Room(size=0.54, decay=1.3, mix=0.14)))(
         place(phrases, length=36)
     )
 
