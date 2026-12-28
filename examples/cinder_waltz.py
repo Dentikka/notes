@@ -80,8 +80,8 @@ def strings():
         bow_noise_lowpass=4200.0,
     )
     violin = Violin.concert(violin_color=1.0, vibrato=0.11, vibrato_rate=5.38, attack=0.059, release=0.28)
-    return Track("cello", cell, gain=-10.0, pan=0.09, fx=(SPACE,))(place(low, length=END)) | Track(
-        "violin", violin, gain=-6.0, pan=-0.16, fx=(SPACE,)
+    return Track("cello", cell, gain=-7.4, pan=0.09, fx=(SPACE,))(place(low, length=END)) | Track(
+        "violin", violin, gain=-7.6, pan=-0.16, fx=(SPACE,)
     )(place(high, length=END))
 
 
@@ -177,7 +177,7 @@ def solo():
         Delay(time=0.75, mix=0.069, feedback=0.18, tone=2200.0),
         SPACE,
     )
-    return Track("electric", source, gain=4.0, pan=0.075, fx=fx)(place(events, length=END))
+    return Track("electric", source, gain=5.4, pan=0.075, fx=fx)(place(events, length=END))
 
 
 def rhythm():
@@ -208,8 +208,8 @@ def rhythm():
             if (i in (7, 15) and t >= 1.5) or (i in (4, 10) and t == 0):
                 continue
             strike(t, "ride" if i >= 10 else "hat", 0.46 if t == 0 else 0.29 if t % 1 else 0.37)
-    return Track("bass", BassGuitar.studio(), gain=-3.3)(place(bass, length=END)) | Track(
-        "kit", RockKit.acoustic(), gain=-1.85
+    return Track("bass", BassGuitar.studio(), gain=-4.4)(place(bass, length=END)) | Track(
+        "kit", RockKit.acoustic(), gain=-2.35
     )(place(drums, length=END))
 
 
