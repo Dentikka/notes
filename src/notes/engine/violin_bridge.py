@@ -112,7 +112,24 @@ def envelope(t, gate, attack, release, initial, final):
     return 0.88 * fade * 10.0 ** ((up + down) / 20.0)
 
 
-def bridge(v, default, t, sr, hz, vel, amount, attack, rng, color):
+def _capture(axis, touch, scale):
+    """Friction excess in dB across the bridge bands during the initial slip.
+
+    Derived from TU-Note attacks. Soft bows load the lower bands for
+    longer. The brief broadband contact on firm strokes clears earlier.
+    """
+    times = axis / scale
+    slow = np.interp(touch, DYNAMICS, (.24, .20, .105, .055))
+    low = np.interp(touch, DYNAMICS, (12., 14., 12., 9.))
+    high = np.interp(touch, DYNAMICS, (3., 6., 9., 7.))
+    impulse = np.interp(touch, DYNAMICS, (2., 4., 9., 14.))
+    tilt = np.linspace(low, high, len(BANDS)-1)
+    transition = np.exp(-times / slow)[:, None] * tilt
+    transition += impulse * np.exp(-times[:, None] / .035)
+    return transition * np.clip((.55-times[:, None])/.15, 0., 1.)
+
+
+def bridge(v, default, t, sr, hz, vel, amount, attack, rng, color, *, capture=0.):
     """Evaluate absolute frequency, harmonic order and stop distance every millisecond."""
     i = np.unique(np.r_[np.arange(0, len(t), max(1, round(sr * 0.001))), len(t) - 1])
     axis = t[i]
@@ -143,6 +160,12 @@ def bridge(v, default, t, sr, hz, vel, amount, attack, rng, color):
         friction_db = _interp(key, (65.0, 73.0), (vr.BRIGHT_LOW, vr.BRIGHT_HIGH))
         level[:, 1:] += 0.9 * color * (friction_db + adjustment[:, 1:] - level[:, 1:])
     level[:, 1:] = np.clip(level[:, 1:], -62.0, -23.0)
+    if capture:
+        excess = _capture(axis, velocity[0], onset_scale(v.dur, attack))
+        # A and E engage more cleanly in the Iowa and Good-sounds sets.
+        # Read the starting string once; a later crossing is not a new stroke.
+        strength = wire[0] @ np.array((1., 1., .70, .30))
+        level[:, 1:] = np.minimum(-16., level[:, 1:] + capture*strength*excess)
     h = np.arange(1.0, min(80, int(0.47 * sr / np.min(hz))) + 1)
     f = hz[i, None] * h
     pitch = 69.0 + 12 * np.log2(f / 440.0)
