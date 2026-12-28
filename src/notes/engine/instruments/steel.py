@@ -17,7 +17,7 @@ from notes.engine.steel import modes
 from notes.engine.steel_link import LinkedPluck
 from notes.engine.steel_motion import adjust_losses, finite_pluck, pitch_offset
 from notes.engine.steel_sweep import response as sweep_response
-from notes.engine.steel_voice import voicing
+from notes.engine.steel_voice import body_losses, coupling_clocks, voicing
 
 
 def _check(name, x, low, high):
@@ -106,10 +106,17 @@ class SteelGuitar(Instrument):
     loss_amount: float = 0.
     linked_stops: bool = False
     body_model: str = 'standard'
+    body_coupling: float | tuple[float, float, float] = 0.
 
     @classmethod
     def concert(cls, **overrides):
-        """Responsive steel with register-dependent radiation and late decay."""
+        """Responsive steel with register-dependent radiation and late decay.
+
+        body_coupling (0..1) adds frequency-selective losses below 310 Hz,
+        including upper partials of bass notes. Pass a triple to set the
+        104 Hz air, 183 Hz plate and 208 Hz slow losses independently.
+        Zero preserves earlier scores.
+        """
         return cls.responsive(**{'body_model': 'concert', **overrides})
 
     @classmethod
@@ -121,6 +128,15 @@ class SteelGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
+        amounts = self.body_coupling
+        if not isinstance(amounts, (tuple, list)):
+            amounts = (amounts,) * 3
+        if len(amounts) != 3:
+            raise ValueError('body_coupling needs one strength or three mode strengths')
+        amounts = tuple(_check('body_coupling', x, 0., 1.) for x in amounts)
+        object.__setattr__(self, 'body_coupling', amounts)
+        if any(amounts) and self.body_model != 'concert':
+            raise ValueError('body_coupling requires the concert body')
         if self.body_model not in ('standard', 'concert'):
             raise ValueError('body_model must be standard or concert')
         if not isinstance(self.linked_stops, bool):
@@ -146,6 +162,8 @@ class SteelGuitar(Instrument):
 
     def to_spec(self):
         spec = super().to_spec()
+        if not any(self.body_coupling):
+            spec.pop('body_coupling')
         if self.body_model == 'standard':
             spec.pop('body_model')
         if not self.linked_stops:
@@ -259,6 +277,10 @@ class SteelGuitar(Instrument):
             tail += .04*np.expm1(-tail/.04)
             front = np.exp(-t/.15)-np.exp(-.055/.15)
         gain = np.copysign(10.**(db/20.), comb)
+        coupled = any(self.body_coupling) and v.freq < 310.
+        if coupled:
+            prompt_rate, slow_rate = body_losses(freq, self.body_coupling)
+            prompt_clock, plate_clock = coupling_clocks(t, self.sustain)
         fast = np.exp(-t/.16)-np.exp(-.055/.16)
         y = np.zeros(n)
         for k, f in enumerate(freq):
@@ -292,6 +314,8 @@ class SteelGuitar(Instrument):
             envelope = .055*rate[k]+lift[k]*fast
             if concert and k < 29:
                 envelope += burst[k]*front+late[k]*tail
+            if coupled and f < 310.:
+                envelope -= prompt_rate[k]*prompt_clock + slow_rate[k]*plate_clock
             y += gain[k]*wave*np.exp(np.log(10.)/20.*envelope)
         if legato:
             if incoming is not None:

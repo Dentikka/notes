@@ -5,6 +5,28 @@ import numpy as np
 from notes.engine.steel import TOUCH
 from notes.engine.steel_curves import LEVEL, LOSS, PROMPT, TAIL
 
+
+def body_losses(frequencies, amounts=(1., 1., 1.)):
+    """Extra loss rates in dB/s around the low air and plate resonances.
+
+    Fit to isolated Meta Steel Guitar v1.0.1 plucks. The first two modes
+    drain energy mostly during initial coupling, the third persists.
+    """
+    f = np.asarray(frequencies, dtype=float)
+    air, top, tail = amounts
+    prompt = air * 67.90 / (1. + ((f - 103.58) / 2.)**2) + top * 48.88 / (1. + ((f - 183.43) / 4.83)**2)
+    slow = tail * 4.52 / (1. + ((f - 207.91) / 4.26)**2)
+    # Avoid extrapolating the calibration to the high partials.
+    taper = np.clip((310. - f) / 70., 0., 1.)
+    return prompt * taper, slow * taper
+
+
+def coupling_clocks(t, sustain):
+    """Integrated losses with a smooth start after the initial radiation."""
+    u = np.maximum(0., t / sustain - .07)
+    u += .05 * np.expm1(-u / .05)
+    return -.40 * np.expm1(-u / .40), u
+
 _BRIDGE = (
     80.0,
     96.0,
