@@ -75,6 +75,48 @@ def test_repeat_touch_distinguishes_trills_and_lower_accompaniment():
     assert travel(38, .25) > 1.
 
 
+def test_rapid_touch_is_causal_and_recovers_inside_a_run():
+    def speeds(times, vel=.17, pitch=62, gate=.045):
+        events = [SimpleNamespace(time=t, end=t+gate, pitch=pitch, vel=vel) for t in times]
+        plan = strikes(events, CLOCK, RATE, 0., rapid_touch=1.)
+        return np.array([s.travel for s in plan.values()])
+
+    times = np.arange(12) * .1
+    speed = speeds(times)
+    np.testing.assert_array_equal(speed[:7], speeds(times[:7]))
+    assert np.all(speed[:2] == 1.) and speed.min() > 0.
+    assert speed[2] < .5 and speed[-1] > speed[2]+.2
+    for step in (.08, .09, .10, .11, .12, .13):
+        long_run = speeds(np.arange(36)*step, gate=step/2)
+        assert np.ptp(long_run[-8:]) < .001
+    assert speeds([0., .24, .48], gate=.12)[2] > 1.
+    assert speeds([0., .9, 1.])[2] == 1.
+    assert speeds([0., .03, .13])[2] == 1.
+    for opts in (dict(vel=.65), dict(pitch=96), dict(gate=.11)):
+        assert np.all(speeds(times, **opts) == 1.)
+    trilling = [SimpleNamespace(time=j*.05, end=j*.05+.04, pitch=62+j%2, vel=.16) for j in range(12)]
+    assert all(s.travel == 1. for s in strikes(trilling, CLOCK, RATE, 0., rapid_touch=1.).values())
+
+
+def test_rapid_touch_audio_override_and_bounds():
+    assert "rapid_touch" not in SOURCE.to_spec()
+    with pytest.raises(ValueError, match="rapid_touch"):
+        Piano.grand(rapid_touch=1.)
+    for value in (True, np.nan, -.01, 1.1):
+        with pytest.raises(ValueError, match="rapid_touch"):
+            replace(SOURCE, rapid_touch=value)
+    model = replace(SOURCE, rapid_touch=1.)
+    notes = [(0., Note(65, .05, .2)), (.12, Note(65, .05, .2)), (.24, Note(65, .05, .2))]
+    ref, updated = (score(p, notes) for p in (SOURCE, model))
+    assert ref.events == updated.events
+    a, b = stem(ref), stem(updated)
+    np.testing.assert_array_equal(a[:, :3520], b[:, :3520])
+    assert np.linalg.norm(a[:, 3520:4200]) > np.linalg.norm(b[:, 3520:4200])
+    np.testing.assert_array_equal(b, stem(Score.from_json(updated.to_json())))
+    fixed = [*notes[:2], (.24, Note(65, .05, .2).param(hammer_speed=.9))]
+    np.testing.assert_array_equal(stem(score(SOURCE, fixed)), stem(score(model, fixed)))
+
+
 def test_hammer_reset_changes_only_quiet_same_key_returns():
     model = replace(LIVE, hammer_reset=1.)
     assert "hammer_reset" not in LIVE.to_spec()

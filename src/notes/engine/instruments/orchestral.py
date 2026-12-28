@@ -151,6 +151,8 @@ class Piano(Instrument):
     repeat_touch (0..1) strengthens light repetitions at longer gaps as
     the interval shortens. It skips alternating half- and whole-step
     gestures and leaves timing and the first attack unchanged.
+    rapid_touch (0..1) models the rise and loss of hammer speed in a
+    fast run of at least three soft same-key strokes.
     brightness controls hammer hardness, detune is unison spread in cents.
     model="soundboard" enables hammer-position coloration and two-stage decay;
     model="hammer" integrates a nonlinear felt contact exciting string modes.
@@ -224,6 +226,7 @@ class Piano(Instrument):
     # Reduce hammer speed after very short key-up intervals at soft dynamics.
     hammer_reset: float = 0.
     repeat_touch: float = 0.
+    rapid_touch: float = 0.
     key_return: float = 0.
     undamped_from: int | None = None
     ring_method: str = 'direct'
@@ -298,6 +301,8 @@ class Piano(Instrument):
             spec.pop('hammer_reset')
         if not self.repeat_touch:
             spec.pop('repeat_touch')
+        if not self.rapid_touch:
+            spec.pop('rapid_touch')
         if not self.key_return:
             spec.pop('key_return')
         return spec
@@ -356,6 +361,9 @@ class Piano(Instrument):
         object.__setattr__(self, 'repeat_touch', restrike_strength(self.repeat_touch, 'repeat_touch'))
         if self.repeat_touch and self.damper_model != 'graded':
             raise ValueError('repeat_touch requires graded dampers')
+        object.__setattr__(self, 'rapid_touch', restrike_strength(self.rapid_touch, 'rapid_touch'))
+        if self.rapid_touch and self.damper_model != 'graded':
+            raise ValueError('rapid_touch requires graded dampers')
         object.__setattr__(self, 'repetition_damping', restrike_strength(self.repetition_damping, 'repetition_damping'))
         if (self.restrike or self.repetition_damping) and self.damper_model != 'graded':
             raise ValueError('restrike and repetition_damping require graded dampers')
@@ -545,7 +553,7 @@ class Piano(Instrument):
             elif speeds:
                 readout_options['hammer_speed'] = float(np.interp(v.vel, *np.asarray(speeds).T))
             travel = 1.
-            if ((self.hammer_reset or self.repeat_touch) and isinstance(v, PianoVoice)
+            if ((self.hammer_reset or self.repeat_touch or self.rapid_touch) and isinstance(v, PianoVoice)
                     and v.strike and 'hammer_speed' not in v.params):
                 travel = v.strike.travel
                 if travel != 1.:

@@ -137,20 +137,37 @@ def _alternating(neighbors, pitch, start, end):
     return False
 
 
-def strikes(events, tempo, sr, amount, preparation=0.0, reset=0.0, repeat_touch=0.0):
+def rapid_response(interval, gap, pitch, velocity):
+    """Relative speed adjustment during a run of quiet same-key strokes.
+
+    The MAPS RE exercises show a brief rise before the short-return
+    regime. Fade the rise with short key-up times. Retain some hammer
+    motion even when the action is no longer fully resetting.
+    """
+    soft = np.clip((51. - 127.*velocity)/25., 0., 1.)
+    register = np.interp(pitch, (28., 36., 84., 89.), (0., 1., 1., 0.))
+    rise = np.interp(interval, (.15, .205, .25, .30, .36), (0., .39, .31, .19, 0.))
+    rise *= np.interp(gap, (.065, .10), (0., 1.))
+    loss = np.interp(interval, (.104, .13, .16), (.68, .47, 0.))
+    loss *= np.interp(gap, (0., .022, .065, .095), (0., 1., 1., 0.))
+    return float(soft * register * (rise - loss))
+
+
+def strikes(events, tempo, sr, amount, preparation=0.0, reset=0.0, repeat_touch=0.0, rapid_touch=0.0):
     """Allocate O(notes * modes) state. Never mix keys, tracks or concurrent takes."""
     amount = strength(amount)
     preparation = strength(preparation, "repetition_damping")
     reset = strength(reset, "hammer_reset")
     repeat_touch = strength(repeat_touch, "repeat_touch")
-    if not amount and not preparation and not reset and not repeat_touch:
+    rapid_touch = strength(rapid_touch, "rapid_touch")
+    if not amount and not preparation and not reset and not repeat_touch and not rapid_touch:
         return {}
     by_key = defaultdict(list)
     for i, e in enumerate(events):
         if e.vel:
             by_key[e.pitch].append((i, round(tempo.seconds(e.time) * sr)))
     neighbors = {}
-    if repeat_touch:
+    if repeat_touch or rapid_touch:
         neighbors = {key: [t for _, t in items] for key, items in by_key.items()}
     plan = {}
     for items in by_key.values():
@@ -160,6 +177,7 @@ def strikes(events, tempo, sr, amount, preparation=0.0, reset=0.0, repeat_touch=
         if np.any(np.diff(times) < 0):
             raise ValueError("restrike events must be in time order")
         states = np.zeros((len(items), 64), dtype=complex)
+        recovery = 0.
         for j, (i, _) in enumerate(items):
             early = 0.0
             if preparation and j + 1 < len(items):
@@ -174,7 +192,8 @@ def strikes(events, tempo, sr, amount, preparation=0.0, reset=0.0, repeat_touch=
                     touch = np.clip((events[i].vel * 127.0 - 27.0) / 17.0, 0.0, 1.0)
                     early = preparation * speed * touch * span
             travel = 1.
-            if (reset or repeat_touch) and j and times[j] > times[j - 1]:
+            next_recovery = 0.
+            if (reset or repeat_touch or rapid_touch) and j and times[j] > times[j - 1]:
                 previous = events[items[j - 1][0]]
                 gap = (times[j] - round(tempo.seconds(previous.end) * sr)) / sr
                 # The isolated repeated-key measurements cover separated
@@ -188,5 +207,29 @@ def strikes(events, tempo, sr, amount, preparation=0.0, reset=0.0, repeat_touch=
                     speed = np.interp(interval, (.21, .30), (1., 0.))
                     span = np.interp(events[i].pitch, (30., 45., 82., 89.), (0., 1., 1., 0.))
                     travel = hammer_travel(gap, events[i].vel, reset * span * speed)
+                if rapid_touch and j >= 2 and gap > 0. and interval < .36:
+                    earlier = events[items[j-2][0]]
+                    prior = (times[j-1] - times[j-2]) / sr
+                    separated = round(tempo.seconds(earlier.end) * sr) < times[j-1]
+                    if (separated and 0. < prior < .45
+                            and not _alternating(neighbors, events[i].pitch, times[j-1], times[j])
+                            and not _alternating(neighbors, events[i].pitch, times[j-2], times[j-1])):
+                        weight = np.interp(prior, (.36, .45), (1., 0.))
+                        touch = max(earlier.vel, previous.vel, events[i].vel)
+                        change = weight * rapid_response(interval, gap, events[i].pitch, touch)
+                        if change < 0.:
+                            # Integrate equivalent idle time from weak strokes.
+                            # After enough incomplete launches the action can
+                            # recover, even in the middle of a continuous run.
+                            restored = np.interp(recovery, (.115, .18), (0., 1.))
+                            limited = travel * (1. + change)
+                            target = limited + restored * (1. - limited)
+                            # Leak stored recovery gradually, rather than
+                            # restarting a cycle of accents at constant tempo.
+                            next_recovery = (recovery + interval * (1. - target)) / (1. + interval/.55)
+                            travel += rapid_touch * (target - travel)
+                        else:
+                            travel *= 1. + rapid_touch * change
+            recovery = next_recovery
             plan[i] = Strike(j, times, states, amount, float(early), travel)
     return plan
