@@ -190,6 +190,10 @@ def _tom(kit, name, sr, rng, v, k, d, position):
     # Short higher resonances become denser as the requested mode count grows.
     count = 20 + kit.tom_modes - 7
     amount = (0.6 + position) * (0.57 + 0.6 * v) * np.sqrt(20.0 / count)
+    # Raise the short skin modes and contact noise together. Leave the
+    # fundamental, pitch glide and long shell resonances independent.
+    strike_gain = 10. ** (.2 * kit.floor_strike) if bottom else 1.
+    amount *= strike_gain
     for _ in range(count):
         hz = rng.uniform(490.0, 1610.0) * k
         life = 0.081 * (700 * k / hz) ** (0.62 * kit.tom_damping)
@@ -211,9 +215,10 @@ def _tom(kit, name, sr, rng, v, k, d, position):
     pulse = -np.sin(2.0 * np.pi * strike * t[:m]) * np.exp(-u[:m] / life)
     y[:m] += push * pulse * _alias(strike, sr)
     hardness = (0.84 + 0.48 * position) * (1.22 if bottom else 1.0)
-    _add(y, _attack(t, sr, rng, 545.0, 0.021 * d, 0.23 * (0.65 + 0.55 * v)))
+    hardness *= strike_gain
+    _add(y, _attack(t, sr, rng, 545.0, 0.021 * d, 0.23 * (0.65 + 0.55 * v) * strike_gain))
     if name != "tom_hi":
-        _add(y, _attack(t, sr, rng, 740.0, 0.005 * d, 0.36 * (0.63 + 0.53 * v)))
+        _add(y, _attack(t, sr, rng, 740.0, 0.005 * d, 0.36 * (0.63 + 0.53 * v) * strike_gain))
     _add(y, _attack(t, sr, rng, 1920.0, 0.022 * d, 0.127 * (0.44 + 0.82 * v) * hardness))
     _add(y, _attack(t, sr, rng, 5100.0, 0.007 * d, 0.31 * (0.18 + 0.92 * v) * hardness))
     y = filt(y, "highpass", 34.0 * k, sr, 0.64)

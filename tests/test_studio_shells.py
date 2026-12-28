@@ -18,8 +18,11 @@ def stroke(name, *, kit=STUDIO, sr=24000, vel=0.7, seed=423, **params):
     return kit.voice(v, RenderContext(sr, 105.0), np.random.default_rng(seed))
 
 
+CONTACTS = [("kick", "kick_rebound"), ("tom_floor", "floor_contact"), ("tom_floor", "floor_strike")]
+
+
 @pytest.mark.parametrize("rate", [8000, 24000, 44100, 96000])
-@pytest.mark.parametrize("name,control", [("kick", "kick_rebound"), ("tom_floor", "floor_contact")])
+@pytest.mark.parametrize("name,control", CONTACTS)
 def test_studio_contact_preserves_clock_and_energy(rate, name, control):
     source = RockKit.acoustic()
     changed = replace(source, **{control: .75})
@@ -37,7 +40,7 @@ def test_studio_contact_preserves_clock_and_energy(rate, name, control):
         np.testing.assert_array_equal(stroke(unchanged, kit=source, sr=rate), stroke(unchanged, kit=changed, sr=rate))
 
 
-@pytest.mark.parametrize("name,control", [("kick", "kick_rebound"), ("tom_floor", "floor_contact")])
+@pytest.mark.parametrize("name,control", CONTACTS)
 def test_studio_contact_bounds(name, control):
     for value in (True, -.2, 1.01, np.inf):
         with pytest.raises(ValueError):
