@@ -166,6 +166,7 @@ class SingleCoilGuitar(Instrument):
     wound_loss: float = 0.
     b_string_loss: float = 0.  # Frequency-dependent losses on the B string.
     fret_response: float | tuple[float, float] = 0.
+    neck_only: bool = False
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -181,7 +182,11 @@ class SingleCoilGuitar(Instrument):
 
     @classmethod
     def dual_pick(cls, **overrides):
-        """Two magnetic pickups, both active, with a moving pluck and finite sensing widths.
+        """Two magnetic pickups with a moving pluck and finite sensing widths.
+
+        Both pickups are active by default. neck_only=True selects a single
+        neck sensing site for the free string. pickup_position then sets its
+        position directly. Muted voices and the electrical load are unchanged.
 
         For a direct signal use amplified=False. The integrated layout
         supersedes the optional layout and wire_response of flex_pick.
@@ -250,6 +255,8 @@ class SingleCoilGuitar(Instrument):
             raise ValueError('pick_model must be fixed, flex or dual')
         if self.pick_model == 'dual' and self.voicing != 'wide':
             raise ValueError('dual pick_model requires wide voicing')
+        if type(self.neck_only) is not bool or (self.neck_only and self.pick_model != 'dual'):
+            raise ValueError('neck_only must be boolean and requires dual pick_model')
         response = self.fret_response
         if isinstance(response, (tuple, list)):
             if len(response) != 2:
@@ -339,6 +346,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('linked_stops')
         if not self.fret_response:
             spec.pop('fret_response')
+        if not self.neck_only:
+            spec.pop('neck_only')
         if not self.wire_response:
             spec.pop('wire_response')
         for key in ('pick_softness', 'pick_focus', 'length_loss', 'wire_dispersion', 'wound_loss', 'b_string_loss'):
@@ -509,8 +518,10 @@ class SingleCoilGuitar(Instrument):
         if rounded:
             model = round_pick.wide_modes if wide else round_pick.modes
             if self.pick_model == 'dual':
-                model = dual_pickup.modes
-            if self.layout is None:
+                gain, slope, lift, tau = dual_pickup.modes(
+                    i, h, 1./scale, v.freq, self.pickup_position, pick, touch, neck_only=self.neck_only
+                )
+            elif self.layout is None:
                 gain, slope, lift, tau = model(i, h, 1./scale, v.freq, self.pickup_position, pick, touch)
             else:
                 gain, slope, lift, tau = model(i, h, 1./scale, v.freq, None, None, touch)

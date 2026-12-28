@@ -45,7 +45,7 @@ PARAMETERS = (
 )
 
 
-def envelope(p, wire, h, r, freq, position=None, pick=None):
+def envelope(p, wire, h, r, freq, position=None, pick=None, *, neck_only=False):
     """Two finite sensing regions and a pluck that follows part of the fret shift."""
     center, spacing, balance, point, follow, aperture, spread, floor = p[:8]
     if position is not None:
@@ -55,6 +55,12 @@ def envelope(p, wire, h, r, freq, position=None, pick=None):
     near = np.clip((center - spacing / 2) * r, 0.01, 0.96)
     far = np.clip((center + spacing / 2) * r, 0.01, 0.96)
     magnet = (1 - balance) * np.sin(np.pi * h * near) + balance * np.sin(np.pi * h * far)
+    if neck_only:
+        # Fit only the picked notes preceding 79 EG-IPT HB-neck changes.
+        # Position refers to the active site when only one pickup is on.
+        site = .2081 if position is None else position
+        magnet = np.sin(np.pi * h * np.clip(site * r, .01, .96))
+        aperture, floor = .23, .412
     x = h * r
     sensing = (magnet**2 + floor**2) / (1 + (aperture * x) ** 4)
     finger = h * r**follow
@@ -67,6 +73,9 @@ def envelope(p, wire, h, r, freq, position=None, pick=None):
     level -= high * np.log10(1 + (hz / roll) ** 4)
     level += third * (h == 3) + fourth * (h == 4) + second * (h == 2)
     level += np.asarray(p[20:26])[wire] * np.log2(h)
+    if neck_only:
+        # Bound extrapolation beyond the harmonics used in the fit.
+        level += 3.34 * np.log2(1. + (np.minimum(hz, 4000.) / 1500.)**2) - .276 * np.log2(h)
     slope = np.maximum(
         2.0, base + np.asarray(p[26:32])[wire] + order * (h - 1) ** 1.35 * r**scale + losses * (hz / 1200.0) ** 1.25
     )
@@ -167,8 +176,8 @@ def fret_gains(gain, h, ratio, interval, amount, pick=None):
     return shaped * (np.linalg.norm(gain) / max(np.linalg.norm(shaped), 1.e-12))
 
 
-def modes(i, h, ratio, hz, position, pick, touch):
-    level, slope, lift, phase = envelope(PARAMETERS, i, h, ratio, hz, position, pick)
+def modes(i, h, ratio, hz, position, pick, touch, *, neck_only=False):
+    level, slope, lift, phase = envelope(PARAMETERS, i, h, ratio, hz, position, pick, neck_only=neck_only)
     level += 5.5 * touch * np.log2(h)
     # Normalize at the bridge, before the electrical load. Keep the
     # established flex pick drive level for gain staging with pedals.

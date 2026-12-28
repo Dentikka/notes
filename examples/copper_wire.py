@@ -34,7 +34,7 @@ BARS = [
 END = 4 * len(BARS)
 
 
-def build(amount):
+def build(amount, *, neck_only=False):
     lead, bass, kit = [], [], []
     for i, (root, bar) in enumerate(BARS):
         tick = 0
@@ -76,6 +76,7 @@ def build(amount):
     guitar = SingleCoilGuitar.dual_pick(
         amplified=False,
         linked_stops=True,
+        neck_only=neck_only,
         fret_response=amount,
         pick_softness=1.0,
         pick_focus=1.0,
@@ -106,4 +107,7 @@ def build(amount):
     )
 
 
-song = build({"before": 0.0, "hammer": (1.0, 0.0), "after": 1.0}[os.getenv("NOTES_COPPER", "after")])
+song = build(
+    {"before": 0.0, "hammer": (1.0, 0.0), "after": 1.0}[os.getenv("NOTES_COPPER", "after")],
+    neck_only={"both": False, "neck": True}[os.getenv("NOTES_COPPER_PICKUP", "both")],
+)

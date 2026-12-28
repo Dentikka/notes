@@ -29,6 +29,45 @@ def test_dual_pickup_voice(rate):
         assert not np.array_equal(y, shifted.voice(v, ctx, np.random.default_rng(42)))
 
 
+def test_neck_only_switch_and_bounds():
+    base = SingleCoilGuitar.dual_pick(amplified=False, linked_stops=True, fret_response=1.)
+    assert "neck_only" not in base.to_spec()
+    model = replace(base, neck_only=True)
+    assert build_instrument(model.to_spec()) == model
+    with pytest.raises(ValueError, match="neck_only"):
+        SingleCoilGuitar.flex_pick(neck_only=True)
+    for bad in (1, 0., None, "neck"):
+        with pytest.raises(ValueError, match="neck_only"):
+            replace(base, neck_only=bad)
+    part = place([(0, Note(59, .25, .75).param(string=3)),
+                  (.25, Note(57, .33, .71).param(string=3, legato=True))])
+    a, b = [Song(Track("lead", g)(part), bpm=60, sample_rate=24000, seed=51, loudness=None).compile()
+            for g in (base, model)]
+    assert a.events == b.events
+    x, y = [render_score(s).audio for s in (a, b)]
+    # The mixer trims each release independently. Compare the two gates.
+    assert np.isfinite(y).all() and min(x.shape[1], y.shape[1]) >= 12000
+    for section in (slice(0, 6000), slice(6000, 12000)):
+        assert np.std(x[:, section]-y[:, section]) > .01*np.std(y[:, section])
+    np.testing.assert_array_equal(y, render_score(Score.from_json(b.to_json())).audio)
+
+
+def test_neck_site_changes_readout_but_not_losses():
+    h = np.arange(1., 57.)
+    for i, key in enumerate(OPEN):
+        for fret in (0, 9, 17, 22):
+            ratio = 2 ** (fret/12)
+            args = (i, h, ratio, 440 * 2 ** ((key+fret-69)/12))
+            mixed = modes(*args, None, None, 0.)
+            neck = modes(*args, None, None, 0., neck_only=True)
+            shifted = modes(*args, .18, None, 0., neck_only=True)
+            assert np.linalg.norm(neck[0]) == pytest.approx(.48)
+            assert not np.allclose(mixed[0], neck[0])
+            assert not np.allclose(shifted[0], neck[0])
+            for old, new in zip(mixed[1:], neck[1:], strict=True):
+                np.testing.assert_array_equal(old, new)
+
+
 def test_pick_softness_is_limited_to_picked_dual_notes():
     base = SingleCoilGuitar.dual_pick(amplified=False)
     assert "pick_softness" not in base.to_spec()
