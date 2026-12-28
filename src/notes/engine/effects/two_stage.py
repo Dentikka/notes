@@ -211,6 +211,22 @@ class _Filters:
     def shelf(self, index, x, f, db):
         return x + (db_to_gain(db) - 1.0) * self.lowpass(index, x, f)
 
+    def rodent_filter(self, x, position):
+        """Replace the centre filter pole while preserving the nonlinear stages."""
+        if position == .5:
+            return x
+        # Relative transfer fitted to the same 36 ToneTwist DI strokes
+        # with distortion at 5 and filter at 0, 5 and 10. Interpolate
+        # in log frequency, using the original 4x48 kHz reference warp.
+        amount = abs(2.*position - 1.)
+        endpoint, trim = (24281.68, .225) if position < .5 else (649.95, -.612)
+        reference = 192000.
+        centre = np.tan(np.pi * 3608.48 / reference)
+        ratio = (np.tan(np.pi * endpoint / reference) / centre)**amount
+        hz = self.rate / np.pi * np.arctan(centre * ratio * reference / self.rate)
+        low = self.lowpass(9, x, hz)
+        return db_to_gain(amount*trim) * (ratio*x + (1.-ratio)*low)
+
 
 @register_effect("two_stage_drive")
 @dataclass(frozen=True, kw_only=True)
@@ -222,6 +238,8 @@ class TwoStageDrive(Effect):
     "parallel" feeds some of this filtered preamp into the output path.
     input_db sets the level driving both stages. trim_db is the final
     output gain. Use the factories for the six measured settings.
+    filter_position adds the Rodent output control, from 0 (bright)
+    to 1 (dark). The default .5 leaves all preset responses unchanged.
     """
 
     first_gain_db: float = _TABLE["rodent_normal"][0]
@@ -246,11 +264,12 @@ class TwoStageDrive(Effect):
     trim_db: float = _TABLE["rodent_normal"][19]
     input_db: float = 0.0
     polarity: int = 1
+    filter_position: float = .5
 
     def __post_init__(self):
         if isinstance(self.polarity, bool) or not isinstance(self.polarity, int) or self.polarity not in (-1, 1):
             raise ValueError("polarity must be -1 or 1")
-        for key in (*_FIELDS, "input_db"):
+        for key in (*_FIELDS, "input_db", "filter_position"):
             if key.endswith("_hz"):
                 bounds = (3.0, 20000.0)
             elif key.endswith("_bias"):
@@ -273,9 +292,19 @@ class TwoStageDrive(Effect):
                 raise ValueError(f"{key} must be finite in [{lo}, {hi}]")
             object.__setattr__(self, key, float(value))
 
+    def to_spec(self):
+        spec = super().to_spec()
+        if self.filter_position == .5:
+            spec.pop("filter_position")
+        return spec
+
     @classmethod
     def rodent(cls, mode="normal", **overrides):
-        """Normal switch with the filter at 5 and distortion at 3, 5 or 10."""
+        """Normal switch with distortion at 3, 5 or 10.
+
+        filter_position was calibrated at distortion 5. Other modes
+        apply the same relative change after the second stage.
+        """
         if mode not in ("mild", "normal", "hard"):
             raise ValueError("rodent mode must be mild, normal or hard")
         params = dict(zip(_FIELDS, _TABLE["rodent_" + mode], strict=True))
@@ -328,7 +357,8 @@ class TwoStageDrive(Effect):
                 v = v - filters.lowpass(5, v, self.output_hz)
                 v = filters.shelf(6, v, self.low_hz, self.low_db)
                 v = filters.shelf(7, v, self.mid_hz, self.mid_db)
-                yield gain * filters.lowpass(8, v, self.cutoff_hz)
+                out = filters.lowpass(8, v, self.cutoff_hz)
+                yield gain * filters.rodent_filter(out, self.filter_position)
 
         out = np.empty_like(x, dtype=float)
         start = 0

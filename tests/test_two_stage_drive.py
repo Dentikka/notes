@@ -11,7 +11,8 @@ MODELS = [TwoStageDrive.rodent(v) for v in ("mild", "normal", "hard")] + [
 ]
 
 
-@pytest.mark.parametrize("drive", MODELS)
+@pytest.mark.parametrize("drive", [*MODELS, TwoStageDrive.rodent(filter_position=0.),
+                                   TwoStageDrive.rodent(filter_position=.83)])
 def test_independent_channels_and_exact_block_boundaries(drive):
     ctx = RenderContext(48000, 95.0)
     rng = np.random.default_rng(42)
@@ -27,6 +28,22 @@ def test_independent_channels_and_exact_block_boundaries(drive):
     assert drive.process(u[:, :1], ctx).shape == (2, 1)
     assert np.isfinite(drive.process(u[:, :1], ctx)).all()
     assert drive == build_effect(drive.to_spec())
+
+
+@pytest.mark.parametrize("rate", [8000, 16000, 24000, 44100, 48000, 96000])
+def test_rodent_filter_matches_hardware_tilt(rate):
+    ctx = RenderContext(rate, 90)
+    x = np.random.default_rng(128).normal(size=rate, scale=.03)
+    band = np.fft.rfftfreq(rate, 1/rate)
+    def levels(position):
+        y = TwoStageDrive.rodent(filter_position=position).process(x, ctx)
+        p = abs(np.fft.rfft(y*np.hanning(rate)))**2
+        return 10*np.log10([p[abs(band-hz)<40].sum() for hz in [100, 1000, 3000]])
+    values = np.array([levels(t) for t in (0., .25, .5, .75, 1.)])
+    assert np.all(np.diff(values, axis=0) < 0.)
+    np.testing.assert_allclose(values[0]-values[2], [.15, .55, 2.5], atol=.5)
+    np.testing.assert_allclose(values[4]-values[2], [-.75, -5.54, -11.72], atol=.65)
+    assert "filter_position" not in TwoStageDrive.rodent().to_spec()
 
 
 @pytest.mark.parametrize("sr", [8000, 16000, 22050, 44100, 48000, 96000])
@@ -80,6 +97,10 @@ def test_nested_inserts_share_the_same_pedal_and_score_survives_ir(factory):
     "key,bad",
     [
         ("input_hz", None),
+        ("filter_position", True),
+        ("filter_position", -0.01),
+        ("filter_position", 1.1),
+        ("filter_position", np.nan),
         ("first_gain_db", True),
         ("coupling", np.inf),
         ("parallel", -1.0),
