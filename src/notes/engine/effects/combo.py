@@ -41,10 +41,47 @@ PRACTICE_PEAKS = (
 )
 
 
-def response(hz, tone, *, practice=False):
+# Magnitude fit on 79 isolated EG-IPT neck pickup transitions, DI to
+# dynamic mic. Marco Fiorini, Nicolas Brochec, Joakim Borg, Riccardo
+# Pasini, CC BY 4.0, https://zenodo.org/records/15205644
+# Only parametric EQ coefficients. No captured phase or impulse.
+STACK_GAIN, STACK_BASS, STACK_CUTOFF = 1.64629, 142, 5154.16702
+STACK_PEAKS = (
+    (101.64328, 4.78486, 5.75894),
+    (122.40000, 2.27408, 5.54577),
+    (184.41071, 0.97451, 2.23758),
+    (245.97693, 2.61733, 1.88371),
+    (315.89733, 2.68982, -0.43015),
+    (394.10979, 14.00000, -4.08867),
+    (475.16621, 3.72668, -5.89866),
+    (599.88212, 4.27839, -6.29135),
+    (685.72306, 1.49016, -2.02703),
+    (800.26129, 3.66940, -8.56267),
+    (984.23352, 14.00000, -5.40294),
+    (1119.88865, 14.00000, -14.00000),
+    (1198.17437, 6.06951, 12.00742),
+    (1229.52570, 14.00000, -12.00455),
+    (1352.52095, 8.49445, -4.24080),
+    (1557.27225, 3.48333, -2.30901),
+    (1858.51123, 14.00000, -4.31468),
+    (2290.23600, 2.94362, 7.13034),
+    (2647.26513, 0.55000, 2.27350),
+    (3280.74092, 6.25835, 6.84565),
+    (4114.59015, 14.00000, 4.76503),
+    (4602.99033, 9.74403, 3.98804),
+    (5007.72912, 9.73382, -7.13142),
+    (5193.46694, 14.00000, 2.60864),
+    (6834.99292, 0.55000, 8.37367),
+)
+
+
+def response(hz, tone, *, practice=False, stack=False):
     """Keep centres and bandwidths fixed in Hz across rendering rates."""
     fs = 48000
-    if practice:
+    if stack:
+        gain, bass, cut, peaks = STACK_GAIN, STACK_BASS, STACK_CUTOFF, STACK_PEAKS
+        q_bass, poles = .93, (.51764, .70711, 1.93185)
+    elif practice:
         gain, bass, cut, peaks = PRACTICE_GAIN, PRACTICE_BASS, PRACTICE_CUTOFF, PRACTICE_PEAKS
         q_bass, poles = .78, (.5412, 1.3066)
     else:
@@ -58,17 +95,17 @@ def response(hz, tone, *, practice=False):
     return np.maximum(1e-7, 10.**(gain/20.)*abs(spectrum))
 
 
-def combo_tail(practice: bool) -> float:
+def combo_tail(practice: bool, stack: bool = False) -> float:
     # The 109 Hz resonance in the practice combo rings longer.
-    return .135 if practice else .065
+    return .135 if practice or stack else .065
 
 
 @lru_cache(maxsize=12)
-def combo_ir(sr: int, tone: float, room: float, *, practice: bool = False) -> np.ndarray:
+def combo_ir(sr: int, tone: float, room: float, *, practice: bool = False, stack: bool = False) -> np.ndarray:
     """Generate minimum phase from the analytic curve. No stored impulse."""
     size = 1 << (max(4096, round(.4*sr))-1).bit_length()
     f = np.fft.rfftfreq(size, 1./sr)
-    raw = _minimum_phase(response(f, tone, practice=practice))[:round(combo_tail(practice)*sr)]
+    raw = _minimum_phase(response(f, tone, practice=practice, stack=stack))[:round(combo_tail(practice, stack)*sr)]
     raw[-round(.012*sr):] *= np.linspace(1., 0., round(.012*sr))**2
     out = raw.copy()
     # Optional extra short early reflections. Use room=0 for calibration.

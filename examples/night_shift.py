@@ -94,10 +94,17 @@ def lead():
         wire_response=float(os.environ.get("NOTES_SHIFT_WIRE", "0")),
         linked_stops=os.environ.get("NOTES_SHIFT_LINK") == "1",
     )
+    speaker = os.environ.get("NOTES_SHIFT_CAB", "combo")
+    if speaker not in ("combo", "stack", "warm"):
+        raise ValueError("NOTES_SHIFT_CAB must be combo, stack or warm")
+    # Trim the presence region after the pedal for the warmer album mix.
+    warm = speaker == "warm"
+    contour = (Filter(kind="peak", cutoff=2150., gain_db=-8., q=.92),) if warm else ()
     fx = (
         TwoStageDrive.rodent(input_db=-35.0),
-        Cabinet(model="combo", room=0.0),
+        Cabinet(model="stack" if warm else speaker, tone=.12 if warm else .5, room=0.0),
         Filter(cutoff=3850.0),
+        *contour,
         Fader(
             points=[
                 (0, 0.1),
@@ -120,7 +127,7 @@ def lead():
         Delay(time=0.75, mix=0.061, feedback=0.197, tone=2140.0),
         Room(size=0.58, decay=1.06, damp=0.59, mix=0.146),
     )
-    return Track("electric", guitar, gain=1.5, pan=0.06, fx=fx)(place(events, length=END))
+    return Track("electric", guitar, gain=3.6 if warm else 1.5, pan=0.06, fx=fx)(place(events, length=END))
 
 
 def foundation():
