@@ -59,7 +59,23 @@ def loading(sr, lead, freq, tension, velocity, string, rng):
     return y*force*tension*pressure*(1.-.4*soft)
 
 
-def release_contact(n, sr, velocity, pitch, rng):
+def pick_edge(string, velocity, freq):
+    """Upper modal lift and scrape gain in dB, high E first.
+
+    Derived from the 225 training strikes of Meta Steel Guitar v1.0.1.
+    The brighter wound-string attack is concentrated below 5 kHz.
+    """
+    soft, hard = _touch(velocity)
+    i = string - 1
+    lift = (0., 0., 0., 3., 4., 5.)[i] * (1.-soft)
+    lift += hard * (0., 0., 0., 1., 1., .5)[i]
+    band = np.interp(freq, (1400., 2100., 3800., 5100.), (0., 1., 1., 0.))
+    scrape = (-9., -5., -4., -1., 0., 0.)[i]
+    scrape -= hard * (8., 7., 5., 0., 0., 0.)[i] + soft * (0., 1., 4., 1., 3., 4.)[i]
+    return lift * band, scrape
+
+
+def release_contact(n, sr, velocity, pitch, rng, *, scrape_db=0.):
     """Short freely decaying modes of the box and band-limited pick scrape."""
     out = np.zeros(n)
     m = min(n, int(.4*sr))
@@ -81,5 +97,7 @@ def release_contact(n, sr, velocity, pitch, rng):
     scrape = filt(rng.normal(size=m), 'highpass', 1300., sr, .7)
     scrape = filt(scrape, 'lowpass', 3200.+5300.*velocity, sr, .7)
     strength = (.0015+.0014*(1.-soft)+.032*hard**2)*(.25+treble)
+    if scrape_db:
+        strength *= 10.**(scrape_db/20.)
     out[:m] += strength*scrape*(1.-np.exp(-t/.00045))*np.exp(-t/.033)
     return out*min(1., velocity/.35)
