@@ -813,6 +813,15 @@ class BowedString(Instrument):
                                             cello=isinstance(self, Cello), concert=bridge is not None,
                                             color=getattr(self,'violin_color',0.))
             freq *= np.exp2(np.interp(t, stroke.time, stroke.pitch)/1200.)
+        lifting = isinstance(self, Cello) and self.bow_release and n and ctx.samples(v.dur)
+        if lifting:
+            from notes.engine.cello_release import lift
+
+            end = min(ctx.samples(v.dur), n-1)
+            final = float(freq[end])
+            tail = lift(t, t[end], self.release, final, self.bow_release)
+            # Stop adding finger vibrato to the freely ringing tail.
+            freq[end:] += self.bow_release * (final-freq[end:])
         rows = bow_response(v.params['bow_response']) if 'bow_response' in v.params else self.bow_response
         if rows and n:
             # Interpolate controls at 1 ms intervals, leaving audio phase at full rate.
@@ -874,6 +883,8 @@ class BowedString(Instrument):
                 original_power += np.square(amp)
                 tilted_power += np.square(amp*factor)
                 partial *= factor
+            if lifting:
+                tail.damp(partial, k*final)
             y += partial
         if shape:
             y *= np.sqrt(np.divide(original_power, tilted_power, out=np.ones(n), where=tilted_power > 0))
@@ -910,6 +921,8 @@ class BowedString(Instrument):
             noise *= np.interp(t, stroke.time, stroke.rosin)
         if onset:
             noise *= 1. + 1.85 * bite
+        if lifting:
+            noise[tail.start:] *= tail.friction
         y += controls['bow_noise'] * noise
         if not moving:
             modulation_phase = rng.uniform(0, 2 * np.pi)
@@ -925,6 +938,8 @@ class BowedString(Instrument):
                 rise = .37 * -np.expm1(-u / .019) + .63 * -np.expm1(-u / .32)
                 gate = adsr(ctx.samples(v.dur), n, ctx.sr, .001, .3, 1., self.release)
                 env += onset * (.88 * rise * gate - env)
+            if lifting:
+                env[end:] = env[end]
         else:
             env = violin_bridge.envelope(t, ctx.samples(v.dur)/ctx.sr, attack, self.release,
                                          v.vel, touch[-1] if moving else v.vel)
@@ -980,7 +995,11 @@ class Violin(BowedString):
 @register_instrument("cello")
 @dataclass(frozen=True, kw_only=True)
 class Cello(BowedString):
-    """Larger body, slower bow attack and slower vibrato."""
+    """Larger body, slower bow attack and slower vibrato.
+
+    bow_release (0..1) models a bow lifting from a stopped string.
+    Use release=.82 for the full natural decay. Shorter releases compress it.
+    """
 
     program: int | None = 42
     body_size: float = 2.2
@@ -990,12 +1009,14 @@ class Cello(BowedString):
     vibrato_rate: float = 4.7
     cello_model: str = "classic"
     bow_onset: float = 0.
+    bow_release: float = 0.
 
     def __post_init__(self):
         super().__post_init__()
         if self.cello_model not in ('classic', 'chamber'):
             raise ValueError('cello_model needs classic or chamber')
         bow_sensitivity('bow_onset', self.bow_onset)
+        bow_sensitivity('bow_release', self.bow_release)
 
     def to_spec(self):
         spec = super().to_spec()
@@ -1003,6 +1024,8 @@ class Cello(BowedString):
             spec.pop('cello_model')
         if not self.bow_onset:
             spec.pop('bow_onset')
+        if not self.bow_release:
+            spec.pop('bow_release')
         return spec
 
     @classmethod
