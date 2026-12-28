@@ -48,6 +48,23 @@ def test_rebow_inherits_nearest_named_slur(instrument):
     assert scores(a.slur("first").rebow(), instrument).events[0].param("bow_group") == "first"
 
 
+@pytest.mark.parametrize("instrument", [Violin.concert(), Cello.stopped()])
+def test_damping_is_local_to_bow_turns(instrument):
+    phrase = (Note(62, .5) + Note(64, .5).rebow()).slur("solo")
+
+    def audio(line):
+        return render_score(scores(line, instrument)).audio
+
+    dry = audio(phrase)
+    assert np.array_equal(dry, audio(phrase.param(bow_turn_damping=0.)))
+    wet = audio(phrase.param(bow_turn_damping=1.))
+    assert np.array_equal(dry[:, :9000], wet[:, :9000])
+    assert np.array_equal(dry[:, 15000:], wet[:, 15000:])
+    assert np.max(np.abs(wet-dry)) > 1.e-6
+    with pytest.raises(ValueError, match="bow_turn_damping"):
+        audio(phrase.param(bow_turn_damping=1.1))
+
+
 def test_selective_turn_inside_slur(tmp_path):
     a, b, c = Note(62, 1), Note(62, 1), Note(67, 1)
     phrase = (a+b.rebow(brake=.08, recovery=.12)+c).slur(transition=.018, dip_db=4.)

@@ -19,7 +19,7 @@ from notes.engine.bow_phrase import (
     soften_changes,
     vibrato_profile,
 )
-from notes.engine.bow_turn import turn_curves
+from notes.engine.bow_turn import damp_turns, turn_curves
 from notes.engine.dampers import render_graded, render_release
 from notes.engine.dsp import adsr, biquad, filt, vel_gain
 from notes.engine.hammer import _radiation_loss_scale, _upper_controls
@@ -778,6 +778,7 @@ class BowedString(Instrument):
             curve = motion if curve is None else curve+motion
         moving = 'bow_points' in v.params
         turns = v.params.get('_bow_turns', ())
+        damping = bow_sensitivity('bow_turn_damping', v.params.get('bow_turn_damping', 0.))
         if turns:
             if not moving:
                 raise ValueError('bow turns require a connected phrase')
@@ -956,7 +957,8 @@ class BowedString(Instrument):
             gain = gain*10.**(db/20.)
         if moving and '_bow_dips' in v.params:
             soften_changes(y, ctx.sr, v.params['_bow_dips'])
-        return _body_equalize(self.level * gain * y * env, ctx.sr, body_eq, release)
+        wave = _body_equalize(self.level * gain * y * env, ctx.sr, body_eq, release)
+        return damp_turns(wave, ctx.sr, drive, damping) if turns and damping and n else wave
 
 
 @register_instrument("violin")

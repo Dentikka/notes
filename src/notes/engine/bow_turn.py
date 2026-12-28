@@ -2,6 +2,14 @@
 from __future__ import annotations
 
 import numpy as np
+from scipy.signal import butter, sosfiltfilt
+
+
+def damp_turns(wave, sr, drive, amount):
+    """Reduce treble as bow speed falls, preserving steady strokes and timing."""
+    sos = butter(2, min(2400., .4*sr), fs=sr, btype="highpass", output="sos")
+    high = sosfiltfilt(sos, wave, padlen=min(9, len(wave)-1))
+    return wave - .5*amount*(1.-drive**2)*high
 
 
 def speed_fraction(u, braking):
