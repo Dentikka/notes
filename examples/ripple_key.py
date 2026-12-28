@@ -6,7 +6,7 @@ from fractions import Fraction as Q
 from notes import Note, Piano, Song, Track, place
 
 
-def build(strength):
+def build(strength, escapement=0.0):
     events = []
 
     # Tick lengths in twenty-fourths of a quarter. Each group is one physical key.
@@ -67,6 +67,7 @@ def build(strength):
         repeat_touch=1.0,
         hammer_reset=0.5,
         rapid_touch=strength,
+        escapement=escapement,
         touch_voicing=1.0,
         key_return=1.0,
     )
@@ -82,4 +83,4 @@ def build(strength):
     )
 
 
-song = build(float(os.getenv("NOTES_RIPPLE", "1")))
+song = build(float(os.getenv("NOTES_RIPPLE", "1")), float(os.getenv("NOTES_ESCAPEMENT", "0")))

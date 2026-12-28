@@ -118,7 +118,8 @@ def _render_voices(
     repeats = {}
     if isinstance(instrument, Piano):
         repeats = strikes(events, tempo, ctx.sr, instrument.restrike, instrument.repetition_damping,
-                          instrument.hammer_reset, instrument.repeat_touch, instrument.rapid_touch)
+                          instrument.hammer_reset, instrument.repeat_touch, instrument.rapid_touch,
+                          instrument.escapement, sustain_pedal)
     if sustain_pedal or reopen:
         if not isinstance(instrument, (Piano, CoupledPiano)):
             raise ValueError('sustain_pedal requires Piano, VoicedPiano or CoupledPiano')

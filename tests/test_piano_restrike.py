@@ -117,6 +117,45 @@ def test_rapid_touch_audio_override_and_bounds():
     np.testing.assert_array_equal(stem(score(SOURCE, fixed)), stem(score(model, fixed)))
 
 
+def test_escapement_depends_on_key_history_and_pedal_at_release():
+    events = [SimpleNamespace(time=t, end=t+.05, pitch=62, vel=.16) for t in np.arange(15)*.1]
+
+    def series(notes, depth=0., amount=1.):
+        pedal = ((events[1].end, depth), (.19, 0.))
+        plan = strikes(notes, CLOCK, RATE, 0., rapid_touch=1., escapement=amount, sustain_pedal=pedal)
+        return np.array([s.travel for s in plan.values()])
+
+    base = series(events, amount=0.)
+    dry = series(events)
+    np.testing.assert_array_equal(dry[:6], series(events[:6]))
+    assert dry[2] < base[2] and dry.min() > 0. and dry[-1] > dry[2]
+    assert series(events, 1.)[2] == base[2]
+    assert series(events, .5)[2] == pytest.approx((base[2]+dry[2])/2)
+    np.testing.assert_array_equal(series(events, 1.)[3:], dry[3:])
+    trill = [SimpleNamespace(**{**vars(e), "pitch": 62+i%2, "time": e.time/2, "end": e.time/2+.03})
+             for i, e in enumerate(events)]
+    np.testing.assert_array_equal(series(trill), series(trill, amount=0.))
+
+
+def test_escapement_render_and_explicit_speed():
+    assert "escapement" not in SOURCE.to_spec()
+    with pytest.raises(ValueError, match="escapement"):
+        replace(SOURCE, escapement=1.)
+    base = replace(SOURCE, rapid_touch=1.)
+    for bad in (-.1, 1.1, np.nan):
+        with pytest.raises(ValueError, match="escapement"):
+            replace(base, escapement=bad)
+    model = replace(base, escapement=1.)
+    notes = [(0., Note(65, .05, .2)), (.1, Note(65, .05, .2)), (.2, Note(65, .05, .2))]
+    changed = score(model, notes)
+    a, b = stem(score(base, notes)), stem(changed)
+    assert np.linalg.norm(b[:, 3200:4000]) < np.linalg.norm(a[:, 3200:4000])
+    np.testing.assert_array_equal(b, stem(Score.from_json(changed.to_json())))
+    fixed = [*notes[:2], (.2, Note(65, .05, .2).param(hammer_speed=.9))]
+    for seq, pedal in [(fixed, ()), (notes, ((0, 1.), (.4, 0.)))]:
+        np.testing.assert_array_equal(stem(score(base, seq, pedal)), stem(score(model, seq, pedal)))
+
+
 def test_hammer_reset_changes_only_quiet_same_key_returns():
     model = replace(LIVE, hammer_reset=1.)
     assert "hammer_reset" not in LIVE.to_spec()
