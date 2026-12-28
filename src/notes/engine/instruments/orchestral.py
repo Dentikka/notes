@@ -234,6 +234,7 @@ class Piano(Instrument):
     resonance_only: bool = False
     touch_voicing: float = 0.
     fundamental_loss: tuple[float, float] = (0., 0.)
+    treble_board: float = 0.
 
     @classmethod
     def grand(cls, **overrides):
@@ -243,7 +244,8 @@ class Piano(Instrument):
         in the middle register. 'scaled' keeps just the graduated action
         and 'uniform' bypasses both changes. grand_body independently
         controls the short unpitched board response. board_bloom (0..1)
-        shifts energy to longer-lived board modes. string_scale sets the
+        shifts energy to longer-lived board modes. treble_board (0..1)
+        extends the high board response from C7 upward. string_scale sets the
         inharmonicity law. Per-note hammer_mass_scale and felt_stiffness_scale
         replace the graduated values, as do non-unit constructor values.
         stretch_tuning (0..1) lowers the bass and raises the treble around
@@ -272,6 +274,8 @@ class Piano(Instrument):
             spec.pop('grand_body')
         if not self.board_bloom:
             spec.pop('board_bloom')
+        if not self.treble_board:
+            spec.pop('treble_board')
         if not self.stretch_tuning:
             spec.pop('stretch_tuning')
         if not self.unison_motion:
@@ -326,6 +330,9 @@ class Piano(Instrument):
         if (isinstance(self.board_bloom, bool) or not isinstance(self.board_bloom, (int, float))
                 or not 0 <= self.board_bloom <= 1 or (self.board_bloom and not self.grand_body)):
             raise ValueError('board_bloom must be in [0,1] and needs grand_body')
+        if (isinstance(self.treble_board, bool) or not isinstance(self.treble_board, (int, float))
+                or not 0 <= self.treble_board <= 1 or (self.treble_board and not self.grand_body)):
+            raise ValueError('treble_board must be in [0,1] and needs grand_body')
         if (self.ring_method not in ('direct', 'blocks')
                 or (self.ring_method == 'blocks' and self.model not in ('hammer', 'hammer_damped'))):
             raise ValueError('ring_method must be direct, or blocks for a hammer piano')
@@ -565,7 +572,8 @@ class Piano(Instrument):
             if self.grand_body and readout_options.get('hammer_speed') != 0.:
                 from notes.engine.grand_body import soundboard
 
-                y += self.grand_body*travel*soundboard(n, ctx.sr, v.pitch, v.vel, rng, bloom=self.board_bloom)
+                y += self.grand_body*travel*soundboard(n, ctx.sr, v.pitch, v.vel, rng,
+                                                     bloom=self.board_bloom, treble_board=self.treble_board)
             if self.register_model == 'balanced':
                 from notes.engine.grand import build_up
 
