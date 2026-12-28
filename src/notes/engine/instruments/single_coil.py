@@ -160,6 +160,7 @@ class SingleCoilGuitar(Instrument):
     pick_lead: float = 0.
     layout: PickupLayout | Mapping[str, float] | None = None
     pick_softness: float = 0.
+    pick_focus: float = 0.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -181,6 +182,8 @@ class SingleCoilGuitar(Instrument):
         supersedes the optional layout and wire_response of flex_pick.
         Set pick_softness in [0, 1] to soften the initial upper partials
         and retain their shimmer as the picked string decays.
+        pick_focus=1 concentrates pick contact in the last few milliseconds
+        before release. It leaves the vibrating string and score clock intact.
         """
         options = dict(pick_model='dual', pick_lead=electric_launch.MAX_LEAD, polarization=.12)
         return cls.wide_pick(**{**options, **overrides})
@@ -235,6 +238,9 @@ class SingleCoilGuitar(Instrument):
         object.__setattr__(self, 'pick_softness', _control('pick_softness', self.pick_softness, 0., 1.))
         if self.pick_softness and self.pick_model != 'dual':
             raise ValueError('pick_softness requires dual pick_model')
+        object.__setattr__(self, 'pick_focus', _control('pick_focus', self.pick_focus, 0., 1.))
+        if self.pick_focus and self.pick_model != 'dual':
+            raise ValueError('pick_focus requires dual pick_model')
         object.__setattr__(self, 'pick_lead', _control('pick_lead', self.pick_lead, 0., electric_launch.MAX_LEAD))
         if (self.pick_model == 'flex' or self.pick_lead) and self.voicing not in ('round', 'wide'):
             raise ValueError('flex and pick_lead require round or wide voicing')
@@ -306,6 +312,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('wire_response')
         if not self.pick_softness:
             spec.pop('pick_softness')
+        if not self.pick_focus:
+            spec.pop('pick_focus')
         if self.pick_model == 'fixed':
             spec.pop('pick_model')
         if not self.pick_lead:
@@ -379,7 +387,7 @@ class SingleCoilGuitar(Instrument):
             return None, y
         level = contact * np.sqrt(np.mean(segment**2))
         lead = electric_launch.preparation(ctx.samples(length), ctx.sr, v.freq, wire,
-                                           self.voicing == 'wide', rng, level)
+                                             self.voicing == 'wide', rng, level, focus=self.pick_focus)
         return lead, y
 
     def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:

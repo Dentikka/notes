@@ -83,7 +83,7 @@ def differential(h, wire, r, frequency, wide):
     return taper * angle, taper * speed, taper * slip
 
 
-def preparation(n, sr, freq, wire, wide, rng, level):
+def preparation(n, sr, freq, wire, wide, rng, level, *, focus=0.):
     """Friction and string deflection while the pick is still in contact."""
     if n < 3 or not level:
         return np.zeros(n)
@@ -109,6 +109,11 @@ def preparation(n, sr, freq, wire, wide, rng, level):
     contact = (0.126 if wire == 0 else 0.19) if wide else 0.081
     pluck = u * contact * spectrum / spectral_rms
     pluck += (0.145 if wide else -0.32) * np.exp(t / 0.00136)
+    if focus:
+        # Two contact scales: a quiet approach and rapid loading just
+        # before release. Anchored to release even for a shortened lead.
+        # Calibrated on 42 isolated EG-IPT dual-pickup notes (see dual_pickup).
+        pluck *= 1.0 + 0.84 * focus * np.expm1(t / 0.0019)
     ramp = np.minimum(np.arange(n) / (sr * 0.008), 1.0) * np.minimum(np.arange(n - 1, -1, -1) / (sr * 0.00022), 1.0)
     return pluck * ramp * level
 

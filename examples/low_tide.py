@@ -79,6 +79,7 @@ def melody():
         amplified=False,
         linked_stops=True,
         pick_softness=1.0,
+        pick_focus=float(os.environ.get("NOTES_TIDE_FOCUS", "0")),
         sympathetic_model="extended",
         sympathetic=1.27,
         pick_return=0.31,
