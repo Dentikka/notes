@@ -754,7 +754,8 @@ class BowedString(Instrument):
             if not np.isfinite(value) or value < 0:
                 raise ValueError(f'{name} must be finite and nonnegative')
             controls[name] = value
-        n = ctx.samples(v.dur) + ctx.samples(self.release)
+        release = self.release_time_for(v.params)
+        n = ctx.samples(v.dur) + ctx.samples(release)
         t = np.arange(n) / ctx.sr
         dynamics = (bow_dynamics_points(v.params['bow_dynamics']) if 'bow_dynamics' in v.params
                     else self.bow_dynamics)
@@ -813,15 +814,17 @@ class BowedString(Instrument):
                                             cello=isinstance(self, Cello), concert=bridge is not None,
                                             color=getattr(self,'violin_color',0.))
             freq *= np.exp2(np.interp(t, stroke.time, stroke.pitch)/1200.)
-        lifting = isinstance(self, Cello) and self.bow_release and n and ctx.samples(v.dur)
+        ending = v.params.get('bow_end')
+        amount = (1. if ending else self.bow_release) if isinstance(self, Cello) else 0.
+        lifting = amount and n and ctx.samples(v.dur)
         if lifting:
             from notes.engine.cello_release import lift
 
             end = min(ctx.samples(v.dur), n-1)
             final = float(freq[end])
-            tail = lift(t, t[end], self.release, final, self.bow_release)
+            tail = lift(t, t[end], release, final, amount, ring=ending == "ring")
             # Stop adding finger vibrato to the freely ringing tail.
-            freq[end:] += self.bow_release * (final-freq[end:])
+            freq[end:] += amount * (final-freq[end:])
         rows = bow_response(v.params['bow_response']) if 'bow_response' in v.params else self.bow_response
         if rows and n:
             # Interpolate controls at 1 ms intervals, leaving audio phase at full rate.
@@ -932,11 +935,11 @@ class BowedString(Instrument):
             y *= 1 + (1.-texture)*0.025*np.sin(2*np.pi*1.4*t+modulation_phase)
             y *= np.interp(t, stroke.time, stroke.level)
         if bridge is None:
-            env = adsr(ctx.samples(v.dur), n, ctx.sr, attack, 0.3, 0.88, self.release)
+            env = adsr(ctx.samples(v.dur), n, ctx.sr, attack, 0.3, 0.88, release)
             if onset:
                 # Fast capture followed by a slower transfer of bow energy.
                 rise = .37 * -np.expm1(-u / .019) + .63 * -np.expm1(-u / .32)
-                gate = adsr(ctx.samples(v.dur), n, ctx.sr, .001, .3, 1., self.release)
+                gate = adsr(ctx.samples(v.dur), n, ctx.sr, .001, .3, 1., release)
                 env += onset * (.88 * rise * gate - env)
             if lifting:
                 env[end:] = env[end]
@@ -953,7 +956,7 @@ class BowedString(Instrument):
             gain = gain*10.**(db/20.)
         if moving and '_bow_dips' in v.params:
             soften_changes(y, ctx.sr, v.params['_bow_dips'])
-        return _body_equalize(self.level * gain * y * env, ctx.sr, body_eq, self.release)
+        return _body_equalize(self.level * gain * y * env, ctx.sr, body_eq, release)
 
 
 @register_instrument("violin")
@@ -999,6 +1002,8 @@ class Cello(BowedString):
 
     bow_release (0..1) models a bow lifting from a stopped string.
     Use release=.82 for the full natural decay. Shorter releases compress it.
+    Apply .param(bow_end="stop" | "lift" | "ring") to a note or complete
+    slur to select a short stop, normal lift or early lift with a ringing bass.
     """
 
     program: int | None = 42
@@ -1010,6 +1015,11 @@ class Cello(BowedString):
     cello_model: str = "classic"
     bow_onset: float = 0.
     bow_release: float = 0.
+
+    def release_time_for(self, params):
+        from notes.engine.cello_release import ending
+
+        return ending(params, self.release)
 
     def __post_init__(self):
         super().__post_init__()
