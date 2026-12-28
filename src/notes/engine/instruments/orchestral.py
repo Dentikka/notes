@@ -855,7 +855,8 @@ class BowedString(Instrument):
                 raise ValueError('invalid frequency on textured bow')
             stroke = bow_texture.variations(t, freq, touch, texture, texture_rng if bridge is not None else rng,
                                             cello=isinstance(self, Cello), concert=bridge is not None,
-                                            color=getattr(self,'violin_color',0.))
+                                            color=getattr(self,'violin_color',0.),
+                                            detail=getattr(self,'bow_detail',0.))
             freq *= np.exp2(np.interp(t, stroke.time, stroke.pitch)/1200.)
         ending = v.params.get('bow_end')
         amount = (1. if ending else self.bow_release) if isinstance(self, Cello) else 0.
@@ -1096,6 +1097,7 @@ class Cello(BowedString):
     cello_string: str = "neutral"
     position_colour: float = 0.
     relative_strings: bool = False
+    bow_detail: float = 0.
 
     def release_time_for(self, params):
         from notes.engine.cello_release import ending
@@ -1109,6 +1111,7 @@ class Cello(BowedString):
         bow_sensitivity('bow_onset', self.bow_onset)
         bow_sensitivity('bow_release', self.bow_release)
         bow_sensitivity('register_balance', self.register_balance)
+        bow_sensitivity('bow_detail', self.bow_detail)
         cello_contact.check_string(self.cello_string)
         bow_sensitivity('position_colour', self.position_colour)
         if type(self.relative_strings) is not bool:
@@ -1124,6 +1127,8 @@ class Cello(BowedString):
             spec.pop('bow_release')
         if not self.register_balance:
             spec.pop('register_balance')
+        if not self.bow_detail:
+            spec.pop('bow_detail')
         if self.cello_string == 'neutral':
             spec.pop('cello_string')
         if not self.position_colour:
@@ -1131,6 +1136,18 @@ class Cello(BowedString):
         if not self.relative_strings:
             spec.pop('relative_strings')
         return spec
+
+    @classmethod
+    def arco(cls, **overrides):
+        """Stopped cello with a single evolving contact through each slur.
+
+        bow_detail (0..1) redistributes bow_texture motion by harmonic
+        order. It has no effect with bow_texture=0. Vibrato is independent
+        and defaults to off. Use bow_end on notes to choose their release.
+        """
+        options = dict(bow_texture=1., bow_detail=1., bow_onset=1.,
+                       pressure=.49, bow_noise=.016, bow_noise_lowpass=4200.)
+        return cls.stopped(**{**options, **overrides})
 
     @classmethod
     def chamber(cls, **overrides):

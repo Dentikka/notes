@@ -34,7 +34,7 @@ class Stroke:
     rosin: np.ndarray
 
 
-def variations(t, freq, touch, amount, rng, *, cello, concert, color=0.0):
+def variations(t, freq, touch, amount, rng, *, cello, concert, color=0.0, detail=0.0):
     """Slow bow travel plus faster variations near the slipping contact.
 
     Controls are generated every 5 ms, with a final knot just beyond
@@ -63,6 +63,16 @@ def variations(t, freq, touch, amount, rng, *, cello, concert, color=0.0):
         )
         tilt = 0.67 * travel[:, 2] - 0.53 * travel[:, 0]
         colour = 0.63
+        if detail:
+            # Short contact changes are more prominent in upper partials.
+            # Reuse the same contact motion so changing this control does
+            # not move the bow or reseed the friction noise.
+            offset += detail * rate * (.24 * quick[:, 1] - .15 * slow[:, 1] + .10 * slow[:, 0])
+            amplitude -= detail * (.08 * medium[:, 0] + .062 * quick[:, 0])
+            upper = np.interp(h, (5., 8., 12., 22.), (0., 1., .45, 0.))
+            travel[:, 4:] += detail * upper * (.23 * quick[:, 4:] - .09 * slow[:, 4:])
+            gain *= 1. + detail * np.interp(h, (1., 3., 5., 8., 12.), (-.10, -.10, -.20, .17, 0.))
+            colour -= .10 * detail
     else:
         rate = np.interp(level, (0.35, 0.5, 0.65, 0.9), (1.58, 1.1, 0.94, 0.87))
         travel = 0.64 * slow + 0.52 * medium + 0.45 * quick
@@ -91,7 +101,7 @@ def variations(t, freq, touch, amount, rng, *, cello, concert, color=0.0):
     if cello:
         # A small redistribution between the lowest two modes, separate
         # from overall pressure, is most audible on the open strings.
-        exchange = 0.32 * amount * travel[:, 3]
+        exchange = (0.32 - .14 * detail) * amount * travel[:, 3]
         db[:, 0] -= exchange
         db[:, 1] += exchange
     # Avoid a systematic level increase from symmetric dB modulation.
