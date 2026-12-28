@@ -58,15 +58,16 @@ def cases(root, split, trills):
                 yield mic, group, wav, seq
 
 
-def render(seq, contact, prepared):
+def render(seq, contact, prepared, *, reset=0.):
     """Render the analysis prefix. Keep the same unison, losses, seed and gate."""
     instrument = Piano.grand(
-        register_model="balanced", damper_model="graded", restrike=contact, repetition_damping=prepared, key_return=1.0
+        register_model="balanced", damper_model="graded", restrike=contact, repetition_damping=prepared, key_return=1.0,
+        hammer_reset=reset,
     )
     events = [SimpleNamespace(pitch=n.pitch, time=n.onset, end=n.key_offset, vel=n.velocity / 127.0) for n in seq.notes]
     points = [(c.time, c.value / 127.0) for c in seq.controls if c.number == 64]
     motion = damper_motions(events, points, CLOCK, instrument.release_time())
-    plan = strikes(events, CLOCK, SR, contact, prepared)
+    plan = strikes(events, CLOCK, SR, contact, prepared, reset)
     end = events[-1].end + 0.16
     y = np.zeros(round(end * SR))
     for j, n in enumerate(seq.notes):

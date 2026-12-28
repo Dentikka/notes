@@ -35,6 +35,7 @@ class Strike:
     states: np.ndarray
     amount: float
     preparation: float = 0.0
+    travel: float = 1.0
 
     def incident(self, omega):
         """Read residual string velocity and displacement at hammer arrival."""
@@ -90,11 +91,25 @@ class PianoVoice(Voice):
     strike: Strike | None = None
 
 
-def strikes(events, tempo, sr, amount, preparation=0.0):
+def hammer_travel(gap, velocity, reset):
+    """Fraction of normal launch speed available on a fast, light return.
+
+    The MAPS soft repetition series lose attack energy as key-up gaps
+    drop below about 90 ms. Interpolate over the uncertain threshold
+    and retain a weak strike even when the key barely lifts.
+    """
+    soft = np.clip((52. - velocity * 127.) / 21., 0., 1.)
+    ready = np.clip((gap - .044) / .062, 0., 1.)
+    ready = ready * ready * (3. - 2. * ready)
+    return float(1. - .76 * reset * soft * (1. - ready))
+
+
+def strikes(events, tempo, sr, amount, preparation=0.0, reset=0.0):
     """Allocate O(notes * modes) state. Never mix keys, tracks or concurrent takes."""
     amount = strength(amount)
     preparation = strength(preparation, "repetition_damping")
-    if not amount and not preparation:
+    reset = strength(reset, "hammer_reset")
+    if not amount and not preparation and not reset:
         return {}
     by_key = defaultdict(list)
     for i, e in enumerate(events):
@@ -121,5 +136,17 @@ def strikes(events, tempo, sr, amount, preparation=0.0):
                     span = np.interp(events[i].pitch, (27., 45., 75., 88.), (0., 1., 1., 0.))
                     touch = np.clip((events[i].vel * 127.0 - 27.0) / 17.0, 0.0, 1.0)
                     early = preparation * speed * touch * span
-            plan[i] = Strike(j, times, states, amount, float(early))
+            travel = 1.
+            if reset and j and times[j] > times[j - 1]:
+                previous = events[items[j - 1][0]]
+                gap = (times[j] - round(tempo.seconds(previous.end) * sr)) / sr
+                # The isolated repeated-key measurements cover separated
+                # strokes. Do not penalize ties, overlapping notes or slow
+                # legato repeats. Fade out at the undamped and bass extremes.
+                interval = (times[j] - times[j - 1]) / sr
+                if 0. < gap < .106 and interval < .30:
+                    speed = np.interp(interval, (.21, .30), (1., 0.))
+                    span = np.interp(events[i].pitch, (30., 45., 82., 89.), (0., 1., 1., 0.))
+                    travel = hammer_travel(gap, events[i].vel, reset * span * speed)
+            plan[i] = Strike(j, times, states, amount, float(early), travel)
     return plan

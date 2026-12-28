@@ -32,6 +32,39 @@ def stem(s):
     return _render_track(s, "p")[1]
 
 
+def test_hammer_reset_changes_only_quiet_same_key_returns():
+    model = replace(LIVE, hammer_reset=1.)
+    assert "hammer_reset" not in LIVE.to_spec()
+    assert build_instrument(model.to_spec()) == model
+    pair = [(0, Note(62, .14, .25)), (.18, Note(62, .13, .22))]
+    s = score(model, pair)
+    a, b = stem(score(LIVE, pair)), stem(s)
+    np.testing.assert_array_equal(a[:, :2880], b[:, :2880])
+    assert 0 < np.linalg.norm(b[:, 3000:4300]) < np.linalg.norm(a[:, 3000:4300])
+    np.testing.assert_array_equal(b, stem(Score.from_json(s.to_json())))
+    for next_hit in [(.18, Note(63, .13, .22)), (.18, Note(62, .13, .60)),
+                     (.7, Note(62, .13, .22)), (.18, Note(62, .13, .22).param(hammer_speed=.9))]:
+        events = [pair[0], next_hit]
+        np.testing.assert_array_equal(stem(score(LIVE, events)), stem(score(model, events)))
+
+
+def test_hammer_reset_validation_and_tempo():
+    for bad in [True, -1., 1.01, np.nan, np.inf]:
+        with pytest.raises(ValueError, match="hammer_reset"):
+            replace(LIVE, hammer_reset=bad)
+    with pytest.raises(ValueError, match="graded"):
+        Piano.grand(hammer_reset=.5)
+    notes = [(0, Note(55, .20, .2)), (.32, Note(55, .07, .2))]
+    s = score(LIVE, notes)
+    plan = strikes(s.events_of("p"), s.tempo_map(), RATE, 0., reset=1.)
+    assert plan[0].travel == 1.
+    assert .24 < plan[1].travel < 1.
+    for pitch, gate, at in [(55, .4, .4), (55, .4, .3), (55, .6, .7), (21, .10, .15), (90, .10, .15)]:
+        notes = [(0, Note(pitch, gate, .2)), (at, Note(pitch, .07, .2))]
+        s = score(LIVE, notes)
+        assert strikes(s.events_of("p"), s.tempo_map(), RATE, 0., reset=1.)[1].travel == 1.
+
+
 def test_note_and_track_controls_preserve_midi_and_solo():
     notes = [(0, Note(69, 0.13, 0.69)), (0.25, Note(69, 0.16, 0.64))]
     ref = score(SOURCE, notes)
