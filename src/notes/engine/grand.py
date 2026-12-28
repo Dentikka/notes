@@ -132,7 +132,13 @@ def touch_gain(key, velocity, h, amount):
     return 10. ** (-amount * soft * depth / 20.)
 
 
-def modes(key,velocity,h,hz,decay,sustain,*,balanced=False,touch_voicing=0.):
+def fundamental_loss(key, rates):
+    """Additional dB/s at nominal sustain. Fade in above A3, blend near F#6."""
+    middle, high = rates
+    return float(np.interp(key, (57., 60., 88., 92.), (0., middle, middle, high)))
+
+
+def modes(key,velocity,h,hz,decay,sustain,*,balanced=False,touch_voicing=0.,fundamental_db=0.):
     """Initial readout, slow T60 in seconds and prompt loss in dB.
 
     Fit rates in the 8-second nominal sustain convention, then scale
@@ -151,6 +157,11 @@ def modes(key,velocity,h,hz,decay,sustain,*,balanced=False,touch_voicing=0.):
     gain -= amount*taper**2*(3.-2.*taper)*np.clip((h-2.)/5., 0., 1.)
     rate=np.minimum((60./decay)*(sustain/8.),42.+hz*.002)+r@RATE
     slow=60./np.maximum(3.+.002*hz,rate)*(sustain/8.)
+    if fundamental_db:
+        # Only the freely ringing fundamental changes. Limit a negative
+        # correction to half its nominal loss even for very long sustains.
+        original = 60./slow[0]
+        slow[0] = 60./max(.5*original, original+fundamental_db*(8./sustain))
     gain=10.**(gain/20.)
     drop=np.clip(drop,0.,24.)
     if balanced:
