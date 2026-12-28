@@ -107,3 +107,22 @@ def test_reset_clock_preserves_every_hit_and_flags_late_first(report):
     assert result["level"].mean() > 40 and abs(result["peak"]).max() < 1.
     with pytest.raises(ValueError, match="Truncated"):
         audit.profile(y[:, :round(notes[-1].onset*report.SR)], seq)
+
+
+@pytest.mark.parametrize("interval", [1, 2])
+def test_trill_has_separate_level_baselines(report, interval):
+    audit = importlib.import_module("hammer_reset_audit")
+    notes = [SimpleNamespace(pitch=64 + interval*(i%2), onset=.5 + .08*i,
+                             key_offset=.59 + .08*i, velocity=32) for i in range(30)]
+    seq = SimpleNamespace(notes=notes)
+    assert audit.affected(seq) == 28
+    wave = np.zeros((2, 4*report.SR))
+    for i, n in enumerate(notes):
+        j = round(report.SR*n.onset)
+        wave[:, j:j+2200] = (.1 if i%2 else .8)*np.sin(np.arange(2200)*2*np.pi*440/report.SR)
+    _, stats = audit.profile(wave, seq, f"TR{interval}")
+    assert stats['peak'].shape == (30,) and stats['adjacent_peak'].shape == (28,)
+    assert np.max(abs(stats['adjacent_peak'][:-2])) < .1
+    notes[3].pitch = 60
+    with pytest.raises(ValueError, match="alternating"):
+        audit.profile(wave, seq, f"TR{interval}")
