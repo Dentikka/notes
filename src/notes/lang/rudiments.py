@@ -1,10 +1,10 @@
-"""Short snare gestures with every stick contact on the score clock."""
+"""Gestures with every contact on the score clock."""
 
 import math
 import random
 from fractions import Fraction
 
-from notes.lang.music import BeatsLike, Music, beats, place
+from notes.lang.music import BeatsLike, Music, Note, beats, place
 from notes.lang.notation import hit
 
 
@@ -12,6 +12,38 @@ def _unit(value, name):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.0 <= value <= 1.0:
         raise ValueError(f"{name} must be in [0, 1]")
     return float(value)
+
+
+def trill(main, other, dur: BeatsLike = 1, *, pairs=4, rate_ratio=1.0, gate=0.98, vel=0.6, end_vel=None) -> Music:
+    """Alternate two pitches with exact total duration and equal spacing within each pair.
+
+    rate_ratio is final speed divided by initial speed. The speed changes
+    geometrically between pairs. Gate is a fraction of each note's time
+    slot. Dynamics are interpolated between the first and last pairs.
+    Place the resolution separately after the gesture.
+    """
+    width = beats(dur)
+    if type(pairs) is not int or pairs < 2 or width <= 0:
+        raise ValueError("use at least two pairs and a positive duration")
+    if isinstance(rate_ratio, bool) or not isinstance(rate_ratio, (int, float)) or not 1 / 16 <= rate_ratio <= 16:
+        raise ValueError("rate_ratio must be in [1/16, 16]")
+    hold = beats(gate)
+    if not 0 < hold <= 1:
+        raise ValueError("gate must be in (0, 1]")
+    start = _unit(vel, "vel")
+    finish = start if end_vel is None else _unit(end_vel, "end_vel")
+    # Bound denominator growth before normalizing the pair weights.
+    weights = [round(1_000_000 * rate_ratio ** (-i / (pairs - 1))) for i in range(pairs)]
+    unit = width / (2 * sum(weights))
+    parts = []
+    t = Fraction()
+    for i, weight in enumerate(weights):
+        step = weight * unit
+        strength = finish if i == pairs - 1 else start + (finish - start) * i / (pairs - 1)
+        for pitch in (main, other):
+            parts.append((t, Note(pitch, hold * step, strength)))
+            t += step
+    return place(parts, length=width)
 
 
 def snare_flam(dur: BeatsLike = Fraction(1, 4), *, gap: BeatsLike = Fraction(1, 16), vel=0.80, grace=0.5) -> Music:
