@@ -99,8 +99,10 @@ def response_gains(rows, pitches, velocities):
     return 10**(db*np.maximum(0., 1.-outside[:, None]/4.)/20.)
 
 
-def bow_phrases(events: Sequence[NoteEvent], tempo: TempoMap, *, fingerings: bool = False) -> list[NoteEvent]:
+def bow_phrases(events: Sequence[NoteEvent], tempo: TempoMap, *, fingerings: bool = False,
+                cello_fingerings: bool = False) -> list[NoteEvent]:
     """Keep independent voices separate, break at rests and reject ambiguous overlaps."""
+    string_key = 'cello_string' if cello_fingerings else 'violin_string'
     groups: dict[str, list[int]] = {}
     for i, e in enumerate(events):
         group = e.param('bow_group')
@@ -132,12 +134,12 @@ def bow_phrases(events: Sequence[NoteEvent], tempo: TempoMap, *, fingerings: boo
             other = dict(note.params)
             params.pop('bow_turn', None)
             turn = other.pop('bow_turn', None)
-            if fingerings:
+            if fingerings or cello_fingerings:
                 # Mirror the paired time knots below. An omitted assignment
                 # inherits the instrument default, not the previous fingering.
-                strings.extend((prev.param('violin_string'), note.param('violin_string')))
-                params.pop('violin_string', None)
-                other.pop('violin_string', None)
+                strings.extend((prev.param(string_key), note.param(string_key)))
+                params.pop(string_key, None)
+                other.pop(string_key, None)
             if other != params and {'bow_transition': .045, **other} != {'bow_transition': .045, **params}:
                 raise ValueError('continuous bow requires common note parameters, use velocity for dynamics')
             if any(name in params for name in ('pitch_points', 'bend', 'slide', 'bow_points')):
@@ -168,8 +170,8 @@ def bow_phrases(events: Sequence[NoteEvent], tempo: TempoMap, *, fingerings: boo
             # Only materialize the complete path once per connected phrase.
             if pos+1 == len(indices) or events[indices[pos+1]].time != note.end:
                 params['bow_points'] = tuple(points)
-                if strings:
-                    params['_violin_strings'] = tuple(strings)
+                if strings and (fingerings or any(s is not None for s in strings)):
+                    params[f'_{string_key}s'] = tuple(strings)
                 if turns:
                     params['_bow_turns'] = tuple(turns)
                 if dips:

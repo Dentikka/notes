@@ -10,6 +10,72 @@ from __future__ import annotations
 
 import numpy as np
 
+# Relative colour on the same pitch, fit to 31 pairs in the University
+# of Iowa mf arco scales. Rows are C, G, D, A, and the original response.
+_OPEN = (36, 43, 50, 57)
+_NAMES = ("C", "G", "D", "A", "neutral")
+_ORDERS = (1, 2, 3, 4, 6, 8, 12, 16)
+_COLOUR = (
+    (2.11, 2., -.31, -.59, -.21, .25, -1.11, -1.30),
+    (-.29, .03, 1.65, .39, -2.02, -.73, -.34, 1.53),
+    (.89, .66, .63, .41, .84, -2.18, .23, -2.15),
+    (-2.83, -2.75, -2.20, -.01, 1.44, 2.34, 1.34, 1.84),
+    (0.,) * 8,
+)
+
+
+def check_string(name):
+    if not isinstance(name, str) or name not in (*_NAMES, "auto"):
+        raise ValueError("cello_string needs neutral, auto, C, G, D or A")
+    return name
+
+
+def _wire(name, pitch):
+    if check_string(name) == "auto":
+        name = _NAMES[max(0, int(np.searchsorted(_OPEN, pitch, side="right")) - 1)]
+    index = _NAMES.index(name)
+    if index < 4 and pitch < _OPEN[index]:
+        raise ValueError(f"{pitch} is below open cello_string {name}")
+    return index
+
+
+def _wire_gain(index, velocity):
+    if index == 4:
+        return np.ones(80)
+    # A shared bridge correction, estimated from the same mf notes. Roll
+    # it off outside the observed partials. Forte brings the strings'
+    # spectra closer together, particularly D and A.
+    colour = np.array(_COLOUR[index])
+    strength = np.interp(velocity, (.32, .65, .88), (1., .8, .35))
+    common = np.array((-2., -.5, .5, 1.5, 2.25, 2.4, 2.4, 1.))
+    curve = common + strength * colour
+    return 10.**(np.interp(np.arange(1, 81), (*_ORDERS, 24), np.r_[curve, 0.])/20.)
+
+
+def string_gains(voice, default, t):
+    """Interpolate gain at written string changes, independent of vibrato."""
+    choice = voice.params.get("cello_string", default)
+    path = voice.params.get("bow_points")
+    names = voice.params.get("_cello_strings")
+    if names is None and choice == "neutral":
+        return None
+    if not path:
+        gain = _wire_gain(_wire(choice, voice.pitch), voice.vel)
+        return lambda k: gain[k-1]
+    if names is None:
+        names = (choice,) * len(path)
+    table = np.array([
+        _wire_gain(_wire(default if name is None else name, voice.pitch + p[1]), p[2])
+        for name, p in zip(names, path, strict=True)
+    ])
+    if np.all(table == table[0]):
+        return lambda k: table[0, k-1]
+    knots = np.array([point[0] for point in path])
+    right = np.clip(np.searchsorted(knots, t), 1, len(knots)-1)
+    u = np.clip((t-knots[right-1])/(knots[right]-knots[right-1]), 0., 1.)
+    weight = u*u*(3.-2.*u)
+    return lambda k: (1.-weight)*table[right-1, k-1] + weight*table[right, k-1]
+
 HARMONICS = np.r_[np.arange(1.0, 21.0), 23.0, 31.0, 42.0, 55.0, 70.0]
 COEFFICIENTS = np.array(
     [
