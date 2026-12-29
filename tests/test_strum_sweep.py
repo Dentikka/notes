@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from notes import Song, SteelGuitar, Track, strum
-from notes.ears.strum import fit_strum, fit_strum_clock
+from notes.ears.strum import fit_strum, fit_strum_clock, fit_strum_style
 from notes.engine import RenderContext, Voice, render_score
 from notes.engine.steel_sweep import response
 from notes.ir import Score
@@ -80,6 +80,23 @@ def test_sweep_fit_and_absolute_width():
         fit_strum(signal, sr, (None, None, None, None, None, 0))
 
 
+def test_shared_strum_style_crosses_chord_shapes():
+    cases = []
+    for form in ((None, 3, 2, 0, 1, 0), (0, 2, 2, 0, 0, 0), (None, None, 0, 2, 3, 2)):
+        span = sum(x is not None for x in form)-1
+        phrase = strum(form, 3, vel=.63, stroke="brush", spread=Fraction(span, 10), sweep_curve=.5, accent_db=-6.)
+        song = Song(Track("ref", SteelGuitar.concert())(phrase), bpm=100, sample_rate=24000, loudness=None)
+        cases.append((form, .63, song.render().audio[0]))
+    style = fit_strum_style(cases, 24000)
+    assert style.error_db < style.baseline_db
+    assert style.clock.strokes == 3
+    config = style.options(SHAPE, 100)
+    assert config["spread"] == Fraction(str(style.clock.gap_ms))*4/600
+    assert line(chord(**config))[-1].time == config["spread"]
+    with pytest.raises(ValueError, match="three different"):
+        fit_strum_style(cases[:1], 24000)
+
+
 @pytest.mark.parametrize("stroke", ["brush", "quick"])
 @pytest.mark.parametrize("direction", ["up", "down"])
 def test_sweep_has_a_shared_end_and_respects_skipped_strings(stroke, direction):
@@ -112,6 +129,26 @@ def test_default_speed_and_one_string():
         chord(stroke="other")
     with pytest.raises(ValueError, match="strum_touch"):
         response(np.zeros(50), 44100, "other")
+
+
+def test_soft_sweep_keeps_sustain_and_unstrummed_plucks():
+    sr = 24000
+    ctx = RenderContext(sr, 100)
+    normal = SteelGuitar.concert()
+    soft = SteelGuitar.concert(strum_softness=1.)
+    assert "strum_softness" not in normal.to_spec()
+    for bad in (True, np.nan, -.1, 1.01):
+        with pytest.raises(ValueError, match="strum_softness"):
+            SteelGuitar.concert(strum_softness=bad)
+
+    def play(instrument, **params):
+        return instrument.voice(Voice(110., 45, .8, .63, dict(string=5, **params)), ctx, np.random.default_rng(42))
+
+    np.testing.assert_array_equal(play(normal), play(soft))
+    for touch in ("brush_up", "brush_down"):
+        a, b = [play(model, strum_touch=touch) for model in (normal, soft)]
+        np.testing.assert_array_equal(a[sr//5:], b[sr//5:])
+        assert not np.array_equal(a[:sr//10], b[:sr//10])
 
 
 def test_response_commutes_with_gate_length_before_note_off():

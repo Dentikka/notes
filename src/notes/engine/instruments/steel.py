@@ -123,6 +123,7 @@ class SteelGuitar(Instrument):
     stereo_width: float = 0.
     open_stiffness: tuple[float, ...] = ()
     fret_losses: tuple[tuple[float, ...], ...] = ()
+    strum_softness: float = 0.
 
     @classmethod
     def concert(cls, **overrides):
@@ -138,6 +139,7 @@ class SteelGuitar(Instrument):
         stereo_width adds a short stereo reflection path in the track
         mixer. 1 is close, 3 is wide, negative values mirror the pair.
         The direct voice stays mono.
+        strum_softness (0..1) reduces the initial scrape on brush strokes.
         fret_losses rows hold (string, fret, H1 ... H10) extra dB/s.
         Only measured positions change, from 140 ms through 1.33 s.
         """
@@ -166,6 +168,7 @@ class SteelGuitar(Instrument):
         if losses and self.body_model != 'concert':
             raise ValueError('fret_losses requires concert body')
         object.__setattr__(self, 'fret_losses', tuple(losses.values()))
+        object.__setattr__(self, 'strum_softness', _check('strum_softness', self.strum_softness, 0., 1.))
         if not isinstance(self.open_stiffness, (list, tuple)) or len(self.open_stiffness) not in (0, 6):
             raise ValueError('open_stiffness requires six coefficients')
         object.__setattr__(self, 'open_stiffness',
@@ -210,6 +213,8 @@ class SteelGuitar(Instrument):
             spec.pop('open_stiffness')
         if not self.fret_losses:
             spec.pop('fret_losses')
+        if not self.strum_softness:
+            spec.pop('strum_softness')
         if not self.stereo_width:
             spec.pop('stereo_width')
         if not any(self.pick_edge):
@@ -412,7 +417,7 @@ class SteelGuitar(Instrument):
             outgoing.depart(y, sr)
         main = self.level*y*_gate(gate, n, sr, self.release)
         if 'strum_touch' in p and not legato:
-            main = sweep_response(main, sr, p['strum_touch'])
+            main = sweep_response(main, sr, p['strum_touch'], self.strum_softness)
         if lead is not None and lead_db is not None:
             rms = np.sqrt(np.mean(main[:ctx.samples(.1)]**2))
             lead *= rms*10.**(lead_db/20.)/max(1e-12, np.sqrt(np.mean(lead**2)))
