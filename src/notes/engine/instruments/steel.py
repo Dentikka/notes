@@ -140,6 +140,7 @@ class SteelGuitar(Instrument):
     hammer_on_db: float | tuple[float | None, ...] | None = None
     hammer_response: tuple[tuple[float, ...], ...] = ()
     match_fret_level: bool = False
+    hammer_levels: tuple[tuple[int, int, int, float], ...] = ()
 
     @classmethod
     def concert(cls, **overrides):
@@ -175,6 +176,8 @@ class SteelGuitar(Instrument):
         fret and H1–H5 offsets in dB. Only linked hammer-ons are affected.
         match_fret_level measures the same flanks as fit_fret_level when
         both notes are long enough. Applies to explicit dB targets only.
+        hammer_levels rows (string, ascending interval, destination fret,
+        relative dB) override hammer_on_db for calibrated positions only.
         """
         return cls.responsive(**{'body_model': 'concert', **overrides})
 
@@ -207,6 +210,19 @@ class SteelGuitar(Instrument):
                 raise ValueError('hammer_response needs unique playable positions')
             hammer[key] = (*key, *(_check('hammer_response', x, -12., 12.) for x in levels))
         object.__setattr__(self, 'hammer_response', tuple(hammer.values()))
+        if not isinstance(self.hammer_levels, (tuple, list)):
+            raise ValueError('hammer_levels must be a sequence')
+        targets = {}
+        for row in self.hammer_levels:
+            if not self.linked_stops or not isinstance(row, (tuple, list)) or len(row) != 4:
+                raise ValueError('hammer_levels requires linked stops and rows of four numbers')
+            wire, interval, fret, value = row
+            key = wire, interval, fret
+            if (any(type(x) is not int for x in key) or not 1 <= wire <= 6
+                    or not 1 <= interval <= fret <= 20 or key in targets):
+                raise ValueError('hammer_levels needs unique playable positions')
+            targets[key] = (*key, _check('hammer_levels', value, -24., 6.))
+        object.__setattr__(self, 'hammer_levels', tuple(targets.values()))
         if self.hammer_on_db is not None:
             if isinstance(self.hammer_on_db, (list, tuple)):
                 if len(self.hammer_on_db) != 6:
@@ -304,6 +320,8 @@ class SteelGuitar(Instrument):
             spec.pop('hammer_response')
         if not self.match_fret_level:
             spec.pop('match_fret_level')
+        if not self.hammer_levels:
+            spec.pop('hammer_levels')
         if not self.strum_softness:
             spec.pop('strum_softness')
         if not self.stereo_width:
@@ -382,8 +400,11 @@ class SteelGuitar(Instrument):
             if not self.linked_stops or incoming is None or not legato:
                 raise ValueError('fret_level_db requires an incoming linked note')
             level_db = _check('fret_level_db', p['fret_level_db'], -24., 6.)
-        elif self.hammer_on_db is not None and incoming is not None and v.pitch > incoming.previous_pitch:
+        elif incoming is not None and v.pitch > incoming.previous_pitch:
             target = self.hammer_on_db[string-1] if isinstance(self.hammer_on_db, tuple) else self.hammer_on_db
+            if self.hammer_levels:
+                key = string, v.pitch-incoming.previous_pitch, v.pitch-_STANDARD_TUNING[6-string]
+                target = next((row[3] for row in self.hammer_levels if row[:3] == key), target)
             if target is not None:
                 relative = np.clip(v.vel/incoming.previous_velocity, .4, 1.8)
                 level_db = np.clip(target+20.*np.log10(relative), -24., 6.)

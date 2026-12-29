@@ -52,6 +52,34 @@ def test_pool_frets():
         fret_steps(np.zeros(24000), 24000, step=0)
 
 
+def test_position_level_repeats_and_replacement():
+    g = SteelGuitar.concert(hammer_levels=((5, 1, 3, -5.), (6, 2, 2, -3.), (6, 1, 8, -1.)))
+    assert 'hammer_levels' not in SteelGuitar.concert().to_spec()
+    steps = [FretStep(t, k, db) for t, k, db in [(.2, 41, -2.), (.4, 41, -4.), (.6, 42, -5.), (.8, 43, -1.)]]
+    x = np.sin(np.arange(12000)*2*np.pi*90/12000)
+    m = voice_steel_hammers(g, [(6, x, 12000, steps)], position_levels=True)
+    assert m.match_fret_level and m.hammer_levels == ((5, 1, 3, -5.), (6, 2, 2, -3.), (6, 1, 1, -3.))
+    assert build_instrument(m.to_spec()) == m
+    for bad in [m.hammer_levels*2, [(6, 2, 1, -5.)], [(5, 1, 3, np.nan)], [(1, 3, 5)]]:
+        with pytest.raises(ValueError, match='hammer_levels'):
+            replace(g, hammer_levels=bad)
+
+
+def test_hammer_level_priority():
+    base = SteelGuitar.concert(hammer_on_db=-2.)
+    tuned = replace(base, hammer_levels=((6, 1, 3, -7.),))
+
+    def signal(inst, start=42, **params):
+        phrase = place([(0, Note(start, .15, .66).param(string=6)),
+                        (.15, Note(43, .2, .66).param(string=6, legato=True, **params))])
+        s = Song(Track("test", inst)(phrase), bpm=60, sample_rate=24000, loudness=None).compile()
+        return render_score(s).audio
+
+    np.testing.assert_array_equal(signal(tuned), signal(base, fret_level_db=-7.))
+    np.testing.assert_array_equal(signal(tuned, fret_level_db=-2.), signal(base))
+    np.testing.assert_array_equal(signal(tuned, 41), signal(base, 41))
+
+
 def test_automatic_hammer_drills():
     def drill(start, ratio):
         x = []
