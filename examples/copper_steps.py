@@ -1,8 +1,11 @@
 """Copper Steps. A slow sweep answers a melody on the first two strings."""
+import json
 import os
 from fractions import Fraction as Q
+from pathlib import Path
 
 from notes import Note, Room, Song, SteelGuitar, Track, place, strum
+from notes.ears.strum import StrumClock, StrumStyle
 
 # Fret shapes low to high. Durations of the sweeps are in milliseconds.
 BARS = [
@@ -21,9 +24,9 @@ BARS = [
 ]
 
 
-def build(shaped):
+def build(shaped, styles=None, softness=0.):
     guitar = SteelGuitar.concert(body_coupling=(0., 1., 1.), pick_edge=(1., .6),
-                                 sympathetic=.3, stereo_width=.82)
+                                 sympathetic=.3, stereo_width=.82, strum_softness=softness)
     notes, tempo = [], []
     for bar, (shape, bpm, ms, tilt, reply) in enumerate(BARS):
         start = bar*3
@@ -32,11 +35,13 @@ def build(shaped):
         form = [None if f == "x" else int(f) for f in shape]
         power = (.56, .53, .57, .49, .69, .74, .71, .61, .57, .51, .55, .44)[bar]
         sweep = dict(spread=Q(ms*bpm, 60000), accent_db=tilt) if shaped else {}
-        notes.append((start, strum(form, 3 if not reply else 1.94, vel=power, stroke="brush", **sweep)))
+        down = styles["down"].options(form, bpm) if styles else dict(stroke="brush", **sweep)
+        notes.append((start, strum(form, 3 if not reply else 1.94, vel=power, **down)))
         if 4 <= bar < 8:
             up = dict(spread=Q(55*bpm, 60000), accent_db=-4.) if shaped else {}
-            notes.append((start+Q(3, 2), strum([None]*3+form[-3:], .46, vel=.46, stroke="brush",
-                                               direction="up", **up)))
+            short = [None]*3+form[-3:]
+            reverse = styles["up"].options(short, bpm) if styles else dict(stroke="brush", direction="up", **up)
+            notes.append((start+Q(3, 2), strum(short, .46, vel=.46, **reverse)))
         for j, word in enumerate(reply.split()):
             if word == "-":
                 continue
@@ -49,4 +54,15 @@ def build(shaped):
                 bpm=76, tempo=tempo, sample_rate=44100, seed=716, loudness=-22.)
 
 
-song = build(os.getenv("NOTES_SWEEP", "1") == "1")
+def read_profiles(path):
+    rows = json.loads(Path(path).read_text(encoding="utf-8"))
+    for key, row in rows.items():
+        if row["clock"]:
+            row["clock"] = StrumClock(**row["clock"])
+        rows[key] = StrumStyle(**row)
+    return rows
+
+
+path = os.getenv("NOTES_STRUM_STYLE")
+song = build(os.getenv("NOTES_SWEEP", "1") == "1", read_profiles(path) if path else None,
+             float(os.getenv("NOTES_SWEEP_SOFTNESS", "0")))

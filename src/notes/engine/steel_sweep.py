@@ -6,7 +6,7 @@ from notes.engine.dsp import filt
 from notes.guitar_stroke import STROKES
 
 
-def response(y, sr, gesture):
+def response(y, sr, gesture, softness=0.):
     """Brief rise of the body after the direct pick sound, then a darker tail."""
     if not isinstance(gesture, str) or gesture not in STROKES:
         raise ValueError("unknown strum_touch")
@@ -37,4 +37,10 @@ def response(y, sr, gesture):
     # soundboard response over the next 160 ms.
     y = y + (dark - y) * np.minimum(1.0, t / .16)
     shelf = filt(y, "highshelf", min(1390.0, sr * 0.28), sr, 0.71, 6.0)
+    if softness:
+        # A soft brush reduces pick scrape more on the bass-first pass.
+        # Keep the late response and existing return stroke distinct.
+        depth = 14. if down else 3.
+        body_time = np.clip((t-.015)/.18, 0., 1.)
+        treble -= softness*depth*(1.-body_time)**2
     return (y + (shelf - y) * np.expm1(treble * np.log(10.0) / 20.0)) * np.exp(bloom * np.log(10.0) / 20.0)

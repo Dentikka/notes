@@ -110,15 +110,7 @@ def _profile(x):
     return 10*np.log10(np.maximum(1.e-5, energy/peak)), relative[1:]-relative[0]
 
 
-def fit_strum(audio, sr, frets, *, direction="down", stroke="brush", vel=.63, guitar=None, seed=219):
-    """Match one stroke to a known fingering using synthetic candidates.
-
-    Supply clean mono audio with less than 100 ms of leading silence.
-    Trim before the next stroke. A sustained take also constrains decay
-    up to 1.48 seconds after the attack.
-    Pass the result's spread(bpm) and accent_db to strum with the same
-    shape, direction, velocity and stroke. Only scalar controls are returned.
-    """
+def _candidate_error(audio, sr, frets, direction, stroke, vel, guitar, seed):
     x = np.asarray(audio, dtype=float)
     if type(sr) is not int or sr < 16000 or x.ndim != 1 or len(x) < .4*sr or not np.isfinite(x).all():
         raise ValueError("need finite mono audio at 16000 Hz or higher")
@@ -144,9 +136,12 @@ def fit_strum(audio, sr, frets, *, direction="down", stroke="brush", vel=.63, gu
         gain = 10**(params.get("source_gain_db", 0.)/20.)
         contacts.append((float(e.time/events[-1].time), lead, y, gain))
 
-    def error(width, accent):
+    def error(width, accent, curve=None):
         mix = np.zeros(2*_SR)
-        for (position, lead, y, gain), slope in zip(contacts, tilt, strict=True):
+        for j, ((position, lead, y, gain), slope) in enumerate(zip(contacts, tilt, strict=True)):
+            if curve is not None:
+                pos = (wires[j]-wires[0])/(wires[-1]-wires[0])
+                position = pos + curve*pos*(1.-pos)
             i = round(24*(70+width*position))
             gain *= 10**(accent*slope/20.)
             if lead is not None:
@@ -162,6 +157,19 @@ def fit_strum(audio, sr, frets, *, direction="down", stroke="brush", vel=.63, gu
 
     gesture = STROKES.get(f"{stroke}_{direction}")
     initial = float(gesture.spread if gesture else Fraction(1, 16))*600
+    return error, initial, abs(int(wires[-1]-wires[0]))
+
+
+def fit_strum(audio, sr, frets, *, direction="down", stroke="brush", vel=.63, guitar=None, seed=219):
+    """Match one stroke to a known fingering using synthetic candidates.
+
+    Supply clean mono audio with less than 100 ms of leading silence.
+    Trim before the next stroke. A sustained take also constrains decay
+    up to 1.48 seconds after the attack.
+    Pass the result's spread(bpm) and accent_db to strum with the same
+    shape, direction, velocity and stroke. Only scalar controls are returned.
+    """
+    error, initial, _ = _candidate_error(audio, sr, frets, direction, stroke, vel, guitar, seed)
     baseline = error(initial, 0.)
     best = (baseline, initial, 0.)
     for width in (initial, 24, 34, 55, 75, 100, 135, 175, 225, 275):
@@ -170,3 +178,46 @@ def fit_strum(audio, sr, frets, *, direction="down", stroke="brush", vel=.63, gu
             if cost < best[0]:
                 best = (cost, width, accent)
     return StrumFit(float(best[1]), best[2], best[0], baseline)
+
+
+@dataclass(frozen=True)
+class StrumStyle:
+    """Reusable brush stroke. Keep the standard trajectory if it scores best."""
+
+    clock: StrumClock | None
+    direction: str
+    accent_db: float
+    error_db: float
+    baseline_db: float
+
+    def options(self, frets, bpm):
+        if self.clock is None:
+            return dict(direction=self.direction, stroke="brush")
+        return dict(self.clock.options(frets, bpm), stroke="brush", accent_db=self.accent_db)
+
+
+def fit_strum_style(takes, sr, *, direction="down", guitar=None, seed=219):
+    """Fit a shared brush trajectory to (frets, velocity, mono audio) rows.
+
+    Use isolated chords in one direction. Each distinct shape contributes
+    one vote. Timing is estimated from sound, without contact annotations.
+    """
+    grid = [(gap, curve, tilt) for gap in (6., 12., 20., 32., 48., 60.)
+            for curve in (-.5, 0., .5) for tilt in (0., -6., 6.)]
+    groups = {}
+    count = 0
+    for frets, velocity, audio in takes:
+        error, initial, span = _candidate_error(audio, sr, frets, direction, "brush", velocity, guitar, seed+count)
+        costs = [error(initial, 0.)]
+        costs.extend(error(gap*span, tilt, curve) for gap, curve, tilt in grid)
+        groups.setdefault(tuple(frets), []).append(costs)
+        count += 1
+    if len(groups) < 3:
+        raise ValueError("need at least three different chord shapes")
+    scores = np.mean([np.mean(group, axis=0) for group in groups.values()], axis=0)
+    best = int(np.argmin(scores))
+    if not best:
+        return StrumStyle(None, direction, 0., float(scores[0]), float(scores[0]))
+    gap, curve, tilt = grid[best-1]
+    clock = StrumClock(direction, gap, curve, count)
+    return StrumStyle(clock, direction, tilt, float(scores[best]), float(scores[0]))
