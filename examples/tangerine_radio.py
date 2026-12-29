@@ -1,6 +1,9 @@
 """Tangerine Radio. A Dorian fingerstyle hook over a pocket funk quartet."""
 
+import json
+import os
 from fractions import Fraction as Q
+from pathlib import Path
 
 from notes import BassGuitar, EPiano, Note, RockKit, Room, Song, SteelGuitar, Track, hit, place
 
@@ -159,10 +162,14 @@ def build():
                 keys.append(
                     (at(i, t) + Q(j, 160), Note(k, n / 4 - 0.045, (0.54 if t == 0 else 0.46) * (1.0 - 0.05 * j)))
                 )
+    path = os.getenv("NOTES_STEEL_BALANCE")
+    colour = {}
+    if path:
+        colour = dict(fret_balance=json.loads(Path(path).read_text()), pick_edge=(0., .8), stereo_width=1.4)
     music = Track(
         "steel",
-        SteelGuitar.concert(body_coupling=(0.0, 1.0, 1.0), sympathetic=0.28),
-        gain=4.2,
+        SteelGuitar.concert(body_coupling=(0.0, 1.0, 1.0), sympathetic=0.28, **colour),
+        gain=2.6 if path else 4.2,
         pan=-0.08,
         fx=(Room(decay=0.74, mix=0.086),),
     )(place(lead, length=END))
