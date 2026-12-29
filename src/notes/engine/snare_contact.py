@@ -158,7 +158,7 @@ def _modes(profile, weights, t, u, tune, v, wires, mute, rim, rng, sr):
     return y
 
 
-def _contact(weights, u, rng, sr, brightness, wire_tau):
+def _contact(weights, u, rng, sr, brightness, wire_tau, settle=0.):
     """Energy of the initial crack, rebounds and diffuse wire buzz in each band."""
     noise = np.zeros_like(u)
     times = np.asarray(NOISE_TIMES)
@@ -179,6 +179,12 @@ def _contact(weights, u, rng, sr, brightness, wire_tau):
             continue
         filt_noise = sosfilt(_noise_band(sr, center), excitation)
         envelope = sum(g * g * state for g, state in zip(weights[k], states, strict=True) if g > 0.0)
+        if settle and center >= 4690:
+            # Move high-band energy from the stick pulse into the short buzz.
+            depth = np.interp(center, (4690, 6750, 9150, 12300), (1., 4., 9., 11.))
+            db = np.interp(u, (0., .003, .006, .009, .015, .08, .14, .2),
+                           (0., 0., -6., -4., depth, depth, .3*depth, 0.))
+            envelope *= 10.**(settle*db/10.)
         noise += filt_noise * np.sqrt(envelope) / np.sqrt(2.0 * center * 0.52 / sr)
     if brightness:
         noise += brightness * filt(noise, "highpass", min(3900.0, 0.36 * sr), sr, 0.7) * np.exp(-u / wire_tau)
@@ -204,8 +210,14 @@ def strike(kit, sr, rng, velocity, position, mute):
     weights = _excitation(model, v, point, wires, rim, pressure)
     head = _modes(profile, weights, t, u, 2.0 ** (kit.tune / 12.0), v, wires, pressure, rim, rng, sr)
     brightness = kit.wire_brightness * wires + max(0.0, kit.wires - 0.8)
-    noise = _contact(weights, u, rng, sr, brightness, kit.wire_tau)
+    settle = kit.snare_settle * (1.-rim)
+    noise = _contact(weights, u, rng, sr, brightness, kit.wire_tau, settle*wires*(1.-pressure)**2)
     signal = head + noise
+    if settle and model == "club" and pressure:
+        # A resting hand damps the head after the first stick contact.
+        close = np.clip((u-.006)/.014, 0., 1.)
+        contact = pressure**2 * (wires + (1.-wires)*max(0., 2.*pressure-1.))
+        signal *= 10.**(-settle*contact*(7.-2.*wires)*close*close*(3.-2.*close)/20.)
     # The peak of membrane response occurs after initial stick contact.
     if model == "studio":
         signal *= 1.0 + 0.31 * np.exp(-(((u - 0.007) / 0.004) ** 2))
