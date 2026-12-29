@@ -7,6 +7,34 @@ from notes.ir import Score
 from notes.performance import read_midi_performance
 
 
+@pytest.mark.parametrize("instrument", [Violin.concert(), Cello.arco()])
+def test_finger_change_is_local_to_incoming_note(instrument):
+    a = Note(60, 1)
+    b = Note(65, 1).finger_change(transition=.4, dip_db=4., dip_time=.25)
+    c = Note(62, 1).finger_change(transition=.02)
+    line = cat(a, b, c, a).slur(transition=.06, dip_db=2.)
+    score = Song(Track('part', instrument)(line), bpm=60, sample_rate=16000).compile()
+    single, = bow_phrases(score.events, score.tempo_map())
+    np.testing.assert_allclose(np.array(single.param('bow_points'))[:, 0], [.8, 1.2, 1.99, 2.01, 2.97, 3.03])
+    np.testing.assert_allclose(single.param('_bow_dips'), [(1., .125, 4.), (3., .07, 2.)])
+    np.testing.assert_array_equal(render_score(score).audio, render_score(Score.from_json(score.to_json())).audio)
+
+
+def test_finger_change_handles_rests_turns_and_bad_input():
+    a = Note(60, .2)
+    b = Note(65, .2).finger_change(transition=.6, dip_db=4.)
+    line = cat(b, a, Rest(.1), a, b.rebow(), a, b).slur()
+    score = Song(Track('part', Violin())(line), bpm=60).compile()
+    left, right = bow_phrases(score.events, score.tempo_map())
+    assert left.param('_bow_dips') is None
+    assert len(right.param('_bow_turns')) == 1
+    np.testing.assert_allclose(np.array(right.param('bow_points'))[:, 0], [.195, .205, .3775, .4225, .52, .68])
+    np.testing.assert_allclose(right.param('_bow_dips'), [(.6, .07, 4.)])
+    for bad in (True, 0., 1.5, np.nan):
+        with pytest.raises(ValueError, match="finger_change"):
+            a.finger_change(transition=bad)
+
+
 def test_continuous_bow_keeps_score_and_midi_with_tempo_change(tmp_path):
     phrase = cat(Note(55, 1, .4), Note(62, 1, .8), Note(60, 1, .6), Rest(.5), Note(57, 1)).slur()
     song = Song(Track('violin', Violin())(phrase), sample_rate=16000, tempo=[(0, 60), (1, 120)])

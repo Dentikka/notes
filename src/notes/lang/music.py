@@ -18,7 +18,7 @@ from enum import Enum
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
-from notes.ir.dynamics import bow_dynamics_points, bow_turn_controls
+from notes.ir.dynamics import bow_dynamics_points, bow_turn_controls, finger_change_controls
 from notes.lang.theory import parse_pitch
 
 if TYPE_CHECKING:
@@ -254,6 +254,15 @@ class Music:
             return self.param(bow_group=group, bow_transition=float(transition),
                               bow_dip_db=float(dip_db), bow_dip_time=float(dip_time))
         return self.param(bow_group=group, bow_transition=float(transition))
+
+    def finger_change(self, *, transition: float, dip_db: float = 0., dip_time: float = .14) -> Music:
+        """Override the incoming shift on a note inside a violin or cello slur.
+
+        All three controls replace slur defaults at this boundary only.
+        No shift occurs after a rest. A bow reversal retains its own ramps
+        and limits pitch travel to 10 ms. Score timing stays unchanged.
+        """
+        return self.param(finger_change=finger_change_controls((transition, dip_db, dip_time)))
 
     def rebow(self, group: str | _BowGroup = _BowGroup.INHERIT, *, brake: float = .115, recovery: float = .115,
               residual_db: float = -15., pause: float = 0.) -> Music:

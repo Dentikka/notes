@@ -4,6 +4,17 @@ from __future__ import annotations
 from numbers import Real
 
 
+def finger_change_controls(row) -> tuple[float, float, float]:
+    """Pitch transition in seconds and the depth and duration of the level dip."""
+    if (not isinstance(row, (tuple, list)) or len(row) != 3
+            or any(isinstance(v, bool) or not isinstance(v, Real) for v in row)):
+        raise ValueError('finger_change requires numeric transition, dip_db and dip_time')
+    width, depth, duration = row
+    if not (0 < width <= 1. and 0 <= depth <= 24. and 0 < duration <= .5):
+        raise ValueError('finger_change needs transition in (0,1] s, dip_db in [0,24] and dip_time in (0,.5] s')
+    return float(width), float(depth), float(duration)
+
+
 def bow_turn_controls(row) -> tuple[float, float, float, float]:
     """Braking time, recovery time (seconds), residual pressure level (dB)."""
     if (not isinstance(row, (tuple, list)) or len(row) != 4

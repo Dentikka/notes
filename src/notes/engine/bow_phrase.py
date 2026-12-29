@@ -8,7 +8,7 @@ from itertools import groupby
 import numpy as np
 
 from notes.engine.dsp import stable_seed
-from notes.ir.dynamics import bow_turn_controls
+from notes.ir.dynamics import bow_turn_controls, finger_change_controls
 from notes.ir.score import NoteEvent, TempoMap
 
 
@@ -180,6 +180,8 @@ def bow_phrases(events: Sequence[NoteEvent], tempo: TempoMap, *, fingerings: boo
     groups: dict[str, list[int]] = {}
     for i, e in enumerate(events):
         group = e.param('bow_group')
+        if e.param('finger_change') is not None:
+            finger_change_controls(e.param('finger_change'))
         if e.param('bow_turn') is not None:
             bow_turn_controls(e.param('bow_turn'))
         if group is not None:
@@ -208,6 +210,8 @@ def bow_phrases(events: Sequence[NoteEvent], tempo: TempoMap, *, fingerings: boo
             other = dict(note.params)
             params.pop('bow_turn', None)
             turn = other.pop('bow_turn', None)
+            params.pop('finger_change', None)
+            change = other.pop('finger_change', None)
             if fingerings or cello_fingerings:
                 # Mirror the paired time knots below. An omitted assignment
                 # inherits the instrument default, not the previous fingering.
@@ -219,6 +223,9 @@ def bow_phrases(events: Sequence[NoteEvent], tempo: TempoMap, *, fingerings: boo
             if any(name in params for name in ('pitch_points', 'bend', 'slide', 'bow_points')):
                 raise ValueError('continuous bow already defines its own pitch path')
             width = params.get('bow_transition', .045)
+            depth, duration = params.get('bow_dip_db', 0.), params.get('bow_dip_time', .14)
+            if change is not None:
+                width, depth, duration = finger_change_controls(change)
             if isinstance(width, bool) or not isinstance(width, (float, int)) or not 0 < width <= 1.:
                 raise ValueError('bow_transition must be in (0, 1] seconds')
             boundary = tempo.seconds(note.time)
@@ -232,7 +239,6 @@ def bow_phrases(events: Sequence[NoteEvent], tempo: TempoMap, *, fingerings: boo
                 recovery = min(recovery, .45*(tempo.seconds(note.end)-boundary)-pause/2.)
                 turns.append((local, brake, recovery, level, pause))
                 half = min(half, .005, brake, recovery)
-            depth, duration = params.get('bow_dip_db', 0.), params.get('bow_dip_time', .14)
             if (any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (depth, duration))
                     or not 0 <= depth <= 24 or not 0 < duration <= .5):
                 raise ValueError('invalid bow dip depth or duration')

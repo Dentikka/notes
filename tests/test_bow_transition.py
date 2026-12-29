@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from notes.ears.bow_transition import bow_transition
@@ -16,6 +18,16 @@ def test_known_ramp_and_level_dip(first, second):
         assert r.center == pytest.approx(.5, abs=.005)
         assert r.width == pytest.approx(.126, abs=.007)
         assert r.dip_db == pytest.approx(6., abs=.8)
+        controls = r.finger_controls()
+        assert controls["transition"] == pytest.approx(.246, abs=.016)
+        assert controls["dip_db"] == r.dip_db
+        assert controls["dip_time"] == controls["transition"]
+        borrowed = r.finger_controls(transfer=True)
+        assert borrowed["transition"] == pytest.approx((controls["transition"]+.4)/2)
+        quick = replace(r, width=.035, dip_db=-2.)
+        assert quick.finger_controls(transfer=True) == dict(transition=.01, dip_time=.14, dip_db=0.)
+        with pytest.raises(ValueError, match="boolean"):
+            r.finger_controls(transfer=1)
 
 
 def test_unpitched_and_mislabeled_flanks_fail():
