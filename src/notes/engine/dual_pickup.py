@@ -156,6 +156,22 @@ def loss_clock(t):
     return u + .52 * np.expm1(-u / .52)
 
 
+def upper_balance(gain, wire, pitch, hardness, amount):
+    """Broad partial deficits on EG-IPT HB-couple at high stopped positions.
+
+    Apply after left-hand excitation, before the pickup load. Avoid
+    filling comb zeros or boosting broadband scrape with the harmonics.
+    """
+    depth = amount*np.interp(pitch, (64., 70., 77.), (0., .72, 1.))
+    depth *= np.interp(hardness, (.45, .70, 1.), (1., .48, 0.))
+    if not depth:
+        return gain
+    curve = ((3., 2.5, 3., 4., 3., 2.), (3., 4., 3.5, 4., 3., 2.))[wire]
+    out = gain.copy()
+    out[1:7] *= 10.**(depth*np.asarray(curve)/20.)
+    return out*(np.linalg.norm(gain)/max(np.linalg.norm(out), 1.e-12))
+
+
 def pick_edge(wire, hz):
     """Initial and settled partial corrections in dB, high E first.
 

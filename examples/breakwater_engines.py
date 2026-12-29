@@ -84,6 +84,7 @@ def electric(*, lead=False):
         wound_loss=1.0,
         b_string_loss=1.0,
         pick_return=0.31,
+        upper_balance=float(os.getenv("NOTES_UPPER_BALANCE", "0")) if lead and setting != "bridge" else 0.,
     )
 
 
