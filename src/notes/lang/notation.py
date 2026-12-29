@@ -26,7 +26,7 @@ __all__ = ["chord", "chords", "euclid", "hit", "melody", "parse_hits", "steps", 
 
 def strum(frets: Sequence[int | None], dur: BeatsLike = 1, *, vel: float = .75,
           spread: BeatsLike | None = None, direction: str = 'down', stroke: str = 'even',
-          accent_db: float = 0.) -> Music:
+          accent_db: float = 0., sweep_curve: BeatsLike | None = None) -> Music:
     """Sweep a standard guitar shape in low-to-high string notation.
 
     strum((None, 3, 2, 0, 1, 0)) plays an open C downstroke. None skips
@@ -36,6 +36,8 @@ def strum(frets: Sequence[int | None], dur: BeatsLike = 1, *, vel: float = .75,
     'quick' vary contact spacing and string pressure with direction. An
     explicit spread overrides the width but keeps the trajectory. accent_db
     adds a linear level tilt in stroke order, last string minus first.
+    sweep_curve (-1..1) overrides acceleration independently of width.
+    Negative values space the last contacts farther apart.
     """
     if len(frets) != 6 or any(f is not None and (type(f) is not int or not 0 <= f <= 24) for f in frets):
         raise ValueError('frets must contain six integers 0..24 or None')
@@ -46,6 +48,9 @@ def strum(frets: Sequence[int | None], dur: BeatsLike = 1, *, vel: float = .75,
     if stroke not in ('even', 'brush', 'quick'):
         raise ValueError('stroke must be even, brush or quick')
     gesture = None if stroke == 'even' else STROKES[f'{stroke}_{direction}']
+    curve = (gesture.bend if gesture else Fraction(0)) if sweep_curve is None else beats(sweep_curve)
+    if not -1 <= curve <= 1:
+        raise ValueError('sweep_curve must be between -1 and 1')
     if spread is None:
         spread = Fraction(1, 16) if gesture is None else gesture.spread
     length, width = beats(dur), beats(spread)
@@ -63,7 +68,7 @@ def strum(frets: Sequence[int | None], dur: BeatsLike = 1, *, vel: float = .75,
     notes = []
     for i in indices:
         x = Fraction(abs(i-indices[0]), span)
-        start = width*(gesture.offset(x) if gesture else x)
+        start = width*(x+curve*x*(1-x))
         note = Note(tuning[i]+frets[i], length-start, vel).param(string=6-i)
         if len(indices) > 1 and (gesture or accent_db):
             gain = gesture.pressure_db[i]-center if gesture else 0.

@@ -1,4 +1,4 @@
-"""Estimate the sweep and pressure of one isolated acoustic chord."""
+"""Estimate guitar sweep timing from string contacts or an isolated chord."""
 
 from dataclasses import dataclass
 from fractions import Fraction
@@ -11,6 +11,65 @@ from notes.engine import RenderContext, Voice
 from notes.guitar_stroke import STROKES
 
 _SR = 24000
+
+
+@dataclass(frozen=True)
+class StrumClock:
+    """Timing per physical string gap, independent of sound and tempo."""
+
+    direction: str
+    gap_ms: float
+    curve: float
+    strokes: int
+
+    def options(self, frets, bpm):
+        """Return strum keywords for a shape at a locally constant tempo."""
+        if not np.isfinite(bpm) or bpm <= 0:
+            raise ValueError("expected positive tempo")
+        active = [i for i, fret in enumerate(frets) if fret is not None]
+        if len(frets) != 6 or not active:
+            raise ValueError("expected six strings with at least one sounded")
+        span = active[-1]-active[0]
+        width = Fraction(str(self.gap_ms))*span*Fraction(str(bpm))/60000
+        return dict(direction=self.direction, spread=width, sweep_curve=Fraction(str(self.curve)))
+
+
+def fit_strum_clock(strokes):
+    """Estimate timing from sweeps of three to six strings in one direction.
+
+    Each stroke is a sequence of (string, onset_seconds), in playing order.
+    String 1 is high E. Estimate one acceleration per stroke, then take
+    medians so that longer chords and occasional hesitations do not dominate.
+    """
+    gaps, curves = [], []
+    direction = None
+    for stroke in strokes:
+        pairs = list(stroke)
+        if not 3 <= len(pairs) <= 6:
+            raise ValueError("need three to six contacts per stroke")
+        wires, times = zip(*pairs, strict=True)
+        if any(type(w) is not int or not 1 <= w <= 6 for w in wires):
+            raise ValueError("expected strings 1..6")
+        steps = np.diff(wires)
+        if not (np.all(steps > 0) or np.all(steps < 0)):
+            raise ValueError("wire contacts must be strictly monotone")
+        way = "down" if steps[0] < 0 else "up"
+        if direction is not None and way != direction:
+            raise ValueError("fit each direction separately")
+        direction = way
+        t = np.asarray(times, dtype=float)
+        if t.ndim != 1 or not np.isfinite(t).all() or np.any(np.diff(t) <= 0):
+            raise ValueError("expected strictly increasing finite onset times")
+        width = t[-1]-t[0]
+        x = (np.asarray(wires)-wires[0])/(wires[-1]-wires[0])
+        basis = x*(1.-x)
+        residual = (t-t[0])/width-x
+        curves.append((basis @ residual)/(basis @ basis))
+        gaps.append(1000.*width/abs(wires[-1]-wires[0]))
+    if not gaps:
+        raise ValueError("no strokes")
+    bend = float(np.clip(np.median(curves), -1., 1.))
+    return StrumClock(direction, round(float(np.median(gaps)), 4), round(bend, 5), len(gaps))
 
 
 @dataclass(frozen=True)
