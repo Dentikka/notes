@@ -3,6 +3,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from notes import Note, Rest, Score, Song, Track, Violin, cat
+from notes.ears.bow_entry import entry_levels, fit_pressure_rise
 from notes.engine import build_instrument, render_score
 from notes.engine.base import RenderContext, Voice
 from notes.engine.bow_phrase import bow_phrases
@@ -10,9 +11,48 @@ from notes.engine.violin_bridge import _weights, envelope
 from notes.export.midi import write_midi
 
 
+def test_entry_fit_uses_distinct_keys_and_ignores_gain():
+    a = wave(Violin.concert(), length=1.2)
+    assert entry_levels(a, 16000) == pytest.approx(entry_levels(-.1*a, 16000))
+    for bad in (a[:1000], a*np.nan, a*0):
+        with pytest.raises(ValueError):
+            entry_levels(bad, 16000)
+    levels = np.array([-12., -10., -7.])
+    rows = [(k, levels-3., levels, levels-6.) for k in (64, 65, 66)]
+    assert fit_pressure_rise(rows + [(67, levels, levels, levels-6.)]*6) == pytest.approx(.5)
+    with pytest.raises(ValueError):
+        fit_pressure_rise(rows[:1]*4)
+    with pytest.raises(ValueError):
+        fit_pressure_rise([(k, levels, levels, levels) for k in range(60, 64)])
+
+
 def wave(source, pitch=69.0, *, sr=16000, length=0.48, vel=0.65, seed=82, **params):
     v = Voice(440 * 2 ** ((pitch - 69) / 12), pitch, length, vel, params)
     return source.voice(v, RenderContext(sr, 60.0), np.random.default_rng(seed))
+
+
+@pytest.mark.parametrize("rate", [16000, 44100, 96000])
+def test_pressure_rise_has_one_entry_and_preserves_sustain(rate):
+    base = Violin.concert(bow_capture=1.)
+    new = replace(base, pressure_rise=1.)
+    assert "pressure_rise" not in base.to_spec()
+    assert build_instrument(new.to_spec()) == new
+    with pytest.raises(ValueError, match="pressure_rise"):
+        Violin(pressure_rise=.6)
+    for bad in (True, np.nan, 1.01, -.1):
+        with pytest.raises(ValueError, match="pressure_rise"):
+            replace(base, pressure_rise=bad)
+    ratios = []
+    for vel in (.35, .65, .9):
+        params = dict(sr=rate, vel=vel, length=1.1)
+        a, b = [wave(g, **params) for g in (base, new)]
+        n = round(.08*rate)
+        ratios.append(np.linalg.norm(b[:n])/np.linalg.norm(a[:n]))
+        np.testing.assert_array_equal(a[round(.54*rate):], b[round(.54*rate):])
+        np.testing.assert_array_equal(b, wave(base, pressure_rise=1., **params))
+    assert 0 < ratios[0] < ratios[1] < ratios[2] < 1.
+    np.testing.assert_array_equal(wave(base, sr=rate, legato=True), wave(new, sr=rate, legato=True))
+    np.testing.assert_array_equal(wave(new, sr=rate, vel=.36), wave(new, sr=rate, vel=.36, soft_entry=1.))
 
 
 @pytest.mark.parametrize("rate", [16000, 44100, 96000])
