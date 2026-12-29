@@ -3,10 +3,37 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from notes import Note, Score, SingleCoilGuitar, Song, Track, place
-from notes.ears.pick_envelopes import fit_pick_envelopes
+from notes.ears.pick_envelopes import fit_pick_envelopes, fit_pick_treble
 from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.coil import OPEN
 from notes.engine.dual_pickup import modes
+
+
+def test_pick_treble_respects_frets_and_shape():
+    sr = 24000
+    phase = np.arange(sr//2)*2*np.pi/sr
+    ref = np.sin(220*phase) + .05*np.sin(3300*phase)
+    syn = np.sin(220*phase) + .2*np.sin(3300*phase)
+    pairs = [(5, fret, ref, syn) for fret in (1, 3, 5)]
+    table = fit_pick_treble(pairs, sr)
+    assert table[4] == pytest.approx((-10.1,)*4, abs=.1)
+    assert all(not row for i, row in enumerate(table) if i != 4)
+    for bad in ([], pairs[:1]*4, [(1, 0, ref[:20], syn)], [(1, 0, ref, syn*0)]):
+        with pytest.raises(ValueError):
+            fit_pick_treble(bad, sr)
+    g = SingleCoilGuitar.dual_pick(bridge_only=True)
+    assert "pick_treble" not in g.to_spec()
+    tuned = replace(g, pick_treble=table)
+    assert build_instrument(tuned.to_spec()).pick_treble == table
+    for bad in (table[:5], [(0.,)*3]*6, [(np.nan,)*4]*6, [(7.,)*4]*6):
+        with pytest.raises(ValueError, match="pick_treble"):
+            replace(g, pick_treble=bad)
+    for string in (4, 5):
+        pitch = OPEN[string-1]+3
+        v = Voice(440*2**((pitch-69)/12), pitch, 1., .7, dict(string=string))
+        a, b = [m.voice(v, RenderContext(sr, 90), np.random.default_rng(411)) for m in (g, tuned)]
+        assert np.array_equal(a, b) == (string == 4)
+        np.testing.assert_array_equal(a[sr:], b[sr:])
 
 
 def test_warm_bridge_changes_sustained_high_e_and_b_only():

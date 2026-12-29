@@ -174,6 +174,7 @@ class SingleCoilGuitar(Instrument):
     bridge_profile: str = "standard"
     fret_excitation: float = 0.
     pull_off_level: float = 0.
+    pick_treble: tuple = ()
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -206,6 +207,8 @@ class SingleCoilGuitar(Instrument):
 
         For a direct signal use amplified=False. The integrated layout
         supersedes the optional layout and wire_response of flex_pick.
+        pick_treble accepts six rows of four dB offsets at 50, 140, 295
+        and 405 ms for upper modes. Empty rows leave a string unchanged.
         pick_envelopes accepts six tables of (seconds, H1 gain, H2 gain, ...)
         from high E to low E. Supply () for a string that needs no adjustment.
         Applies to picked notes only, before pickup loading and effects.
@@ -287,6 +290,17 @@ class SingleCoilGuitar(Instrument):
         object.__setattr__(self, 'bridge_attack', _control('bridge_attack', self.bridge_attack, 0., 1.))
         if self.bridge_attack and not self.bridge_only:
             raise ValueError('bridge_attack requires bridge_only')
+        rows = self.pick_treble
+        if not isinstance(rows, (tuple, list)) or len(rows) not in (0, 6):
+            raise ValueError('pick_treble requires six string rows')
+        for row in rows:
+            if not isinstance(row, (tuple, list)) or len(row) not in (0, 4):
+                raise ValueError('pick_treble needs four values or an empty row')
+            for db in row:
+                _control('pick_treble', db, -12., 6.)
+        if rows and self.pick_model != 'dual':
+            raise ValueError('pick_treble requires dual_pick')
+        object.__setattr__(self, 'pick_treble', tuple(tuple(map(float, r)) for r in rows) if any(rows) else ())
         if self.bridge_profile not in ('standard', 'warm'):
             raise ValueError('bridge_profile must be standard or warm')
         if self.bridge_profile != 'standard' and not self.bridge_only:
@@ -420,6 +434,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('pull_off_level')
         if not self.pick_envelopes:
             spec.pop('pick_envelopes')
+        if not self.pick_treble:
+            spec.pop('pick_treble')
         for key in ('pick_softness', 'pick_focus', 'length_loss', 'wire_dispersion', 'wound_loss', 'b_string_loss'):
             if not getattr(self, key):
                 spec.pop(key)
@@ -647,6 +663,12 @@ class SingleCoilGuitar(Instrument):
         if self.bridge_attack and i == 0 and not legato and incoming is None:
             table = dual_pickup.high_e_attack(self.bridge_attack, v.freq)
         pluck = np.asarray(table) if table else None
+        treble = self.pick_treble[i] if self.pick_treble and not legato and incoming is None else ()
+        if treble:
+            # Keep the contact noise separate. Return to the unmodified
+            # long-term string response outside the observed interval.
+            shelf = np.clip((mode*v.freq-1900.)/600., 0., 1.)
+            curve_db = np.interp(t, (0., .05, .14, .295, .405, .8), (0., *treble, 0.))
         if softness:
             attack_db, held_db = dual_pickup.pick_edge(i, mode*v.freq)
             contact_decay = np.exp(-t/.13)
@@ -725,6 +747,8 @@ class SingleCoilGuitar(Instrument):
                     envelope *= np.exp((np.log(10.)/20.)*self.wire_response*change)
                 if pluck is not None and k+1 < pluck.shape[1]:
                     envelope *= np.interp(t, pluck[:, 0], pluck[:, k+1])
+                if treble and shelf[k]:
+                    envelope *= np.exp((np.log(10.)/20.)*shelf[k]*curve_db)
                 y += (gain[k]*envelope+edge[k]*edge_time)*wave*ceiling
             else:
                 # Scale integrated losses, including the fret correction.

@@ -24,7 +24,7 @@ LINES = [
 ]
 
 
-def build(mic, filter_position=.5, envelopes=(), bridge_attack=0., profile="standard"):
+def build(mic, filter_position=.5, envelopes=(), bridge_attack=0., profile="standard", treble=()):
     events = []
     for i, bar in enumerate(LINES):
         tick = 0
@@ -51,6 +51,7 @@ def build(mic, filter_position=.5, envelopes=(), bridge_attack=0., profile="stan
         bridge_profile=profile,
         bridge_attack=bridge_attack,
         pick_envelopes=envelopes,
+        pick_treble=treble,
         amplified=False,
         linked_stops=True,
         fret_response=1.0,
@@ -81,6 +82,8 @@ def build(mic, filter_position=.5, envelopes=(), bridge_attack=0., profile="stan
 
 
 path = os.getenv("NOTES_PICK_ENVELOPES")
+treble_path = os.getenv("NOTES_PICK_TREBLE")
 song = build(os.getenv("NOTES_MIC", "stack_ribbon"), float(os.getenv("NOTES_RODENT_FILTER", ".5")),
              json.loads(Path(path).read_text(encoding="utf-8")) if path else (),
-             float(os.getenv("NOTES_BRIDGE_ATTACK", "0")), os.getenv("NOTES_BRIDGE_PROFILE", "standard"))
+             float(os.getenv("NOTES_BRIDGE_ATTACK", "0")), os.getenv("NOTES_BRIDGE_PROFILE", "standard"),
+             json.loads(Path(treble_path).read_text(encoding="utf-8")) if treble_path else ())
