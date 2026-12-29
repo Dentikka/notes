@@ -58,7 +58,26 @@ def _pitches(peaks):
         if np.any((harmonic >= 2) & (abs(ratio-harmonic) < .025*harmonic)):
             continue
         notes.append((key, positions[j]))
-    return tuple(k for k, _ in notes)
+    keys = tuple(k for k, _ in notes)
+    if len(keys) == 3:
+        # A fourth string a twelfth above the bass falls on its third
+        # harmonic. Reconsider a dominant peak only for a compact grip.
+        upper = keys[0]+19
+        if upper > keys[-1]:
+            high = np.max(db[abs(positions-upper) < .42], initial=-60.)
+            low = np.max(db[abs(positions-keys[0]) < .42], initial=-60.)
+            if high > -2. and high-low > 1.:
+                extended = (*keys, upper)
+                if any(max(f)-min(f) <= 2 for _, f in _grips(extended)):
+                    return extended
+    return keys
+
+
+def _grips(keys):
+    for wires in combinations(range(6), len(keys)):
+        frets = [k-_TUNING[w] for w, k in zip(wires, keys, strict=True)]
+        if min(frets) >= 0 and max(frets) <= 24:
+            yield wires, frets
 
 
 def _signature(peaks, keys, key):
@@ -145,10 +164,7 @@ class GuitarVoicingModel:
             return None
         signatures = [_signature(peaks, keys, k) for k in keys]
         ranked = []
-        for wires in combinations(range(6), len(keys)):
-            frets = [k-_TUNING[w] for w, k in zip(wires, keys, strict=True)]
-            if min(frets) < 0 or max(frets) > 24:
-                continue
+        for wires, frets in _grips(keys):
             skips = wires[-1]-wires[0]+1-len(keys)
             cost = max(frets)-min(frets)+2*skips+.04*np.mean(frets)
             shape = [None]*6
