@@ -142,12 +142,24 @@ _PROFILE = (
 )
 
 
-def graded_curves(motion, pitch, sr, limit, release, *, preparation=0.):
+def graded_curves(motion, pitch, sr, limit, release, *, preparation=0., felt_return=0.):
     """Independent post-contact gains for the fundamental and overtone group."""
     motion = _motion(motion)
     fast, slow, share, lag, rate_change, mix_change = (np.interp(pitch, _KEYS, a) for a in _PROFILE)
     scale = .18/release
     delay = lag*.001*(1.-motion[0][1])**2*(1.-preparation)
+    if felt_return:
+        # A returning pedal damper travels before it starts absorbing
+        # energy. On a dry key the finger already started the return.
+        # Use exposure time so re-pedalling freezes accrued losses.
+        depth = motion[0][1]
+        travel = np.interp(pitch, (24., 40., 58., 68., 76., 88.), (.028, .032, .022, .014, 0., 0.))
+        delay *= 1. - felt_return*.52
+        delay += felt_return*travel*depth**2*(1.-preparation)
+        # The slow component carries the remaining vibration after
+        # the initial impact. Preserve the fast component's rate.
+        relief = np.interp(pitch, (24., 36., 45., 56., 66., 76., 88.), (0., .14, .38, .44, .36, .12, 0.))
+        slow *= 1. - felt_return*relief
     budget = .012+65./(min(fast, slow)*scale*min(1., 1.+rate_change))
     active = np.maximum(0., _exposure(motion, sr, limit, budget, delay)-delay)
     contact = scale*(active+.012*np.expm1(-active/.012))
@@ -158,11 +170,12 @@ def graded_curves(motion, pitch, sr, limit, release, *, preparation=0.):
     return gains(contact, share), gains(contact*(1.+rate_change), np.clip(share*(1.+mix_change), .01, .85))
 
 
-def render_graded(render_key, v, ctx, rng, *, limit, release):
+def render_graded(render_key, v, ctx, rng, *, limit, release, felt_return=0.):
     """Damp string modes but let the independently excited board decay naturally."""
     strike = getattr(v, 'strike', None)
     early = strike.preparation if strike is not None else 0.
-    low, high = graded_curves(v.damper_motion, v.pitch, ctx.sr, limit, release, preparation=early)
+    low, high = graded_curves(v.damper_motion, v.pitch, ctx.sr, limit, release, preparation=early,
+                              felt_return=felt_return)
     gate = ctx.samples(v.dur)
     n = gate+len(low)
     extended = replace(v, dur=n/ctx.sr, damper_motion=())
