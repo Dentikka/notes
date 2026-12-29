@@ -9,9 +9,38 @@ from notes.ears.vibrato import (
     partial_motion,
     steady_levels,
 )
-from notes.engine import RenderContext, Voice, render_score
+from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.bow_phrase import bow_fluctuations, bowed_vibrato, finger_phase, shift_envelope
 from notes.ir import Score
+
+
+def test_finger_centre_delay_bounds_and_seed_isolation():
+    rng = np.random.default_rng(42)
+    t = np.arange(72000)/24000
+    def curve(t, amount):
+        return bowed_vibrato((), t, 3., .15, 5., .3, drift=amount, rng=rng)
+    change = curve(t, 1.) - curve(t, 0.)
+    assert not change[:7200].any()
+    assert change.std() > .01 and abs(change).max() < .073
+    np.testing.assert_array_equal(curve(t[:30000], 1.), curve(t, 1.)[:30000])
+    assert rng.random() == np.random.default_rng(42).random()
+
+
+@pytest.mark.parametrize("model", [Cello.arco, Violin.concert])
+def test_slow_bow_controls(model):
+    base = model(vibrato=.12)
+    assert {"bow_swell", "finger_drift"}.isdisjoint(base.to_spec())
+    v = Voice(220., 57, 1., .6, {})
+    def signal(g):
+        return g.voice(v, RenderContext(44100, 90), np.random.default_rng(7))
+    np.testing.assert_array_equal(signal(model(vibrato=0.)), signal(model(vibrato=0., finger_drift=1.)))
+    for key in ["finger_drift", "bow_swell"]:
+        with pytest.raises(ValueError, match=key):
+            model(**{key: np.nan})
+        inst = model(vibrato=.12, **{key: .85})
+        y = signal(inst)
+        assert not np.array_equal(y, signal(base))
+        np.testing.assert_array_equal(y, signal(build_instrument(inst.to_spec())))
 
 SR = 22050
 
