@@ -38,6 +38,10 @@ def build(profiles):
     pedal = [(3*i+t, level) for i in (*range(4), *range(12, 20), *range(32, 36))
              for t, level in ((.04, .76), (2.91, 0.))]
     tracks = studio_ensemble(pedal=pedal, **profiles)
+    acoustic = tracks["acoustic"]
+    # Bring the exposed arpeggio forward, then make room for the first downstroke.
+    ride = Fader(points=[(59, 0.), (60, 3.8), (66, 4.2), (71, 5.), (72, 0.)])
+    tracks["acoustic"] = replace(acoustic, fx=(*acoustic.fx, ride))
     if "electric_fader" not in profiles:
         lead = tracks["electric"]
         tracks["electric"] = replace(lead, fx=(*lead.fx, Fader(points=[(0, -5.)])))
