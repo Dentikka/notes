@@ -125,6 +125,7 @@ class SteelGuitar(Instrument):
     fret_losses: tuple[tuple[float, ...], ...] = ()
     strum_softness: float = 0.
     fret_balance: tuple[tuple[float, ...], ...] = ()
+    peak_softening: float = 0.
 
     @classmethod
     def concert(cls, **overrides):
@@ -145,6 +146,8 @@ class SteelGuitar(Instrument):
         Only measured positions change, from 140 ms through 1.33 s.
         fret_balance rows hold (string, fret, H1 ... H10) in dB. The
         readout retains the combined modal power at the anchor time.
+        peak_softening (0..1) rounds individual prominent upper partials
+        on high notes, retaining weak overtones and the pick transient.
         """
         return cls.responsive(**{'body_model': 'concert', **overrides})
 
@@ -157,6 +160,7 @@ class SteelGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
+        _check('peak_softening', self.peak_softening, 0., 1.)
         if not isinstance(self.fret_losses, (list, tuple)):
             raise ValueError('fret_losses must be a sequence')
         losses = {}
@@ -230,6 +234,8 @@ class SteelGuitar(Instrument):
             spec.pop('fret_losses')
         if not self.fret_balance:
             spec.pop('fret_balance')
+        if not self.peak_softening:
+            spec.pop('peak_softening')
         if not self.strum_softness:
             spec.pop('strum_softness')
         if not self.stereo_width:
@@ -366,6 +372,12 @@ class SteelGuitar(Instrument):
                 group *= 10.**(np.array(offsets[:len(group)])/20.)
                 group *= norm/max(np.linalg.norm(group), 1.e-15)
         coupled = any(self.body_coupling) and v.freq < 310.
+        soften = self.peak_softening*np.clip((v.pitch-55.)/10., 0., 1.)
+        if soften:
+            # Compare each mode to total power at the 55 ms anchor.
+            # A soft knee limits ringing partials without gating quiet ones.
+            total = 20.*np.log10(max(np.linalg.norm(gain), 1.e-12))
+            ceiling = np.interp(freq, (1100., 1650., 2500., 3500., 7000.), (0., -10., -17., -22., -25.))
         if coupled:
             prompt_rate, slow_rate = body_losses(freq, self.body_coupling)
             prompt_clock, plate_clock = coupling_clocks(t, self.sustain)
@@ -416,6 +428,12 @@ class SteelGuitar(Instrument):
                 envelope -= max(losses[k], min(0., floor))*duration
             if coupled and f < 310.:
                 envelope -= prompt_rate[k]*prompt_clock + slow_rate[k]*plate_clock
+            if soften and k and f > 1100.:
+                # Fade the threshold with the note so the tone does not
+                # brighten suddenly after the attack. Preserve modal phase.
+                excess = 20.*np.log10(max(abs(gain[k]), 1.e-12)) - total - ceiling[k]
+                excess += envelope - rate[k]*t + np.minimum(8., t*12.)
+                envelope -= .85*soften*np.clip(2.*np.logaddexp(0., excess*.5), 0., 12.)
             y += gain[k]*wave*np.exp(np.log(10.)/20.*envelope)
         if legato:
             if incoming is not None:

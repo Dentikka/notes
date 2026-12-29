@@ -165,7 +165,8 @@ def build():
     path = os.getenv("NOTES_STEEL_BALANCE")
     colour = {}
     if path:
-        colour = dict(fret_balance=json.loads(Path(path).read_text()), pick_edge=(0., .8), stereo_width=1.4)
+        colour = dict(fret_balance=json.loads(Path(path).read_text()), pick_edge=(0., .8),
+                      stereo_width=1.4, peak_softening=1.)
     music = Track(
         "steel",
         SteelGuitar.concert(body_coupling=(0.0, 1.0, 1.0), sympathetic=0.28, **colour),
