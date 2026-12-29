@@ -229,7 +229,24 @@ def bridge_response(wire, h, hz):
     return -17.*band, np.minimum(11., 6.*band + 4.*order)
 
 
-def modes(i, h, ratio, hz, position, pick, touch, *, neck_only=False, neck_profile="standard", bridge_only=False):
+def warm_bridge(wire, h, hz):
+    """Relative modal shelf for the EG-IPT bridge humbucker's high E and B.
+
+    The first two modes carry the body. Upper modes settle to a darker
+    balance than the Ibanez bridge reference. Retain the short pick pulse
+    on high E, where the residual grows after the first 70 ms.
+    """
+    if wire >= 2:
+        return 0., 0.
+    start = (2., 2.5)[wire]
+    span = np.clip((h-start)/1.6, 0., 1.)
+    band = np.clip((hz-750.)/1300., 0., 1.)
+    loss = span * (4.+5.*band)
+    return -loss, .68*loss if wire == 0 else 0.
+
+
+def modes(i, h, ratio, hz, position, pick, touch, *, neck_only=False, neck_profile="standard", bridge_only=False,
+          bridge_profile="standard"):
     level, slope, lift, phase = envelope(
         PARAMETERS, i, h, ratio, hz, position, pick, neck_only=neck_only, neck_profile=neck_profile,
         bridge_only=bridge_only
@@ -240,6 +257,10 @@ def modes(i, h, ratio, hz, position, pick, touch, *, neck_only=False, neck_profi
         settled, transient = bridge_response(i, h, hz*h)
         level += settled
         lift += transient
+        if bridge_profile == "warm":
+            settled, transient = warm_bridge(i, h, hz*h)
+            level += settled
+            lift += transient
     # Normalize at the bridge, before the electrical load. Keep the
     # established flex pick drive level for gain staging with pedals.
     amp = 10.0 ** (level / 20.0)

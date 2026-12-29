@@ -9,6 +9,28 @@ from notes.engine.coil import OPEN
 from notes.engine.dual_pickup import modes
 
 
+def test_warm_bridge_changes_sustained_high_e_and_b_only():
+    base = SingleCoilGuitar.dual_pick(bridge_only=True, bridge_attack=1., amplified=False)
+    assert "bridge_profile" not in base.to_spec()
+    with pytest.raises(ValueError, match="bridge_profile"):
+        replace(base, bridge_profile="unknown")
+    with pytest.raises(ValueError, match="bridge_profile"):
+        SingleCoilGuitar.dual_pick(bridge_profile="warm")
+    warm = replace(base, bridge_profile="warm")
+    assert build_instrument(warm.to_spec()) == warm
+    for wire, pitch in enumerate(OPEN, 1):
+        hz = 440.*2**((pitch+5-69)/12)
+        v = Voice(hz, pitch+5, .55, .75, dict(string=wire))
+        a, b = [m.voice(v, RenderContext(24000, 90), np.random.default_rng(411)) for m in (base, warm)]
+        if wire >= 3:
+            np.testing.assert_array_equal(a, b)
+            continue
+        f = np.fft.rfftfreq(2400, 1/24000)
+        powers = abs(np.fft.rfft(np.stack([a, b])[:, 6000:8400]*np.hanning(2400)))**2
+        upper = powers[:, f>4.5*hz].sum(1)/powers.sum(1)
+        assert upper[1] < upper[0]
+
+
 def test_bridge_attack_tracks_harmonic_frequency_at_high_frets():
     from notes.engine.dual_pickup import high_e_attack
 
