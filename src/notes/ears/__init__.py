@@ -66,7 +66,7 @@ from notes.ears.timbre_diagnostics import (
 )
 from notes.ears.transcribe import tracked_music
 from notes.ears.tuning import KnownNoteTuning, fit_open_tuning, known_note_tuning
-from notes.ears.vibrato import fit_bow_response, fit_bowed_note
+from notes.ears.vibrato import bow_spread, fit_bow_response, fit_bow_variation, fit_bowed_note
 from notes.ears.vocab import TEMPLATES, VOCABULARY
 
 __all__ = [
@@ -78,6 +78,8 @@ __all__ = [
     "fit_grand_balance",
     "fit_grand_pair",
     "fit_bow_response",
+    "fit_bow_variation",
+    "bow_spread",
     "fit_bowed_note",
     "GrandDecayFit",
     "GrandStrike",

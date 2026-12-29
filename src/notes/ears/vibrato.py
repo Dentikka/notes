@@ -208,6 +208,68 @@ def fit_bowed_note(instrument, audio, sr, pitch, *, velocity=.65, count=12, min_
     return params
 
 
+def bow_spread(audio, sr, pitch, *, count=3):
+    """Relative partial level standard deviations in dB on one held bow.
+
+    Locate the note by its harmonic energy, ignoring subsonic noise.
+    Measure 80 ms Hann frames every 20 ms, 250–800 ms after entry.
+    Use a single sustained pitch, mono audio and up to 2 s lead-in.
+    """
+    x = np.asarray(audio, dtype=float)
+    if (type(sr) is not int or not 12000 <= sr <= 192000 or x.ndim != 1
+            or x.size < round(.8*sr) or not np.isfinite(x).all()):
+        raise ValueError("expected finite mono sustain at 12–192 kHz")
+    if type(pitch) not in (int, float) or not 36 <= pitch <= 105 or type(count) is not int or not 1 <= count <= 12:
+        raise ValueError("expected MIDI pitch 36..105 and 1..12 partials")
+    hz = 440.*2**((pitch-69)/12.)
+    if (count+.2)*hz >= sr/2:
+        raise ValueError("partials exceed Nyquist")
+    width, hop = round(.08*sr), round(.02*sr)
+    frames = np.lib.stride_tricks.sliding_window_view(x[:3*sr], width)[::hop]
+    size = 1 << int(.32*sr).bit_length()
+    grid = np.fft.rfftfreq(size, 1/sr)
+    p = abs(np.fft.rfft(frames*np.hanning(width), size))**2
+    bands = np.stack([p[:, abs(grid-j*hz) < .16*hz].sum(axis=1) for j in range(1, count+1)])
+    energy = bands.sum(axis=0)
+    total = p[:, grid >= .65*hz].sum(axis=1)
+    present = ((energy > max(1.e-12, .02*energy.max())) & (energy > .08*total)
+               & (energy > .0001*p.sum(axis=1)))
+    hits = np.flatnonzero(present[:-2] & present[1:-1] & present[2:])
+    if not len(hits):
+        raise ValueError("no stable harmonic entry")
+    first = hits[0]+round(.25*sr/hop)
+    end = first+1+int((.55*sr-width)//hop)
+    if end > len(total) or not present[first:end].all():
+        raise ValueError("insufficient sustain after harmonic entry")
+    db = 10.*np.log10(1.e-7+bands[:, first:end]/total[first:end])
+    return db.std(axis=1)
+
+
+def fit_bow_variation(keys, recorded, rendered):
+    """Estimate a bow_variation table for one instrument from paired level spreads.
+
+    Pass one pitch per row and N by H standard deviations in dB of
+    each partial's share of total power, using the same frame lengths.
+    First pool repeated takes by pitch, then nearby keys. One row of
+    factors is returned per measured key, with no phase data.
+    """
+    k, a, b = (np.asarray(x, dtype=float) for x in (keys, recorded, rendered))
+    if (k.ndim != 1 or len(np.unique(k)) < 3 or not np.all((k >= 0) & (k <= 127))
+            or a.ndim != 2 or a.shape != b.shape or len(a) != len(k) or not 1 <= a.shape[1] <= 24
+            or not np.isfinite([a, b]).all() or np.any(a < 0.) or np.any(b < 0.)):
+        raise ValueError("expected three distinct pitches and paired finite nonnegative level spreads")
+    # Near-stationary partials should not yield arbitrarily large ratios.
+    ratios = np.log((a+.1)/(b+.1))
+    axis = np.unique(k)
+    centers = np.stack([np.median(ratios[k == key], axis=0) for key in axis])
+    rows = []
+    for key in axis:
+        local = np.median(centers[abs(axis-key) <= 4.], axis=0)
+        values = np.clip(np.exp(.85*local), .35, 2.4)
+        rows.append((float(key), *values.tolist()))
+    return tuple(rows)
+
+
 def fit_bow_response(instrument, notes, sr, *, count=12, min_rate=3., seed=784, steady=False,
                      pool_repeats=False):
     """Fit a replacement bow_response table for slurs and individual notes.

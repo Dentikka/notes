@@ -142,6 +142,31 @@ def shift_envelope(t, points, amount, strings=None, depths=None):
     return envelope
 
 
+def bow_variation(rows):
+    """Pitch anchors with multipliers of the stochastic partial motion in dB."""
+    if not isinstance(rows, (list, tuple)) or len(rows) > 128:
+        raise ValueError("bow_variation expects at most 128 rows")
+    result = []
+    for row in rows:
+        if (not isinstance(row, (list, tuple)) or not 2 <= len(row) <= 25 or len(row) != len(rows[0])
+                or any(isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, float, np.integer, np.floating))
+                       for v in row)
+                or not 0 <= row[0] <= 127 or any(not 0 <= v <= 3 for v in row[1:])
+                or (result and row[0] <= result[-1][0])):
+            raise ValueError("bow_variation needs increasing pitches and 1..24 factors in [0,3]")
+        result.append(tuple(map(float, row)))
+    return tuple(result)
+
+
+def variation_scale(rows, keys, count):
+    """Interpolate along a slur. Fade to unity within four semitones of the measured range."""
+    table = np.asarray(rows).T
+    axis = table[0]
+    distance = np.maximum(axis[0]-keys, keys-axis[-1])
+    fade = np.clip(1.-distance/4., 0., 1.)
+    return np.stack([1.+fade*(np.interp(keys, axis, row)-1.) for row in table[1:count+1]], axis=1)
+
+
 def bow_fluctuations(t, count, amount, rng):
     """Residual partial levels in the 3–9 Hz band after pitch-linked colour.
 

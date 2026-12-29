@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from notes import Cello, Note, Rest, Song, Track, Violin, cat
-from notes.ears import fit_bow_contour, fit_bow_treble
+from notes.ears import bow_spread, fit_bow_contour, fit_bow_treble, fit_bow_variation
 from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.bow_phrase import bow_levels, bow_phrases
 from notes.ir import Score
@@ -85,6 +85,48 @@ def test_treble_band_independence():
         assert seed == other and np.isfinite(x).all()
         np.testing.assert_array_equal(x, y)
         np.testing.assert_array_equal(voice(base, sr)[0], voice(tuned, sr, bow_edge=(), bow_air=())[0])
+
+
+def test_harmonic_entry_ignores_rumble():
+    sr = 24000
+    t = np.arange(sr*2)/sr
+    tone = np.sin(2*np.pi*440*t)+(.4+.1*np.sin(2*np.pi*6*t))*np.sin(2*np.pi*880*t)
+    dry = tone*(t > .6)
+    low = np.cos(2*np.pi*20*t)
+    a = bow_spread(dry, sr, 69)
+    assert a[1] > 1.
+    np.testing.assert_allclose(a, bow_spread(.2*dry+low, sr, 69), atol=.003)
+    for bad in [low, dry[:sr], dry[None], dry*np.nan, dry*0]:
+        with pytest.raises(ValueError):
+            bow_spread(bad, sr, 69)
+    with pytest.raises(ValueError, match="Nyquist"):
+        bow_spread(dry, sr, 105, count=8)
+
+
+def test_bow_variation_fit_and_linked_replay():
+    from notes.engine.bow_phrase import variation_scale
+
+    keys = [60, 62, 64]
+    profile = fit_bow_variation(keys, np.array([[.2, 1.2]]*3), np.full((3, 2), .6))
+    assert profile[0][1] < 1 < profile[0][2]
+    x = variation_scale(profile, np.array([56., 58., 60., 68.]), 3)
+    np.testing.assert_allclose(x[[0, 3]], 1.)
+    np.testing.assert_allclose(x[1], .5*(x[0]+x[2]))
+    with pytest.raises(ValueError):
+        fit_bow_variation(keys, np.full((3, 2), np.nan), np.ones((3, 2)))
+    for base in (Violin.concert(bow_texture=.7, bow_fluctuation=.5), Cello.arco(bow_fluctuation=.5)):
+        assert 'bow_variation' not in base.to_spec()
+        for bad in [((54, np.inf),), ((54, -1),), ((54, 2), (54, 1)), ((60, 1), (64, 1, 2))]:
+            with pytest.raises(ValueError, match='bow_variation'):
+                replace(base, bow_variation=bad)
+        tuned = replace(base, bow_variation=profile)
+        assert build_instrument(tuned.to_spec()) == tuned
+        plain, state = voice(base)
+        result, other = voice(tuned)
+        assert other == state and not np.array_equal(plain, result)
+        phrase = cat(Note(60, .4), Note(64, .5)).slur("rise")
+        song = Song(Track("test", tuned)(phrase), sample_rate=24000)
+        assert np.isfinite(render_score(song.compile()).audio).all()
 
 
 @pytest.mark.parametrize('cls', [Violin, Cello])
