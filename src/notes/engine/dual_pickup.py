@@ -214,6 +214,17 @@ def high_e_attack(amount, hz):
     return tuple((step[0], *row.tolist()) for step, row in zip(steps, 10.**(amount*db/20.), strict=True))
 
 
+def pull_off_gain(wire, fret, steps, amount):
+    """Relative arrival level from 85 EG-IPT two-pickup pull-offs.
+
+    Fit the level drop from the previous note, not the absolute level.
+    Bound the target below unity at equal touch so a run of releases
+    cannot build up gain near the nut.
+    """
+    delta = .36 - .506*(fret-7.) - .443*(min(steps, 5.)-2.) + .717*(wire-2.5)
+    return .70 * 10.**(amount * np.clip(delta, -7., 3.) / 20.)
+
+
 def fret_excitation(gain, wire, h, interval, amount, ratio):
     """Relative mode energy at a left-hand stop on the warm bridge.
 

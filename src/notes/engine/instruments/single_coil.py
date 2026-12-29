@@ -173,6 +173,7 @@ class SingleCoilGuitar(Instrument):
     bridge_attack: float = 0.
     bridge_profile: str = "standard"
     fret_excitation: float = 0.
+    pull_off_level: float = 0.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -224,6 +225,11 @@ class SingleCoilGuitar(Instrument):
         A pair (hammer-on, pull-off) controls the two techniques separately.
         For the warm bridge, fret_excitation (0..1) adds finger-driven
         upper modes at a linked stop, independently of the pick attack.
+        pull_off_level (0..1) varies the strength of a linked release
+        with its destination fret, string and interval.
+        For a specific linked hammer-on or pull-off, fret_level_db
+        (-24..6 dB) sets the string RMS relative to the preceding note.
+        This takes precedence over pull_off_level and relative velocity.
         """
         options = dict(pick_model='dual', pick_lead=electric_launch.MAX_LEAD, polarization=.12)
         return cls.wide_pick(**{**options, **overrides})
@@ -288,6 +294,9 @@ class SingleCoilGuitar(Instrument):
         object.__setattr__(self, 'fret_excitation', _control('fret_excitation', self.fret_excitation, 0., 1.))
         if self.fret_excitation and not (self.linked_stops and self.bridge_profile == 'warm'):
             raise ValueError('fret_excitation requires linked_stops and warm bridge_profile')
+        object.__setattr__(self, 'pull_off_level', _control('pull_off_level', self.pull_off_level, 0., 1.))
+        if self.pull_off_level and not (self.linked_stops and self.pick_model == 'dual'):
+            raise ValueError('pull_off_level requires linked_stops and dual pick_model')
         if self.bridge_attack and self.pick_envelopes and self.pick_envelopes[0]:
             raise ValueError('bridge_attack conflicts with an explicit high E pick envelope')
         if self.wire_response and self.pick_model != 'flex':
@@ -407,6 +416,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('bridge_profile')
         if not self.fret_excitation:
             spec.pop('fret_excitation')
+        if not self.pull_off_level:
+            spec.pop('pull_off_level')
         if not self.pick_envelopes:
             spec.pop('pick_envelopes')
         for key in ('pick_softness', 'pick_focus', 'length_loss', 'wire_dispersion', 'wound_loss', 'b_string_loss'):
@@ -497,6 +508,11 @@ class SingleCoilGuitar(Instrument):
         if isinstance(string, bool) or not isinstance(string, int) or not 1 <= string <= 6:
             raise ValueError('string must be an integer from 1 to 6')
         i = string-1
+        level_db = None
+        if 'fret_level_db' in params:
+            if not self.linked_stops or not isinstance(v, LinkedPluck) or v.incoming is None:
+                raise ValueError('fret_level_db needs an incoming linked note')
+            level_db = _control('fret_level_db', params['fret_level_db'], -24., 6.)
         scale = fret_scale(v.pitch, string)
         pickup = PICKUPS.index(self.pickup)
         pick = self.pick_position
@@ -740,7 +756,11 @@ class SingleCoilGuitar(Instrument):
             y = flatwound_load(y, i, ctx.sr)
         sound = self.level*vel_gain(v.vel)*y*_gate(gate, n, ctx.sr, self.release)
         if incoming is not None:
-            incoming.arrive(sound, ctx.sr, v.vel, .94 if v.pitch > incoming.previous_pitch else .70)
+            target = .94 if v.pitch > incoming.previous_pitch else .70
+            if self.pull_off_level and v.pitch < incoming.previous_pitch:
+                target = dual_pickup.pull_off_gain(i, v.pitch-OPEN[i], incoming.previous_pitch-v.pitch,
+                                                   self.pull_off_level)
+            incoming.arrive(sound, ctx.sr, v.vel, target, level_db=level_db)
         if outgoing is not None:
             outgoing.depart(sound, ctx.sr)
         return sound

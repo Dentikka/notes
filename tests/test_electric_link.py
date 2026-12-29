@@ -84,6 +84,51 @@ def test_fret_excitation_is_specific_to_gesture_and_string():
     np.testing.assert_array_equal(stem(score(model, notes)), stem(Score.from_json(score(model, notes).to_json())))
 
 
+def test_pull_off_level_changes_only_linked_descents():
+    base = SingleCoilGuitar.dual_pick(amplified=False, linked_stops=True)
+    live = replace(base, pull_off_level=1.)
+    assert "pull_off_level" not in base.to_spec()
+    assert build_instrument(live.to_spec()) == live
+    for opts in (dict(linked_stops=False), dict(pull_off_level=1.1), dict(pull_off_level=np.nan)):
+        with pytest.raises(ValueError, match="pull_off_level"):
+            replace(live, **opts)
+    for start, end, wire, legato, sign in [(80, 78, 1, True, -1), (44, 42, 6, True, 1),
+                                            (76, 78, 1, True, 0), (80, 78, 1, False, 0)]:
+        notes = [(0, Note(start, .35, .75).param(string=wire)),
+                 (.35, Note(end, .3, .75).param(string=wire, legato=legato))]
+        x, y = [stem(score(g, notes)) for g in (base, live)]
+        np.testing.assert_array_equal(x[:, :8100], y[:, :8100])
+        if not sign:
+            np.testing.assert_array_equal(x, y)
+        else:
+            assert sign*(np.linalg.norm(y[:, 9000:])-np.linalg.norm(x[:, 9000:])) > 0
+            np.testing.assert_array_equal(stem(Score.from_json(score(live, notes).to_json())), y)
+
+
+def test_measured_fret_level_replaces_relative_target():
+    from notes.ears.pick_envelopes import fit_fret_level
+
+    wave = np.r_[np.ones(1200), .5*np.ones(1200)]
+    db = fit_fret_level(wave, 12000, .1)
+    assert db == pytest.approx(-6.0206, abs=.0001)
+    for bad in (wave*0., np.stack([wave, wave]), wave*np.nan):
+        with pytest.raises(ValueError):
+            fit_fret_level(bad, 12000, .1)
+    g = SingleCoilGuitar.dual_pick(amplified=False, linked_stops=True)
+    def series(level):
+        return [(0, Note(79, .35, .75).param(string=1)),
+                (.35, Note(76, .3, .75).param(string=1, legato=True, fret_level_db=level))]
+    baseline = stem(score(g, series(0.)))
+    measured = stem(score(g, series(db)))
+    np.testing.assert_array_equal(measured, stem(score(replace(g, pull_off_level=1.), series(db))))
+    np.testing.assert_allclose(measured[:, 9600:], baseline[:, 9600:]*.5, atol=1e-8)
+    for bad in (-25., 7., np.nan):
+        with pytest.raises(ValueError, match="fret_level_db"):
+            stem(score(g, series(bad)))
+    with pytest.raises(ValueError, match="incoming linked"):
+        stem(score(g, series(db)[1:]))
+
+
 def test_finger_energy_and_polarity():
     from notes.engine.dual_pickup import fret_excitation
 
