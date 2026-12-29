@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 
 from notes.engine import dual_pickup, electric_launch, round_pick
-from notes.engine.articulation import _string_group, pitch_curve
+from notes.engine.articulation import _partial_gain_points, _string_group, pitch_curve
 from notes.engine.base import Effect, Instrument, RenderContext, Voice
 from notes.engine.coil import OPEN, PICKUPS, STIFFNESS, mode_parameters
 from notes.engine.coil_palm import palm_voice
@@ -169,6 +169,7 @@ class SingleCoilGuitar(Instrument):
     neck_only: bool = False
     neck_profile: str = "standard"
     bridge_only: bool = False
+    pick_envelopes: tuple = ()
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -196,6 +197,9 @@ class SingleCoilGuitar(Instrument):
 
         For a direct signal use amplified=False. The integrated layout
         supersedes the optional layout and wire_response of flex_pick.
+        pick_envelopes accepts six tables of (seconds, H1 gain, H2 gain, ...)
+        from high E to low E. Supply () for a string that needs no adjustment.
+        Applies to picked notes only, before pickup loading and effects.
         Set pick_softness in [0, 1] to soften the initial upper partials
         and retain their shimmer as the picked string decays.
         pick_focus=1 concentrates pick contact in the last few milliseconds
@@ -255,6 +259,15 @@ class SingleCoilGuitar(Instrument):
                 self.voicing not in ('round','wide') or not self.damp_replucks)):
             raise ValueError('linked_stops needs a round or wide voice with damp_replucks')
         _control('wire_response', self.wire_response, 0., 1.)
+        if not isinstance(self.pick_envelopes, (list, tuple)) or len(self.pick_envelopes) not in (0, 6):
+            raise ValueError('pick_envelopes requires six string tables')
+        if self.pick_envelopes:
+            if self.pick_model != 'dual':
+                raise ValueError('pick_envelopes requires dual_pick')
+            tables = tuple(_partial_gain_points(rows, name='pick_envelopes') for rows in self.pick_envelopes)
+            object.__setattr__(self, 'pick_envelopes', tables if any(tables) else ())
+        else:
+            object.__setattr__(self, 'pick_envelopes', ())
         if self.wire_response and self.pick_model != 'flex':
             raise ValueError('wire_response requires flex_pick')
         if self.pick_model not in ('fixed', 'flex', 'dual'):
@@ -366,6 +379,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('bridge_only')
         if not self.wire_response:
             spec.pop('wire_response')
+        if not self.pick_envelopes:
+            spec.pop('pick_envelopes')
         for key in ('pick_softness', 'pick_focus', 'length_loss', 'wire_dispersion', 'wound_loss', 'b_string_loss'):
             if not getattr(self, key):
                 spec.pop(key)
@@ -581,6 +596,8 @@ class SingleCoilGuitar(Instrument):
         onset = np.exp(-t/tau)
         flex = self.pick_model == 'flex'
         softness = self.pick_softness if not legato else 0.
+        table = self.pick_envelopes[i] if self.pick_envelopes and not legato and incoming is None else ()
+        pluck = np.asarray(table) if table else None
         if softness:
             attack_db, held_db = dual_pickup.pick_edge(i, mode*v.freq)
             contact_decay = np.exp(-t/.13)
@@ -657,6 +674,8 @@ class SingleCoilGuitar(Instrument):
                 if self.wire_response and (start_db[k] or late_db[k]):
                     change = start_db[k] + (late_db[k] - start_db[k])*settle
                     envelope *= np.exp((np.log(10.)/20.)*self.wire_response*change)
+                if pluck is not None and k+1 < pluck.shape[1]:
+                    envelope *= np.interp(t, pluck[:, 0], pluck[:, k+1])
                 y += (gain[k]*envelope+edge[k]*edge_time)*wave*ceiling
             else:
                 # Scale integrated losses, including the fret correction.
