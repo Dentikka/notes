@@ -20,7 +20,7 @@ BOWS = (
 )
 
 
-def build(tables, tuning=(), depth=1.):
+def build(tables, tuning=(), depth=1., asymmetry=0.):
     out = []
     for beat, velocity, line in BOWS:
         notes = []
@@ -33,7 +33,7 @@ def build(tables, tuning=(), depth=1.):
         out.append((beat, arc.param(bow_end="ring" if beat == 36 else "lift")))
     cello = Cello.arco(cello_string="auto", relative_strings=True, position_colour=1., string_responses=tables,
                        vibrato=.067, vibrato_wander=1., bow_fluctuation=.65, release=.23,
-                       open_tuning=tuning, open_vibrato=depth)
+                       open_tuning=tuning, open_vibrato=depth, bow_asymmetry=asymmetry)
     track = Track("cello", cello, fx=(Room(decay=1.32, size=.52, damp=.62, mix=.095),))
     return Song(track(place(out, length=40)), title="Same Sky", key="G minor", bpm=74,
                 sample_rate=44100, seed=613, tempo=[(0, 74), (8, 83), (16, 79), (20, 86), (28, 81), (32, 70), (36, 64)],
@@ -44,4 +44,4 @@ path = os.getenv("NOTES_CELLO_TABLES")
 profile = os.getenv("NOTES_OPEN_TUNING")
 song = build(json.loads(Path(path).read_text(encoding="utf-8")) if path else {},
              json.loads(Path(profile).read_text(encoding="utf-8")) if profile else (),
-             float(os.getenv("NOTES_OPEN_VIBRATO", "1")))
+             float(os.getenv("NOTES_OPEN_VIBRATO", "1")), float(os.getenv("NOTES_CELLO_ASYMMETRY", "0")))

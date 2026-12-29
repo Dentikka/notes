@@ -1111,6 +1111,9 @@ class BowedString(Instrument):
         amount = bow_sensitivity('bow_fluctuation', v.params.get('bow_fluctuation', self.bow_fluctuation))
         if amount and n:
             clock, levels = bow_fluctuations(t, min(count, 24), amount, rng)
+        rotation = 0.
+        if isinstance(self, Cello):
+            rotation = .25 * bow_sensitivity('bow_asymmetry', v.params.get('bow_asymmetry', self.bow_asymmetry))
         for k in range(1, count + 1):
             hz = (freq if moving or bridge is not None else v.freq) * k
             body = 0.35 + sum(g / (1 + ((hz - f / self.body_size) / (w / self.body_size)) ** 2)
@@ -1127,13 +1130,18 @@ class BowedString(Instrument):
                 amp *= np.interp(t, t[knots], change)
             if amount and n and k <= len(levels):
                 amp *= np.interp(t, clock, levels[k-1])
-            partial = amp * np.sin(2 * np.pi * k * phase)
+            # A common angular offset changes relative harmonic phase without
+            # shifting the bow clock. Keep the turn component in quadrature.
+            angle = 2 * np.pi * k * phase
+            if rotation:
+                angle += rotation
+            partial = amp * np.sin(angle)
             if onset:
                 # The bright slip precedes the stable low-frequency motion.
                 partial *= 1. + bite * np.interp(hz, (480., 1250., 2700.), (0., .24, 1.46))
             if turns:
                 partial *= drive
-                partial[changes] += amp[changes]*ring[changes]*np.cos(2*np.pi*k*phase[changes])
+                partial[changes] += amp[changes]*ring[changes]*np.cos(angle[changes])
             if (rows or tables) and n and k <= gains.shape[1]:
                 response = np.interp(t, t[grid], gains[:, k-1])
                 partial *= response
@@ -1347,6 +1355,7 @@ class Cello(BowedString):
     position_colour: float = 0.
     relative_strings: bool = False
     bow_detail: float = 0.
+    bow_asymmetry: float = 0.
 
     def release_time_for(self, params):
         from notes.engine.cello_release import ending
@@ -1361,6 +1370,7 @@ class Cello(BowedString):
         bow_sensitivity('bow_release', self.bow_release)
         bow_sensitivity('register_balance', self.register_balance)
         bow_sensitivity('bow_detail', self.bow_detail)
+        bow_sensitivity('bow_asymmetry', self.bow_asymmetry)
         cello_contact.check_string(self.cello_string)
         object.__setattr__(self, 'string_responses', cello_contact.string_responses(self.string_responses))
         bow_sensitivity('position_colour', self.position_colour)
@@ -1379,6 +1389,8 @@ class Cello(BowedString):
             spec.pop('register_balance')
         if not self.bow_detail:
             spec.pop('bow_detail')
+        if not self.bow_asymmetry:
+            spec.pop('bow_asymmetry')
         if self.cello_string == 'neutral':
             spec.pop('cello_string')
         if not self.string_responses:
@@ -1396,6 +1408,8 @@ class Cello(BowedString):
         bow_detail (0..1) redistributes bow_texture motion by harmonic
         order. It has no effect with bow_texture=0. Vibrato is independent
         and defaults to off. Use bow_end on notes to choose their release.
+        bow_asymmetry (0..1, also per note) rotates each harmonic up to
+        0.25 radians to shape peaks without changing modal frequencies.
         """
         options = dict(bow_texture=1., bow_detail=1., bow_onset=1.,
                        pressure=.49, bow_noise=.016, bow_noise_lowpass=4200.)
