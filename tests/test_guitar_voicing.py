@@ -72,3 +72,8 @@ def test_guitar_chord_cli(tmp_path, capsys):
     assert result["pitches"] == [52, 59, 63]
     assert result["direction"] == "down"
     assert len(result["contacts_ms"]) == 3
+    assert "flatwound_bloom" not in result
+    assert main(["guitar-chord", str(path), "--profile", str(bank), "--fit-bloom"]) == 0
+    fitted = json.loads(capsys.readouterr().out)
+    assert 0. <= fitted.pop("flatwound_bloom") <= 1.
+    assert fitted == result

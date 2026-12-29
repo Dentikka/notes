@@ -3,6 +3,18 @@ import numpy as np
 from scipy.signal import butter, sosfilt
 
 
+def flatwound_preview(frets, onset, strength, sr=48000):
+    """Render an isolated DI brush stroke using a detected StringOnsets gesture."""
+    from notes import SingleCoilGuitar, Song, Track, strum
+    from notes.engine import render_score
+
+    accent = 4. if onset.direction == "down" else -12.
+    notes = strum(frets, 1.3, stroke="brush", vel=.75, accent_db=accent, **onset.options(100))
+    track = Track("electric", SingleCoilGuitar.flatwound(amplified=False))
+    song = Song(track(notes.param(flatwound_bloom=strength)), bpm=100, sample_rate=sr, seed=411, loudness=None)
+    return render_score(song.compile()).audio.mean(axis=0)
+
+
 def fit_flatwound_bloom(reference, dry, bright, sr) -> float:
     """Compare mono DI takes with the same chord, timing and signal chain.
 
