@@ -38,7 +38,7 @@ def build(response=1.):
     kit = RockKit.acoustic(snare_model="club", stick_pulse=1., snare_settle=1., rim_response=response,
                            kick_rebound=.5, shell_overheads=.28, shell_ambience=.08)
     return Song(Track("kit", kit)(place(events, length=40)), title="Rim Hour",
-                bpm=96, sample_rate=44100, seed=377, loudness=-23.)
+                bpm=96, sample_rate=44100, seed=377, loudness=-27.)
 
 
 song = build(float(os.getenv("NOTES_RIM_RESPONSE", "1")))
