@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from notes import Song, SteelGuitar, Track, strum
+from notes.ears.string_onsets import detect_strum
 from notes.ears.strum import fit_strum, fit_strum_clock, fit_strum_style
 from notes.engine import RenderContext, Voice, render_score
 from notes.engine.steel_sweep import response
@@ -27,6 +28,39 @@ def test_default_strum_preserves_timing_and_params():
     assert a.to_json() == b.to_json()
     assert [e.time * 64 for e in line(a)] == [0, 1, 3, 4]
     assert all(dict(e.params) == dict(string=s) for e, s in zip(line(a), (5, 4, 2, 1), strict=True))
+
+
+@pytest.mark.parametrize("direction", ["up", "down"])
+def test_strum_direction_and_replay(direction):
+    form = (None, None, None, 2, 3, 1)
+    sr = 24000
+    t = np.arange(sr)/sr
+    signal = np.zeros_like(t)
+    keys = [57, 62, 65] if direction == "down" else [65, 62, 57]
+    for k, onset in zip(keys, [.084, .146, .231], strict=True):
+        age = np.maximum(0., t-onset)
+        phase = 2*np.pi*440*2**((k-69)/12)*age
+        signal += (np.sin(phase)+.35*np.sin(2*phase))*np.exp(-2.*age)
+    result = detect_strum(signal, sr, form)
+    assert result.direction == direction
+    assert result == detect_strum(-signal*.125, sr, form)
+    assert abs(result.contacts_ms[-1][1]-147) < 10
+    with pytest.raises(ValueError, match="ambiguous"):
+        result.options(110, min_margin=result.margin+1)
+    events = line(chord(form, stroke="brush", **result.options(110)))
+    assert [(e.param("string"), e.time*60000/110) for e in events] == list(result.contacts_ms)
+    assert all(e.end == 1 for e in events)
+
+
+def test_strum_contact_validation():
+    for offsets in ([], [0, .1], [0, .1, .1, .2], [0, .2, .4, 1], [.1, .2, .3, .4]):
+        with pytest.raises(ValueError, match="contact_offsets"):
+            chord(contact_offsets=offsets)
+    with pytest.raises(ValueError, match="contact_offsets"):
+        chord(contact_offsets=[0, .1, .2, .3], spread=.3)
+    for bad in (np.zeros(24000), np.ones(10), np.full(24000, np.nan)):
+        with pytest.raises(ValueError):
+            detect_strum(bad, 24000, SHAPE)
 
 
 @pytest.mark.parametrize("direction", ["up", "down"])
