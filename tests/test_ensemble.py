@@ -37,6 +37,29 @@ def test_defaults_and_invalid_profile():
         studio_ensemble(piano=Piano().to_spec())
 
 
+@pytest.mark.parametrize("pickup", ["bridge", "neck", "couple"])
+def test_studio_profiles_keep_pickup_and_instrument_settings(pickup):
+    tracks = studio_ensemble(electric_pickup=pickup, controls={
+        "bass": {"fret_losses": [[3, 5]+[1.]*8]},
+        "cello": {"bow_asymmetry": 1., "bow_build": .5},
+        "drums": {"floor_rebound": .8},
+        "violin": {"pressure_rise": .5},
+    })
+    lead = tracks["electric"].instrument
+    assert lead.bridge_only == (pickup == "bridge")
+    assert lead.neck_only == (pickup == "neck")
+    assert lead.fret_excitation == float(pickup == "bridge")
+    assert tracks["cello"].instrument.bow_build == .5
+    assert tracks["drums"].instrument.floor_rebound == .8
+    assert tracks["violin"].instrument.pressure_rise == .5
+    assert len(tracks["bass"].instrument.fret_losses) == 1
+    assert not studio_ensemble()["bass"].instrument.fret_losses
+    with pytest.raises(ValueError, match="unknown ensemble track"):
+        studio_ensemble(controls={"snare": {}})
+    with pytest.raises(ValueError, match="electric_pickup"):
+        studio_ensemble(electric_pickup="single")
+
+
 def test_ensemble_motion_and_post_drive_gain():
     tracks = studio_ensemble(string_motion=.85, cello_tuning=(1., 2., 3., 4.),
                              electric_treble=((), (), (), (), (), (-1., -2., -3., -4.)),
