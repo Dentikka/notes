@@ -24,7 +24,7 @@ CHORDS = [
 ]
 
 
-def build(piano, amount):
+def build(piano, amount, contact=0.):
     events = []
     for beat, keys, gate, power in CHORDS:
         for i, key in enumerate(keys):
@@ -38,7 +38,7 @@ def build(piano, amount):
     pedal = [(2.1, 1.), (3, 0.), (4.1, .72), (5.24, 0.), (8.05, .86), (9.75, 0.),
              (10.1, .90), (11.48, 0.), (14.1, .7), (15.2, 0.), (16.1, 1.), (17, 0.),
              (22.1, 1.), (23.67, 0.)]
-    part = Track("grand", replace(piano, felt_return=amount), sustain_pedal=pedal)
+    part = Track("grand", replace(piano, felt_return=amount, pedal_contact=contact), sustain_pedal=pedal)
     return Song(part(place(events, length=24)), title="After the Keys", key="D minor", bpm=60,
                 tempo=[(0, 60), (4, 66), (8, 75), (14, 67), (16, 60), (20, 54)], sample_rate=44100,
                 seed=170, loudness=-22.)
@@ -47,4 +47,4 @@ def build(piano, amount):
 path = os.getenv("NOTES_GRAND_BALANCE")
 source = build_instrument(json.loads(Path(path).read_text(encoding="utf-8"))) if path else Piano.grand(
     register_model="balanced", damper_model="graded", stereo_width=.85, key_return=.86, ring_method="blocks")
-song = build(source, float(os.getenv("NOTES_FELT_RETURN", "1")))
+song = build(source, float(os.getenv("NOTES_FELT_RETURN", "1")), float(os.getenv("NOTES_PEDAL_CONTACT", "0")))
