@@ -1,4 +1,4 @@
-"""Ash Current. Single bridge pickup into a driven stack, no other instruments."""
+"""Ash Current. Electric guitar into a driven stack, with selectable pickup."""
 
 import json
 import os
@@ -25,7 +25,9 @@ LINES = [
 
 
 def build(mic, filter_position=.5, envelopes=(), bridge_attack=0., profile="standard", treble=(), *,
-          input_db=-35., tracking=False):
+          input_db=-35., tracking=False, pickup="bridge"):
+    if pickup not in ("bridge", "neck", "couple"):
+        raise ValueError("expected bridge, neck or couple")
     events = []
     for i, bar in enumerate(LINES):
         tick = 0
@@ -48,7 +50,8 @@ def build(mic, filter_position=.5, envelopes=(), bridge_attack=0., profile="stan
                 tick += n
         assert tick == 16
     g = SingleCoilGuitar.dual_pick(
-        bridge_only=True,
+        bridge_only=pickup == "bridge",
+        neck_only=pickup == "neck",
         bridge_profile=profile,
         bridge_attack=bridge_attack,
         pick_envelopes=envelopes,
@@ -89,4 +92,5 @@ song = build(os.getenv("NOTES_MIC", "stack_ribbon"), float(os.getenv("NOTES_RODE
              json.loads(Path(path).read_text(encoding="utf-8")) if path else (),
              float(os.getenv("NOTES_BRIDGE_ATTACK", "0")), os.getenv("NOTES_BRIDGE_PROFILE", "standard"),
              json.loads(Path(treble_path).read_text(encoding="utf-8")) if treble_path else (),
-             input_db=float(os.getenv("NOTES_RODENT_INPUT", "-35")), tracking=os.getenv("NOTES_RODENT_TRACK") == "1")
+             input_db=float(os.getenv("NOTES_RODENT_INPUT", "-35")), tracking=os.getenv("NOTES_RODENT_TRACK") == "1",
+             pickup=os.getenv("NOTES_SHIFT_PICKUP", "bridge"))
