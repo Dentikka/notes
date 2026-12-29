@@ -775,6 +775,8 @@ class BowedString(Instrument):
     open_vibrato scales finger vibrato on an open string (0..1, default 1).
     Select Violin.concert or an explicit/auto cello string to resolve it.
     Neutral cello fingerings leave the depth unchanged.
+    open_tuning is four offsets in cents, low string first (GDAE or CGDA).
+    Only open notes follow these offsets. Stopped notes keep score tuning.
     vibrato_colour (0..1) lets partial levels follow the finger motion
     through frequency-dependent body resonances, also per note.
     A tuple instead gives signed dB slopes per ten cents for H1 onward.
@@ -816,6 +818,7 @@ class BowedString(Instrument):
     bow_fluctuation: float = field(default=0., kw_only=True)
     shift_vibrato: float = field(default=0., kw_only=True)
     open_vibrato: float = field(default=1., kw_only=True)
+    open_tuning: tuple[float, ...] = field(default=(), kw_only=True)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, 'body_eq', _body_eq_bands(self.body_eq))
@@ -824,6 +827,11 @@ class BowedString(Instrument):
         object.__setattr__(self, 'bow_fluctuation', bow_sensitivity('bow_fluctuation', self.bow_fluctuation))
         object.__setattr__(self, 'shift_vibrato', bow_sensitivity('shift_vibrato', self.shift_vibrato))
         object.__setattr__(self, 'open_vibrato', bow_sensitivity('open_vibrato', self.open_vibrato))
+        if (not isinstance(self.open_tuning, (tuple, list)) or len(self.open_tuning) not in (0, 4)
+                or any(isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, float, np.integer, np.floating))
+                       or not -50. <= v <= 50. for v in self.open_tuning)):
+            raise ValueError('open_tuning requires four offsets in cents from -50 to 50')
+        object.__setattr__(self, 'open_tuning', tuple(map(float, self.open_tuning)) if any(self.open_tuning) else ())
         object.__setattr__(self, 'bow_response', bow_response(self.bow_response))
         object.__setattr__(self, 'bow_dynamics', bow_dynamics_points(self.bow_dynamics))
         for key in ('bow_tilt', 'bow_noise_response', 'bow_texture', 'vibrato_wander'):
@@ -851,6 +859,8 @@ class BowedString(Instrument):
             spec.pop('shift_vibrato')
         if self.open_vibrato == 1.:
             spec.pop('open_vibrato')
+        if not self.open_tuning:
+            spec.pop('open_tuning')
         if not self.vibrato_colour:
             spec.pop('vibrato_colour')
         return spec
@@ -943,14 +953,27 @@ class BowedString(Instrument):
         touch = v.vel
         if moving:
             offsets, touch = bow_curves(v.params['bow_points'], t)
-        if (ease or open_depth != 1.) and motion is not None:
+        if self.open_tuning or ((ease or open_depth != 1.) and motion is not None):
             strings = None
             if isinstance(self, Violin) and self.violin_model == 'concert':
                 strings = violin_bridge.string_path(v, self.violin_string)
                 opens = [violin_bridge.OPEN[i] for i in strings]
+                tuning = dict(zip(violin_bridge.OPEN, self.open_tuning, strict=False))
             elif isinstance(self, Cello):
                 strings = cello_contact.string_path(v, self.cello_string)
                 opens = [cello_contact.OPEN_PITCH.get(name) for name in strings]
+                tuning = dict(zip(cello_contact.OPEN_PITCH.values(), self.open_tuning, strict=False))
+            if self.open_tuning and strings is not None:
+                # Interpolate offsets, not MIDI pitches. This also handles a
+                # same-pitch move from a stopped note to an open string.
+                if moving:
+                    knots = [(at, tuning[key]/100. if v.pitch+step == key else 0., vel)
+                             for (at, step, vel), key in zip(v.params['bow_points'], opens, strict=True)]
+                    curve = curve + bow_curves(knots, t)[0]
+                elif v.pitch == opens[0]:
+                    offset = tuning[opens[0]]/100.
+                    curve = np.full(n, offset) if curve is None else curve+offset
+        if (ease or open_depth != 1.) and motion is not None:
             weights = 1.
             depths = None
             if open_depth != 1. and strings is not None:

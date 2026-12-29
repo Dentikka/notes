@@ -47,7 +47,7 @@ from notes.ears.texture import (
 from notes.ears.timbre import TimbreError, TimbreProbe, TimbreRanking, rank_instruments
 from notes.ears.timbre_diagnostics import TimbreDiagnosis, diagnose_timbre, timbre_signature
 from notes.ears.transcribe import tracked_music
-from notes.ears.tuning import KnownNoteTuning, known_note_tuning
+from notes.ears.tuning import KnownNoteTuning, fit_open_tuning, known_note_tuning
 from notes.ears.vibrato import fit_bow_response, fit_bowed_note
 from notes.ears.vocab import TEMPLATES, VOCABULARY
 
@@ -99,6 +99,7 @@ __all__ = [
     "InterharmonicEnergy",
     "KeyboardEnergy",
     "KnownNoteTuning",
+    "fit_open_tuning",
     "LineShare",
     "MertEar",
     "ModalPluckGeometryFit",
