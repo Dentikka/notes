@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 import numpy as np
-from scipy.ndimage import median_filter
+from scipy.ndimage import gaussian_filter1d, median_filter
 from scipy.signal import butter, fftconvolve, find_peaks, sosfiltfilt
 
 from notes.ears.transcribe import pitch_track
@@ -206,6 +206,54 @@ def fit_bowed_note(instrument, audio, sr, pitch, *, velocity=.65, count=12, min_
     else:
         params["vibrato_colour"] = fit_vibrato_colour(audio, sr, hz, count=count, min_rate=min_rate, baseline=dry)
     return params
+
+
+def fit_finger_pulses(audio, sr, pitch):
+    """Measure upward vibrato on an isolated, onset-trimmed guitar tone.
+
+    Return (start, crest, end, depth) tuples in seconds and semitones.
+    Empty means no supported push. The recording must start at rest
+    on the written pitch and contain no other notes or sustained bend.
+    """
+    x = np.asarray(audio, dtype=float)
+    if (type(sr) is not int or not 12000 <= sr <= 192000 or x.ndim != 1
+            or not .4*sr <= x.size <= 20*sr or not np.isfinite(x).all()
+            or type(pitch) not in (int, float) or not 40 <= pitch <= 88):
+        raise ValueError("expected 0.4..20 seconds of mono guitar and a MIDI pitch in 40..88")
+    hz = 440.*2**((pitch-69)/12.)
+    hop = round(.005*sr)
+    track = pitch_track(x, sr, min(.72*hz, 100.), 1.22*hz, hop=hop, threshold=.26, floor_db=32)
+    keys = 69.+12*np.log2(track.f0/440.)
+    valid = np.isfinite(keys) & (abs(keys-pitch) < 1.55)
+    opening = valid & (track.t >= .035) & (track.t < .16)
+    if opening.sum() < 10 or valid.mean() < .7:
+        return ()
+    anchor = np.median(keys[opening])
+    if abs(anchor-pitch) > .48:
+        return ()
+    y = gaussian_filter1d(median_filter(np.interp(track.t, track.t[valid], keys[valid]), 3), 1.6)-anchor
+    peaks, _ = find_peaks(y, prominence=.09, distance=round(.105*sr/hop))
+    result = []
+    for i, peak in enumerate(peaks):
+        if track.t[peak] < .16 or y[peak] < .09:
+            continue
+        low = max(0, peak-round(.65*sr/hop), peaks[i-1] if i else 0)
+        high = min(len(y)-1, peak+round(.65*sr/hop), peaks[i+1] if i+1 < len(peaks) else len(y)-1)
+        left = low+int(np.argmin(y[low:peak]))
+        right = peak+int(np.argmin(y[peak:high+1]))
+        # A long stationary lead-in is not part of the rise.
+        threshold = .08*y[peak]
+        near = np.flatnonzero(y[left:peak] <= threshold)
+        if near.size:
+            left += int(near[-1])
+        near = np.flatnonzero(y[peak:right+1] <= threshold)
+        if near.size:
+            right = peak+int(near[0])
+        if (min(peak-left, right-peak) < 4 or valid[left:right].mean() < .8
+                or max(y[left], y[right]) > .55*y[peak]):
+            continue
+        result.append((float(track.t[left]), float(track.t[peak]), float(track.t[right]), float(y[peak])))
+    return tuple(result)
 
 
 def bow_spread(audio, sr, pitch, *, count=3):

@@ -1,4 +1,5 @@
 """Northbound. A twelve-bar guitar miniature in F-sharp minor."""
+import os
 from fractions import Fraction as Q
 
 from notes import BassGuitar, Note, RockKit, Room, Song, Track, hit, place, rock_guitar
@@ -63,7 +64,8 @@ def build():
         if i in (3, 7):
             for j, sound in enumerate(("tom_hi", "tom_mid", "tom_floor")):
                 drums.append((start+3.25+j*.25, hit(sound, .15, .55+.08*j)))
-    parts = rock_guitar("lead", output_db=-1.)(place(lead, length=48))
+    finger = float(os.getenv("NOTES_FINGER_VIBRATO", "0"))
+    parts = rock_guitar("lead", output_db=-1., finger=finger)(place(lead, length=48))
     parts |= rock_guitar("answer", "harmony", pan=.37, output_db=-2.)(place(answer, length=48))
     for role, part in zip(("left", "right"), sides, strict=True):
         parts |= rock_guitar(role, role)(place(part, length=48))
