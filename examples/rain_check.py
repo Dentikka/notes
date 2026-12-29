@@ -5,7 +5,7 @@ from fractions import Fraction as Q
 from notes import RockKit, Song, Track, hit, place, snare_flam, snare_roll
 
 
-def build(settle, pulse=0.):
+def build(settle, pulse=0., *, model="club", low_mode=0.):
     events = []
     for bar in range(12):
         def add(step, sound, power, start=4*bar, **params):
@@ -40,10 +40,12 @@ def build(settle, pulse=0.):
         else:
             add(12, "snare", .89, snare_mute=.9 if bar % 2 else 0.)
             add(15, "snare", .29, snare_mute=.5)
-    kit = RockKit.acoustic(snare_model="club", snare_settle=settle, kick_rebound=.5, floor_contact=1.,
+    kit = RockKit.acoustic(snare_model=model, snare_low_mode=low_mode, snare_settle=settle,
+                           kick_rebound=.5, floor_contact=1.,
                            shell_overheads=.39, shell_ambience=.12, stick_pulse=pulse)
     return Song(Track("kit", kit)(place(events, length=48)), title="Rain Check", bpm=102,
                 seed=320, sample_rate=44100, loudness=-23.)
 
 
-song = build(float(os.getenv("NOTES_SNARE_SETTLE", "1")), float(os.getenv("NOTES_STICK_PULSE", "0")))
+song = build(float(os.getenv("NOTES_SNARE_SETTLE", "1")), float(os.getenv("NOTES_STICK_PULSE", "0")),
+             model=os.getenv("NOTES_SNARE_MODEL", "club"), low_mode=float(os.getenv("NOTES_SNARE_LOW", "0")))

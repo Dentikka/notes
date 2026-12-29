@@ -53,7 +53,13 @@ from notes.ears.texture import (
     interharmonic_energy,
 )
 from notes.ears.timbre import TimbreError, TimbreProbe, TimbreRanking, rank_instruments
-from notes.ears.timbre_diagnostics import TimbreDiagnosis, diagnose_timbre, timbre_signature
+from notes.ears.timbre_diagnostics import (
+    TimbreDiagnosis,
+    TimbreSeparation,
+    diagnose_timbre,
+    paired_timbre_test,
+    timbre_signature,
+)
 from notes.ears.transcribe import tracked_music
 from notes.ears.tuning import KnownNoteTuning, fit_open_tuning, known_note_tuning
 from notes.ears.vibrato import fit_bow_response, fit_bowed_note
@@ -78,6 +84,8 @@ __all__ = [
     "TimbreRanking",
     "rank_instruments",
     "TimbreDiagnosis",
+    "TimbreSeparation",
+    "paired_timbre_test",
     "diagnose_timbre",
     "timbre_signature",
     "CelloBodyMatch",

@@ -8,6 +8,58 @@ import numpy as np
 from notes.ears.timbre import _aligned
 
 
+@dataclass(frozen=True)
+class TimbreSeparation:
+    """Signed paired decisions. Positive scores identify the synthetic take."""
+
+    scores: tuple[float, ...]
+    cues: tuple[str | None, ...]
+    correct: int
+    reversed: int
+    ties: int
+
+
+def paired_timbre_test(pairs, groups, *, floor_db=1.0) -> TimbreSeparation:
+    """Learn a direction of mismatch on all but one group at a time.
+
+    Supply (recorded, rendered) signature pairs and one pitch or session
+    label per pair. All takes from a held group stay out of both scaling
+    and direction estimation. A group has one vote regardless of size.
+    This is an acoustic diagnostic, not a listening-test probability.
+    """
+    pairs, groups = list(pairs), list(groups)
+    if len(groups) != len(pairs) or len(set(groups)) < 4:
+        raise ValueError("need matching pairs and at least four groups")
+    if not np.isfinite(floor_db) or floor_db <= 0:
+        raise ValueError("expected a positive finite scale floor")
+    keys = sorted(pairs[0][0])
+    if not keys or any(sorted(a) != keys or sorted(b) != keys for a, b in pairs):
+        raise ValueError("expected matching nonempty signatures")
+    delta = np.array([[float(b[k])-float(a[k]) for k in keys] for a, b in pairs])
+    if not np.isfinite(delta).all():
+        raise ValueError("nonfinite signature difference")
+    indices = {}
+    for i, group in enumerate(groups):
+        indices.setdefault(group, []).append(i)
+    representatives = np.array([np.median(delta[idx], axis=0) for idx in indices.values()])
+    scores = np.zeros(len(groups))
+    cues = [None]*len(groups)
+    for j, idx in enumerate(indices.values()):
+        train = np.delete(representatives, j, axis=0)
+        center = np.median(train, axis=0)
+        scale = np.maximum(1.4826*np.median(abs(train-center), axis=0), floor_db)
+        direction = center/scale
+        norm = np.linalg.norm(direction)
+        if not norm:
+            continue
+        scores[idx] = (delta[idx]/scale) @ (direction/norm)
+        cue = keys[int(np.argmax(abs(direction)))]
+        for i in idx:
+            cues[i] = cue
+    return TimbreSeparation(tuple(map(float, scores)), tuple(cues), int(sum(scores > 0)),
+                            int(sum(scores < 0)), int(sum(scores == 0)))
+
+
 def timbre_signature(audio: np.ndarray, rate: int, *, local: bool = False) -> dict[str, float]:
     """Gain-invariant dB features of the first half second after onset.
 

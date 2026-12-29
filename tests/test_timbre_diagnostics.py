@@ -1,6 +1,32 @@
 import numpy as np
 import pytest
-from notes.ears import diagnose_timbre, timbre_signature
+from notes.ears import diagnose_timbre, paired_timbre_test, timbre_signature
+
+
+def test_paired_decision_holds_out_all_repeats_and_gives_each_group_one_vote():
+    a = {"high": 0., "low": 0.}
+    positive = (a, {"high": 3., "low": 1.})
+    negative = (positive[1], a)
+    test = paired_timbre_test([positive]*4+[negative]*10, [60, 62, 64, 65]+[67]*10)
+    assert (test.correct, test.reversed, test.ties) == (4, 10, 0)
+    assert test.cues == ("high",)*14
+    assert test.scores[:4] == pytest.approx((np.sqrt(10.),)*4)
+    assert test.scores[4:] == pytest.approx((-np.sqrt(10.),)*10)
+    # No direction can be learned when the differing pair is held out.
+    neutral = paired_timbre_test([(a, a)]*3+[positive], range(4))
+    assert neutral.ties == 4 and neutral.cues[-1] is None
+
+
+def test_paired_invalid_inputs():
+    pair = ({"x": 1.}, {"x": 2.})
+    for bad in (({}, {}), ({"y": 2.}, {"x": 1.}), ({"x": np.inf}, {"x": 2.})):
+        with pytest.raises(ValueError):
+            paired_timbre_test([pair]*4+[bad], range(5))
+    for groups in ([1, 2, 2, 3], [1, 2, 3, 4, 5]):
+        with pytest.raises(ValueError):
+            paired_timbre_test([pair]*4, groups)
+    with pytest.raises(ValueError):
+        paired_timbre_test([pair]*4, range(4), floor_db=0.)
 
 
 def tone(freq=440, rate=24000):
