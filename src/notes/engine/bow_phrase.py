@@ -6,10 +6,35 @@ from dataclasses import replace
 from itertools import groupby
 
 import numpy as np
+from scipy.signal import butter, sosfiltfilt
 
 from notes.engine.dsp import stable_seed
 from notes.ir.dynamics import bow_turn_controls, finger_change_controls
 from notes.ir.score import NoteEvent, TempoMap
+
+
+def bow_treble(wave, sr, edge, air):
+    """Split the mixed string and friction signal into complementary bands.
+
+    The offline crossovers have zero phase, so the two residuals add back
+    without a delay. Omit a band where its crossover is above Nyquist.
+    """
+    if len(wave) < 2 or sr <= 7000 or (edge is None and air is None):
+        return wave
+
+    def upper(hz):
+        if hz >= sr/2:
+            return 0.
+        sos = butter(4, hz, btype="high", fs=sr, output="sos")
+        return sosfiltfilt(sos, wave, padlen=min(15, len(wave)-1))
+
+    high = upper(7000)
+    result = wave.copy()
+    if edge is not None:
+        result += np.expm1(edge*(np.log(10.)/20.))*(upper(3500)-high)
+    if air is not None:
+        result += np.expm1(air*(np.log(10.)/20.))*high
+    return result
 
 
 def bow_sensitivity(name, value):

@@ -1,5 +1,10 @@
 """Paper Observatory. A minor waltz that opens out into B flat major."""
 
+import json
+import os
+from dataclasses import replace
+from pathlib import Path
+
 from notes import Cello, Note, Piano, Room, Song, Track, Violin, cat, place
 
 VOICES = {
@@ -130,7 +135,7 @@ def phrase(start, lines, power, shift=0, end=None):
     return 3 * start, line
 
 
-def strings():
+def strings(profile=None):
     low = [
         phrase(6, ["50:6", "55:5"], 0.38, end="lift"),
         phrase(8, THEME[:2], 0.56, -24, "lift"),
@@ -174,13 +179,17 @@ def strings():
         vibrato_profile=((0.0, 0.1, 0.9), (0.32, 0.97, 1.0), (0.74, 1.1, 1.03), (1.0, 0.51, 0.94)),
         release=0.39,
     )
+    if profile:
+        cell = replace(cell, **profile["cello"])
+        violin = replace(violin, **profile["violin"])
     return Track("cello", cell, gain=-6.4, pan=0.23, fx=(AIR,))(place(low, length=END)) | Track(
         "violin", violin, gain=-8.0, pan=-0.21, fx=(AIR,)
     )(place(high, length=END))
 
 
+path = os.getenv("NOTES_OBSERVATORY_STRINGS")
 song = Song(
-    keyboard() | strings(),
+    keyboard() | strings(json.loads(Path(path).read_text(encoding="utf-8")) if path else None),
     title="Paper Observatory",
     meter="3/4",
     key="G minor",

@@ -833,6 +833,8 @@ class BowedString(Instrument):
     bow_swell (0..1) adds separate slow level changes along the stroke.
     bow_colour is a separate curve of (stroke fraction, dB per octave)
     points. Its slope adds to bow_tilt without changing the level curve.
+    bow_edge and bow_air are relative dB curves for the mixed harmonics
+    and friction from 3.5 to 7 kHz and above 7 kHz respectively.
     vibrato_wander (0..1, also per note) varies cycle length smoothly
     around the requested rate without changing the depth envelope.
     shift_vibrato (0..1) eases vibrato depth around finger changes in
@@ -884,6 +886,8 @@ class BowedString(Instrument):
     finger_drift: float = field(default=0., kw_only=True)
     bow_swell: float = field(default=0., kw_only=True)
     bow_colour: tuple[tuple[float, float], ...] = field(default=(), kw_only=True)
+    bow_edge: tuple[tuple[float, float], ...] = field(default=(), kw_only=True)
+    bow_air: tuple[tuple[float, float], ...] = field(default=(), kw_only=True)
     shift_vibrato: float = field(default=0., kw_only=True)
     open_vibrato: float = field(default=1., kw_only=True)
     open_tuning: tuple[float, ...] = field(default=(), kw_only=True)
@@ -905,6 +909,8 @@ class BowedString(Instrument):
         object.__setattr__(self, 'bow_response', bow_response(self.bow_response))
         object.__setattr__(self, 'bow_dynamics', bow_dynamics_points(self.bow_dynamics))
         object.__setattr__(self, 'bow_colour', self._colour_points(self.bow_colour))
+        for key in ('bow_edge', 'bow_air'):
+            object.__setattr__(self, key, bow_dynamics_points(getattr(self, key)))
         for key in ('bow_tilt', 'bow_noise_response', 'bow_texture', 'vibrato_wander'):
             object.__setattr__(self, key, bow_sensitivity(key, getattr(self, key)))
         object.__setattr__(self, 'vibrato_colour', colour_control(self.vibrato_colour))
@@ -928,7 +934,7 @@ class BowedString(Instrument):
             spec.pop('vibrato_wander')
         if not self.bow_fluctuation:
             spec.pop('bow_fluctuation')
-        for key in ('finger_drift', 'bow_swell'):
+        for key in ('finger_drift', 'bow_swell', 'bow_edge', 'bow_air'):
             if not getattr(self, key):
                 spec.pop(key)
         if not self.shift_vibrato:
@@ -1258,6 +1264,12 @@ class BowedString(Instrument):
         if lifting:
             noise[tail.start:] *= tail.friction
         y += controls['bow_noise'] * noise
+        if self.bow_edge or self.bow_air or 'bow_edge' in v.params or 'bow_air' in v.params:
+            from notes.engine.bow_phrase import bow_treble
+
+            edge = bow_dynamics_points(v.params.get('bow_edge', self.bow_edge))
+            air = bow_dynamics_points(v.params.get('bow_air', self.bow_air))
+            y = bow_treble(y, ctx.sr, bow_levels(edge, t, v.dur), bow_levels(air, t, v.dur))
         if not moving:
             modulation_phase = rng.uniform(0, 2 * np.pi)
         if stroke is None:
