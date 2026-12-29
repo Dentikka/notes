@@ -170,6 +170,7 @@ class SingleCoilGuitar(Instrument):
     neck_profile: str = "standard"
     bridge_only: bool = False
     pick_envelopes: tuple = ()
+    bridge_attack: float = 0.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -184,7 +185,7 @@ class SingleCoilGuitar(Instrument):
         return factory(**{**options, **overrides})
 
     @classmethod
-    def dual_pick(cls, *, bridge_attack=0., **overrides):
+    def dual_pick(cls, **overrides):
         """Two magnetic pickups with a moving pluck and finite sensing widths.
 
         Both pickups are active by default. neck_only=True selects a single
@@ -219,16 +220,7 @@ class SingleCoilGuitar(Instrument):
         A pair (hammer-on, pull-off) controls the two techniques separately.
         """
         options = dict(pick_model='dual', pick_lead=electric_launch.MAX_LEAD, polarization=.12)
-        inst = cls.wide_pick(**{**options, **overrides})
-        amount = _control('bridge_attack', bridge_attack, 0., 1.)
-        if not amount:
-            return inst
-        if not inst.bridge_only:
-            raise ValueError('bridge_attack requires bridge_only')
-        tables = inst.pick_envelopes or ((),)*6
-        if tables[0]:
-            raise ValueError('bridge_attack conflicts with an explicit high E pick envelope')
-        return replace(inst, pick_envelopes=(dual_pickup.high_e_attack(amount), *tables[1:]))
+        return cls.wide_pick(**{**options, **overrides})
 
     @classmethod
     def round_pick(cls, **overrides):
@@ -280,6 +272,11 @@ class SingleCoilGuitar(Instrument):
             object.__setattr__(self, 'pick_envelopes', tables if any(tables) else ())
         else:
             object.__setattr__(self, 'pick_envelopes', ())
+        object.__setattr__(self, 'bridge_attack', _control('bridge_attack', self.bridge_attack, 0., 1.))
+        if self.bridge_attack and not self.bridge_only:
+            raise ValueError('bridge_attack requires bridge_only')
+        if self.bridge_attack and self.pick_envelopes and self.pick_envelopes[0]:
+            raise ValueError('bridge_attack conflicts with an explicit high E pick envelope')
         if self.wire_response and self.pick_model != 'flex':
             raise ValueError('wire_response requires flex_pick')
         if self.pick_model not in ('fixed', 'flex', 'dual'):
@@ -391,6 +388,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('bridge_only')
         if not self.wire_response:
             spec.pop('wire_response')
+        if not self.bridge_attack:
+            spec.pop('bridge_attack')
         if not self.pick_envelopes:
             spec.pop('pick_envelopes')
         for key in ('pick_softness', 'pick_focus', 'length_loss', 'wire_dispersion', 'wound_loss', 'b_string_loss'):
@@ -609,6 +608,8 @@ class SingleCoilGuitar(Instrument):
         flex = self.pick_model == 'flex'
         softness = self.pick_softness if not legato else 0.
         table = self.pick_envelopes[i] if self.pick_envelopes and not legato and incoming is None else ()
+        if self.bridge_attack and i == 0 and not legato and incoming is None:
+            table = dual_pickup.high_e_attack(self.bridge_attack, v.freq)
         pluck = np.asarray(table) if table else None
         if softness:
             attack_db, held_db = dual_pickup.pick_edge(i, mode*v.freq)
