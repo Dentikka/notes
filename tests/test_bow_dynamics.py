@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from notes import Cello, Note, Rest, Song, Track, Violin, cat
-from notes.ears import fit_bow_contour
+from notes.ears import fit_bow_contour, fit_bow_treble
 from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.bow_phrase import bow_levels, bow_phrases
 from notes.ir import Score
@@ -56,6 +56,35 @@ def test_fit_independent_bow_contour(tmp_path):
     for x in [target*0, target[:100], target*np.nan, target[None], np.r_[target[:5000], t*0]]:
         with pytest.raises(ValueError):
             fit_bow_contour(x, preview, sr, 1.5)
+
+
+def test_treble_band_independence():
+    from notes.engine.bow_phrase import bow_treble
+
+    sr = 24000
+    t = np.arange(2*sr)/sr
+    low, edge, air = [np.sin(2*np.pi*f*t) for f in (330., 5100., 9300.)]
+    dry = low+.05*(edge+air)
+    target = low+.05*(edge*(.5+t)+air*(2.-.7*t))
+    opts = fit_bow_treble(target, dry, sr, 1.8)
+    assert opts['bow_edge'][0][1] < 0 < opts['bow_edge'][-1][1]
+    assert opts['bow_air'][0][1] > 0 > opts['bow_air'][-1][1]
+    adjusted = bow_treble(dry, sr, np.full(len(t), -6.), np.full(len(t), 6.))
+    ratios = [np.dot(adjusted, tone)/np.dot(dry, tone) for tone in (low, edge, air)]
+    assert ratios[0] == pytest.approx(1., abs=.001)
+    assert ratios[1] < .6 and ratios[2] > 1.9
+    with pytest.raises(ValueError):
+        fit_bow_treble(target, dry, 16000, 1.8)
+    for instrument in (Cello, Violin):
+        base = instrument()
+        assert 'bow_air' not in base.to_spec() and 'bow_edge' not in base.to_spec()
+        tuned = replace(base, **opts)
+        assert build_instrument(tuned.to_spec()) == tuned
+        x, seed = voice(tuned, sr)
+        y, other = voice(base, sr, **opts)
+        assert seed == other and np.isfinite(x).all()
+        np.testing.assert_array_equal(x, y)
+        np.testing.assert_array_equal(voice(base, sr)[0], voice(tuned, sr, bow_edge=(), bow_air=())[0])
 
 
 @pytest.mark.parametrize('cls', [Violin, Cello])
