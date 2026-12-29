@@ -1,7 +1,9 @@
 """Quiet Ferry. A rolling steel guitar in E, then a short passage of brushed chords."""
 
+import json
 import os
 from fractions import Fraction as Q
+from pathlib import Path
 
 from notes import Note, Song, SteelGuitar, Track, place
 
@@ -36,7 +38,7 @@ BARS = [
 ]
 
 
-def build(width):
+def build(width, stiffness=()):
     line = []
     for i, (name, melody) in enumerate(BARS):
         grip = CHORDS[name]
@@ -62,7 +64,8 @@ def build(width):
             ]:
                 for j, (w, p) in enumerate(order):
                     add(at + j * 0.022, w, p, 1.15, power * v * (1.0 - j * 0.04), strum_touch=style, pick_hardness=0.42)
-    g = SteelGuitar.concert(body_coupling=(0.0, 1.0, 1.0), pick_edge=(1.0, 0.6), sympathetic=0.35, stereo_width=width)
+    g = SteelGuitar.concert(body_coupling=(0.0, 1.0, 1.0), pick_edge=(1.0, 0.6), sympathetic=0.35,
+                            stereo_width=width, open_stiffness=stiffness)
     return Song(
         Track("steel", g)(place(line, length=48)),
         title="Quiet Ferry",
@@ -76,4 +79,6 @@ def build(width):
     )
 
 
-song = build(float(os.getenv("NOTES_FERRY", "1")))
+profile = os.getenv("NOTES_STEEL_PROFILE")
+song = build(float(os.getenv("NOTES_FERRY", "1")),
+             json.loads(Path(profile).read_text(encoding="utf-8"))["open_stiffness"] if profile else ())
