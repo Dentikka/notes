@@ -128,6 +128,7 @@ class SteelGuitar(Instrument):
     peak_softening: float = 0.
     pull_off_damping: float = 0.
     legato_gap: float = .025
+    hammer_on_db: float | None = None
 
     @classmethod
     def concert(cls, **overrides):
@@ -155,6 +156,8 @@ class SteelGuitar(Instrument):
         specify fret_level_db instead of the automatic arrival level.
         legato_gap sets the longest gap in seconds that an explicit
         same-string legato may sustain across. A hand mute still wins.
+        hammer_on_db is the typical relative level of a linked ascending
+        stop at equal velocities. An explicit fret_level_db overrides it.
         """
         return cls.responsive(**{'body_model': 'concert', **overrides})
 
@@ -172,6 +175,10 @@ class SteelGuitar(Instrument):
         _check('legato_gap', self.legato_gap, 0., .25)
         if self.legato_gap != .025 and not self.linked_stops:
             raise ValueError('legato_gap requires linked_stops')
+        if self.hammer_on_db is not None:
+            _check('hammer_on_db', self.hammer_on_db, -24., 6.)
+            if not self.linked_stops:
+                raise ValueError('hammer_on_db requires linked_stops')
         if self.pull_off_damping and not self.linked_stops:
             raise ValueError('pull_off_damping requires linked_stops')
         if not isinstance(self.fret_losses, (list, tuple)):
@@ -253,6 +260,8 @@ class SteelGuitar(Instrument):
             spec.pop('pull_off_damping')
         if self.legato_gap == .025:
             spec.pop('legato_gap')
+        if self.hammer_on_db is None:
+            spec.pop('hammer_on_db')
         if not self.strum_softness:
             spec.pop('strum_softness')
         if not self.stereo_width:
@@ -331,6 +340,9 @@ class SteelGuitar(Instrument):
             if not self.linked_stops or incoming is None or not legato:
                 raise ValueError('fret_level_db requires an incoming linked note')
             level_db = _check('fret_level_db', p['fret_level_db'], -24., 6.)
+        elif self.hammer_on_db is not None and incoming is not None and v.pitch > incoming.previous_pitch:
+            relative = np.clip(v.vel/incoming.previous_velocity, .4, 1.8)
+            level_db = np.clip(self.hammer_on_db+20.*np.log10(relative), -24., 6.)
         if outgoing is not None:
             gate = max(gate, outgoing.offset+outgoing.length)
         n = gate+ctx.samples(self.release)
