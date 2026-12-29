@@ -7,6 +7,50 @@ import numpy as np
 from scipy.signal import butter, sosfiltfilt
 
 
+def pluck_onset(audio, sr, expected_hz):
+    """Sample offset of a sustained, isolated pluck, or None without support.
+
+    Check early energy candidates against periodicity at the written pitch.
+    Keep the earliest supported rise, including pick noise close to the
+    string attack. Assumes a single note, not a phrase or a muted stroke.
+    """
+    x = np.asarray(audio)
+    if (x.ndim != 1 or np.iscomplexobj(x) or not np.isfinite(x).all()
+            or type(sr) is not int or sr < 16000 or not 35 <= expected_hz <= 1500):
+        raise ValueError("expected finite mono audio, rate >= 16000 and pitch 35..1500 Hz")
+    if len(x) < round(.4*sr):
+        return None
+    y = sosfiltfilt(butter(2, 25., fs=sr, btype="highpass", output="sos"), x.astype(float))
+    frame = round(sr/450)
+    power = np.mean(y[:len(y)//frame*frame].reshape(-1, frame)**2, axis=1)
+    maximum = power.max()
+    if maximum < 1.e-16:
+        return None
+    period = sr/expected_hz
+    lags = np.arange(max(1, round(.97*period)), round(1.03*period)+1)
+    length = round(.14*sr)
+    size = 1 << (length+int(lags[-1])).bit_length()
+    previous = -1
+    for level in (.1, .2, .35, .55, .8):
+        start = max(0, int(np.argmax(power >= maximum*level**2))-1)*frame
+        if start == previous or start+round(.4*sr) > len(y):
+            continue
+        previous = start
+        supported = 0
+        for delay in (.02, .09, .16, .23):
+            i = start+round(delay*sr)
+            part = y[i:i+length]
+            energy = np.r_[0., np.cumsum(part*part)]
+            if energy[-1] < maximum*length*1.e-4:
+                continue
+            ac = np.fft.irfft(abs(np.fft.rfft(part, size))**2, size)[lags]
+            norm = np.sqrt(np.maximum(energy[length-lags]*(energy[-1]-energy[lags]), 1.e-30))
+            supported += int(np.max(ac/norm) >= .65)
+        if supported >= 3:
+            return start
+    return None
+
+
 @dataclass(frozen=True)
 class OnsetCheck:
     """All times in seconds. A positive offset indicates a later energy rise."""

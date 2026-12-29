@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import least_squares
 
+from notes.ears.note_onset import pluck_onset
 from notes.engine.bass import OPEN as BASS
 from notes.engine.bass import STIFFNESS_SCALE
 from notes.engine.instruments.strings import _STANDARD_TUNING
@@ -77,21 +78,21 @@ def _stiffness(audio, sr, open_pitch, fret, start, end):
     return float(stiffness) if stiffness <= .001 else None
 
 
-def fit_steel_dispersion(notes, sr):
+def fit_steel_dispersion(notes, sr, *, align=False):
     """Pool (string, fret, mono audio) by fret, then by string.
 
     Retain the original coefficient below three supported frets per string.
     """
-    return _pool(notes, sr, steel_stiffness, STIFFNESS)
+    return _pool(notes, sr, steel_stiffness, STIFFNESS, align=align)
 
 
-def fit_bass_dispersion(notes, sr):
+def fit_bass_dispersion(notes, sr, *, align=False):
     """Pool isolated (string, fret, mono audio) bass plucks in G, D, A, E order.
 
     Below three supported frets retain the default Studio coefficient.
-    Use a single bass and trim each clip to start at the strike.
+    Use a single bass. Trim to the strike or set align=True to locate it.
     """
-    return _pool(notes, sr, bass_stiffness, np.array(STIFFNESS_SCALE)*5.e-5, consensus=True)
+    return _pool(notes, sr, bass_stiffness, np.array(STIFFNESS_SCALE)*5.e-5, consensus=True, align=align)
 
 
 def _consistent_frets(group):
@@ -113,10 +114,23 @@ def _consistent_frets(group):
     return kept if len(kept) >= 3 and 2*len(kept) > len(group) else group
 
 
-def _pool(notes, sr, estimate, defaults, *, consensus=False):
+def _pool(notes, sr, estimate, defaults, *, consensus=False, align=False):
+    if type(align) is not bool:
+        raise ValueError("align must be boolean")
     groups = [defaultdict(list) for _ in defaults]
     rejected = 0
     for string, fret, audio in notes:
+        if align:
+            bass = estimate is bass_stiffness
+            if (type(string) is not int or not 1 <= string <= len(defaults)
+                    or type(fret) is not int or not 0 <= fret <= (24 if bass else 20)):
+                raise ValueError("invalid string or fret")
+            pitch = (BASS[string-1] if bass else _STANDARD_TUNING[6-string])+fret
+            onset = pluck_onset(audio, sr, 440.*2**((pitch-69)/12.))
+            if onset is None or len(audio)-onset < (.86 if bass else .51)*sr:
+                rejected += 1
+                continue
+            audio = audio[onset:]
         value = estimate(audio, sr, string, fret)
         if value is None:
             rejected += 1
