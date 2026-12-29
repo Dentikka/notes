@@ -20,6 +20,26 @@ class BowTransition:
     first_pitch: float
     second_pitch: float
 
+    def finger_controls(self, *, transfer=False):
+        """Estimate Note.finger_change kwargs from an isolated interval.
+
+        Invert the 15–85% width of the smoothstep pitch path. The level dip
+        is an estimate because the two notes can radiate differently.
+        Use a minimum width for abrupt changes below analysis resolution.
+        For transfer to a different take, keep short shifts fast and
+        shrink long glides halfway towards a 400 ms reference gesture.
+        """
+        if type(transfer) is not bool:
+            raise ValueError("transfer must be a boolean")
+        fraction = 2.*np.sin(np.arcsin(.7)/3.)
+        width = float(np.clip(self.width/fraction, .01, 1.))
+        if transfer:
+            # Interpolate between regimes for ambiguous intermediate widths.
+            weight = np.clip((self.width-.045)/.055, 0., 1.)
+            width = float(.01 + weight*(.5*(width+.4)-.01))
+        return dict(transition=width, dip_db=float(np.clip(self.dip_db, 0., 24.)),
+                    dip_time=float(np.clip(width, .14, .5)))
+
 
 def bow_transition(audio, sr, first, second, *, start, end, tuning=440., window=.024):
     """Measure an isolated 3–8 semitone change with sustained flanks.
