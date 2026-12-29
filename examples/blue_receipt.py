@@ -96,11 +96,11 @@ def rhythm():
     )(place(keys, length=END))
 
 
-def build(version, stiffness=(), attack=0.):
+def build(version, stiffness=(), attack=0., losses=()):
     if version not in ("old", "new", "old-bass", "new-bass"):
         raise ValueError("invalid NOTES_RECEIPT")
     inst = BassGuitar.studio(strike_model="travel", palm_response=float(version.startswith("new")),
-                            open_stiffness=stiffness, palm_attack=attack)
+                            open_stiffness=stiffness, palm_attack=attack, fret_losses=losses)
     music = Track("bass", inst, gain=-1.55)(bass())
     if not version.endswith("-bass"):
         music = music | rhythm()
@@ -117,6 +117,8 @@ def build(version, stiffness=(), attack=0.):
 
 
 profile = os.getenv("NOTES_BASS_PROFILE")
+loss_path = os.getenv("NOTES_BASS_LOSSES")
 song = build(os.getenv("NOTES_RECEIPT", "new"),
              json.loads(Path(profile).read_text(encoding="utf-8"))["open_stiffness"] if profile else (),
-             float(os.getenv("NOTES_BASS_ATTACK", "0")))
+             float(os.getenv("NOTES_BASS_ATTACK", "0")),
+             json.loads(Path(loss_path).read_text(encoding="utf-8")) if loss_path else ())

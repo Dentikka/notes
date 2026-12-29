@@ -137,6 +137,10 @@ def motion(n, sr, rng, bass, v, mode, ratio, stiffness, pickup, contact, losses,
     phase = np.exp(1j * rng.uniform(-1.4, 1.4))
     t = np.arange(n) / sr
     prompt = np.exp(-t / _PROMPT)
+    position = (w+1, v.pitch-OPEN[w])
+    rates = next((r[2:] for r in bass.fret_losses if r[:2] == position), ()) if mode != "mute" else ()
+    if rates:
+        elapsed = np.clip(t-.16, 0., 1.04)
     attack = bass.palm_attack if stroke and mode == "mute" and w > 0 else 0.
     if attack:
         direct, weights, fade = palm_attack(t, w, attack, gain, lift, slow, fast, excess, relax, _PROMPT)
@@ -148,6 +152,10 @@ def motion(n, sr, rng, bass, v, mode, ratio, stiffness, pickup, contact, losses,
         if part:
             wave += _block_mode(n, sr, 0.0, omega * detune, part * phase * state[k], 67.0 / partner[k])
         exponent = _DB * fast[k] * prompt
+        if k < len(rates):
+            # Keep both polarizations decaying even with long sustain overrides.
+            slowest = min(primary[k], partner[k]*60./67.) if part else primary[k]
+            exponent -= _DB * max(rates[k], -.85*slowest) * elapsed
         if stroke:
             exponent += _DB * excess[k] * front
         if k == 0 and mode == "mute" and bass.palm_response:
