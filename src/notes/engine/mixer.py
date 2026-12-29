@@ -131,11 +131,12 @@ def _render_voices(
     hand_stops(instrument, events, cuts)
     arrivals, departures = {}, {}
     if isinstance(instrument, SteelGuitar) and instrument.linked_stops:
-        arrivals, departures = links(events, tempo, ctx, cuts)
+        arrivals, departures = links(events, tempo, ctx, cuts, max_gap=instrument.legato_gap)
     if isinstance(instrument, SingleCoilGuitar) and instrument.linked_stops:
         arrivals, departures = links(events, tempo, ctx, cuts, electric=True)
     returns = pick_pairs(events, tempo) if isinstance(instrument, SingleCoilGuitar) and instrument.pick_return else {}
-    idle = OpenStrings(instrument, events, tempo, ctx, n, offset, cuts) if extra_tail(instrument) else None
+    held = departures if isinstance(instrument, SteelGuitar) and instrument.legato_gap > .025 else ()
+    idle = OpenStrings(instrument, events, tempo, ctx, n, offset, cuts, held) if extra_tail(instrument) else None
     seen: dict[tuple[Fraction, float], int] = {}
     for i, e in enumerate(events):
         start_s = tempo.seconds(e.time)

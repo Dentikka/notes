@@ -167,6 +167,8 @@ def build():
     if path:
         colour = dict(fret_balance=json.loads(Path(path).read_text()), pick_edge=(0., .8),
                       stereo_width=1.4, peak_softening=1.)
+    if os.getenv("NOTES_STEEL_LEGATO") == "1":
+        colour.update(legato_gap=.165, pull_off_damping=.8)
     music = Track(
         "steel",
         SteelGuitar.concert(body_coupling=(0.0, 1.0, 1.0), sympathetic=0.28, **colour),

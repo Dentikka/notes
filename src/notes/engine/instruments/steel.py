@@ -126,6 +126,8 @@ class SteelGuitar(Instrument):
     strum_softness: float = 0.
     fret_balance: tuple[tuple[float, ...], ...] = ()
     peak_softening: float = 0.
+    pull_off_damping: float = 0.
+    legato_gap: float = .025
 
     @classmethod
     def concert(cls, **overrides):
@@ -148,6 +150,11 @@ class SteelGuitar(Instrument):
         readout retains the combined modal power at the anchor time.
         peak_softening (0..1) rounds individual prominent upper partials
         on high notes, retaining weak overtones and the pick transient.
+        pull_off_damping (0..1) unloads the old stop and limits the
+        energy of a descending left-hand note. A linked destination can
+        specify fret_level_db instead of the automatic arrival level.
+        legato_gap sets the longest gap in seconds that an explicit
+        same-string legato may sustain across. A hand mute still wins.
         """
         return cls.responsive(**{'body_model': 'concert', **overrides})
 
@@ -161,6 +168,12 @@ class SteelGuitar(Instrument):
     def __post_init__(self):
         validate_sympathetic(self)
         _check('peak_softening', self.peak_softening, 0., 1.)
+        _check('pull_off_damping', self.pull_off_damping, 0., 1.)
+        _check('legato_gap', self.legato_gap, 0., .25)
+        if self.legato_gap != .025 and not self.linked_stops:
+            raise ValueError('legato_gap requires linked_stops')
+        if self.pull_off_damping and not self.linked_stops:
+            raise ValueError('pull_off_damping requires linked_stops')
         if not isinstance(self.fret_losses, (list, tuple)):
             raise ValueError('fret_losses must be a sequence')
         losses = {}
@@ -236,6 +249,10 @@ class SteelGuitar(Instrument):
             spec.pop('fret_balance')
         if not self.peak_softening:
             spec.pop('peak_softening')
+        if not self.pull_off_damping:
+            spec.pop('pull_off_damping')
+        if self.legato_gap == .025:
+            spec.pop('legato_gap')
         if not self.strum_softness:
             spec.pop('strum_softness')
         if not self.stereo_width:
@@ -309,6 +326,11 @@ class SteelGuitar(Instrument):
         gate = ctx.samples(v.dur)
         incoming = v.incoming if isinstance(v, LinkedPluck) else None
         outgoing = v.outgoing if isinstance(v, LinkedPluck) else None
+        level_db = None
+        if 'fret_level_db' in p:
+            if not self.linked_stops or incoming is None or not legato:
+                raise ValueError('fret_level_db requires an incoming linked note')
+            level_db = _check('fret_level_db', p['fret_level_db'], -24., 6.)
         if outgoing is not None:
             gate = max(gate, outgoing.offset+outgoing.length)
         n = gate+ctx.samples(self.release)
@@ -437,7 +459,8 @@ class SteelGuitar(Instrument):
             y += gain[k]*wave*np.exp(np.log(10.)/20.*envelope)
         if legato:
             if incoming is not None:
-                incoming.arrive(y, sr, v.vel)
+                unload = self.pull_off_damping if incoming.previous_pitch > v.pitch else 0.
+                incoming.arrive(y, sr, v.vel, unloading=unload, level_db=level_db)
             else:
                 y *= .65*(1.-np.exp(-t/.008))
         elif self.attack == 'prepared':
@@ -456,7 +479,8 @@ class SteelGuitar(Instrument):
             if self.contact:
                 y += self.contact*_contact(n, sr, v.vel, v.pitch, rng)
         if outgoing is not None:
-            outgoing.depart(y, sr)
+            descending = outgoing.next_pitch is not None and outgoing.next_pitch < v.pitch
+            outgoing.depart(y, sr, unloading=self.pull_off_damping if descending else 0.)
         main = self.level*y*_gate(gate, n, sr, self.release)
         if 'strum_touch' in p and not legato:
             main = sweep_response(main, sr, p['strum_touch'], self.strum_softness)

@@ -87,3 +87,60 @@ def test_link_choice_is_explicit_and_validated():
         SteelGuitar(linked_stops=1)
     with pytest.raises(ValueError, match="damp_replucks"):
         SteelGuitar.responsive(damp_replucks=False)
+
+
+def test_unloading_only_on_linked_pull_offs():
+    tuned = replace(MODEL, pull_off_damping=1.)
+    assert 'pull_off_damping' not in MODEL.to_spec()
+    for bad in (True, np.nan, -1., 1.1):
+        with pytest.raises(ValueError, match='pull_off_damping'):
+            replace(MODEL, pull_off_damping=bad)
+    with pytest.raises(ValueError, match='linked_stops'):
+        replace(BASE, pull_off_damping=1.)
+    for pitch, linked in [(72, True), (67, False), (67, True)]:
+        notes = [(0, Note(69, .2, .75).param(string=1)),
+                 (.2, Note(pitch, .4, .75).param(string=1, legato=linked))]
+        x, y = stem(MODEL, notes), stem(tuned, notes)
+        if linked and pitch < 69:
+            np.testing.assert_array_equal(x[:round(.18*SR)], y[:round(.18*SR)])
+            assert strength(y[round(.21*SR):]) < strength(x[round(.21*SR):])
+        else:
+            np.testing.assert_array_equal(x, y)
+
+
+def test_explicit_acoustic_fret_level():
+    def play(level, linked=True):
+        return stem(MODEL, [(0, Note(69, .2, .65).param(string=1)),
+                            (.2, Note(67, .4, .75).param(string=1, legato=linked, fret_level_db=level))])
+
+    start = round(.22*SR)
+    assert strength(play(-6.)[start:])/strength(play(-12.)[start:]) == pytest.approx(10**.3)
+    for bad in [True, -25., 7., np.nan]:
+        with pytest.raises(ValueError, match='fret_level_db'):
+            play(bad)
+    with pytest.raises(ValueError, match='fret_level_db'):
+        play(-6., False)
+
+
+def test_extended_hold_is_opt_in_and_respects_mutes_and_tempo():
+    from notes.engine.open_strings import _blocked
+
+    long = replace(MODEL, legato_gap=.165)
+    assert 'legato_gap' not in MODEL.to_spec()
+    first = Note(69, .1, .7).param(string=1)
+    second = Note(67, .4, .7).param(string=1, legato=True)
+    # 100 ms before the tempo change and 60 ms after it.
+    notes = [(0, first), (.32, second)]
+    x, y = stem(MODEL, notes), stem(long, notes)
+    assert strength(y[round(.21*SR):round(.25*SR)]) > .001
+    assert strength(x[round(.21*SR):round(.25*SR)]) == 0.
+    s = score(long, notes)
+    _, spans = _blocked(s.events, s.tempo_map(), long, RenderContext(SR, 60.), 0, SR,
+                        {0: s.events[1].time}, held=(0,))
+    assert spans[0][0][1] == spans[0][1][0] == round(.26*SR)
+    for interrupted in [notes+[(.16, Note(61, .02, 0.).param(string=2, damp_strings=(1,)))],
+                        [(0, first), (.34, second)]]:
+        np.testing.assert_array_equal(stem(MODEL, interrupted), stem(long, interrupted))
+    for bad in (True, np.nan, -.1, .251):
+        with pytest.raises(ValueError, match="legato_gap"):
+            replace(MODEL, legato_gap=bad)
