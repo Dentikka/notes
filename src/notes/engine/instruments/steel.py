@@ -137,7 +137,7 @@ class SteelGuitar(Instrument):
     peak_softening: float = 0.
     pull_off_damping: float = 0.
     legato_gap: float = .025
-    hammer_on_db: float | None = None
+    hammer_on_db: float | tuple[float | None, ...] | None = None
     hammer_response: tuple[tuple[float, ...], ...] = ()
 
     @classmethod
@@ -168,6 +168,8 @@ class SteelGuitar(Instrument):
         same-string legato may sustain across. A hand mute still wins.
         hammer_on_db is the typical relative level of a linked ascending
         stop at equal velocities. An explicit fret_level_db overrides it.
+        Supply a scalar or six values from high E to low E, with None
+        for any string that should retain the normal arrival model.
         hammer_response rows contain string, ascending interval, destination
         fret and H1–H5 offsets in dB. Only linked hammer-ons are affected.
         """
@@ -201,7 +203,13 @@ class SteelGuitar(Instrument):
             hammer[key] = (*key, *(_check('hammer_response', x, -12., 12.) for x in levels))
         object.__setattr__(self, 'hammer_response', tuple(hammer.values()))
         if self.hammer_on_db is not None:
-            _check('hammer_on_db', self.hammer_on_db, -24., 6.)
+            if isinstance(self.hammer_on_db, (list, tuple)):
+                if len(self.hammer_on_db) != 6:
+                    raise ValueError('hammer_on_db needs six string levels')
+                levels = tuple(None if x is None else _check('hammer_on_db', x, -24., 6.) for x in self.hammer_on_db)
+                object.__setattr__(self, 'hammer_on_db', levels if any(x is not None for x in levels) else None)
+            else:
+                _check('hammer_on_db', self.hammer_on_db, -24., 6.)
             if not self.linked_stops:
                 raise ValueError('hammer_on_db requires linked_stops')
         if self.pull_off_damping and not self.linked_stops:
@@ -368,8 +376,10 @@ class SteelGuitar(Instrument):
                 raise ValueError('fret_level_db requires an incoming linked note')
             level_db = _check('fret_level_db', p['fret_level_db'], -24., 6.)
         elif self.hammer_on_db is not None and incoming is not None and v.pitch > incoming.previous_pitch:
-            relative = np.clip(v.vel/incoming.previous_velocity, .4, 1.8)
-            level_db = np.clip(self.hammer_on_db+20.*np.log10(relative), -24., 6.)
+            target = self.hammer_on_db[string-1] if isinstance(self.hammer_on_db, tuple) else self.hammer_on_db
+            if target is not None:
+                relative = np.clip(v.vel/incoming.previous_velocity, .4, 1.8)
+                level_db = np.clip(target+20.*np.log10(relative), -24., 6.)
         if outgoing is not None:
             gate = max(gate, outgoing.offset+outgoing.length)
         n = gate+ctx.samples(self.release)
