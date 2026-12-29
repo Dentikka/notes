@@ -39,6 +39,15 @@ def test_alternate_string_sets():
     assert model.detect(chord(keys, .09), SR).frets == high
 
 
+def test_dominant_twelfth_can_be_a_separate_string():
+    model = GuitarVoicingModel()
+    keys = (42, 52, 58)
+    x = chord(keys, .25)
+    assert model.detect(x, SR).pitches == keys
+    y = x+2.5*chord([61], .15)
+    assert model.detect(y, SR).pitches == (*keys, 61)
+
+
 def test_invalid_takes():
     for shape in [(None,)*6, (0,)*5, (0, 0, 0, 0, 5, 0)]:
         with pytest.raises(ValueError):
