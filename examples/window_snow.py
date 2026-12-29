@@ -1,6 +1,7 @@
 """Window Snow. A returning upper voice over three-note piano voicings."""
 import json
 import os
+from dataclasses import replace
 from fractions import Fraction as Q
 from pathlib import Path
 
@@ -24,7 +25,7 @@ BARS = [
 ]
 
 
-def build(profile):
+def build(profile, pair=None):
     notes, pedal = [], []
     for bar, (bass, low, high, power, line) in enumerate(BARS):
         start = 3*bar
@@ -46,10 +47,13 @@ def build(profile):
                         fundamental_loss=(2.907323, -2.30848), stereo_width=.85, ring_method="blocks")
     if profile:
         piano = build_instrument(json.loads(Path(profile).read_text(encoding="utf-8")))
+    if pair:
+        rows = json.loads(Path(pair).read_text(encoding="utf-8"))
+        piano = replace(piano, pair_profile=rows, stereo_width=1.)
     track = Track("grand", piano, sustain_pedal=pedal)
     return Song(track(place(notes, length=36)), title="Window Snow", key="Eb major", meter="3/4", bpm=74,
                 tempo=[(0, 74), (6, 78), (12, 81), (18, 83), (21, 69), (24, 74), (30, 66), (33, 54)],
                 seed=414, sample_rate=44100, loudness=-22.)
 
 
-song = build(os.getenv("NOTES_GRAND_BALANCE"))
+song = build(os.getenv("NOTES_GRAND_BALANCE"), os.getenv("NOTES_GRAND_PAIR"))
