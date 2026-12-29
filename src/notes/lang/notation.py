@@ -26,7 +26,8 @@ __all__ = ["chord", "chords", "euclid", "hit", "melody", "parse_hits", "steps", 
 
 def strum(frets: Sequence[int | None], dur: BeatsLike = 1, *, vel: float = .75,
           spread: BeatsLike | None = None, direction: str = 'down', stroke: str = 'even',
-          accent_db: float = 0., sweep_curve: BeatsLike | None = None) -> Music:
+          accent_db: float = 0., sweep_curve: BeatsLike | None = None,
+          contact_offsets: Sequence[BeatsLike] | None = None) -> Music:
     """Sweep a standard guitar shape in low-to-high string notation.
 
     strum((None, 3, 2, 0, 1, 0)) plays an open C downstroke. None skips
@@ -38,6 +39,8 @@ def strum(frets: Sequence[int | None], dur: BeatsLike = 1, *, vel: float = .75,
     adds a linear level tilt in stroke order, last string minus first.
     sweep_curve (-1..1) overrides acceleration independently of width.
     Negative values space the last contacts farther apart.
+    contact_offsets sets exact beat offsets in playing order, starting at
+    zero, one per sounding string. Omit spread and sweep_curve in this mode.
     """
     if len(frets) != 6 or any(f is not None and (type(f) is not int or not 0 <= f <= 24) for f in frets):
         raise ValueError('frets must contain six integers 0..24 or None')
@@ -51,6 +54,10 @@ def strum(frets: Sequence[int | None], dur: BeatsLike = 1, *, vel: float = .75,
     curve = (gesture.bend if gesture else Fraction(0)) if sweep_curve is None else beats(sweep_curve)
     if not -1 <= curve <= 1:
         raise ValueError('sweep_curve must be between -1 and 1')
+    if contact_offsets is not None:
+        if spread is not None or sweep_curve is not None:
+            raise ValueError('contact_offsets replaces spread and sweep_curve')
+        spread = 0
     if spread is None:
         spread = Fraction(1, 16) if gesture is None else gesture.spread
     length, width = beats(dur), beats(spread)
@@ -62,13 +69,19 @@ def strum(frets: Sequence[int | None], dur: BeatsLike = 1, *, vel: float = .75,
         raise ValueError('at least one string must sound')
     if direction == 'up':
         indices.reverse()
+    offsets = None
+    if contact_offsets is not None:
+        offsets = tuple(beats(t) for t in contact_offsets)
+        if (len(offsets) != len(indices) or offsets[0] != 0 or offsets[-1] >= length
+                or any(right <= left for left, right in zip(offsets[:-1], offsets[1:], strict=True))):
+            raise ValueError('contact_offsets must increase from zero within dur, one per sounded string')
     span = max(1, abs(indices[-1]-indices[0]))
     center = sum(gesture.pressure_db[i] for i in indices)/len(indices) if gesture else 0.
     mean_position = sum(abs(i-indices[0]) for i in indices)/(span*len(indices))
     notes = []
-    for i in indices:
+    for j, i in enumerate(indices):
         x = Fraction(abs(i-indices[0]), span)
-        start = width*(x+curve*x*(1-x))
+        start = offsets[j] if offsets is not None else width*(x+curve*x*(1-x))
         note = Note(tuning[i]+frets[i], length-start, vel).param(string=6-i)
         if len(indices) > 1 and (gesture or accent_db):
             gain = gesture.pressure_db[i]-center if gesture else 0.

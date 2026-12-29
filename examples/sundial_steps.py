@@ -5,6 +5,7 @@ from fractions import Fraction as Q
 from pathlib import Path
 
 from notes import Cabinet, Note, Room, SingleCoilGuitar, Song, Track, place, strum
+from notes.ears.string_onsets import StringOnsets
 from notes.ears.strum import StrumClock
 
 # Each four-bar phrase turns around the same rising upper voice.
@@ -31,8 +32,15 @@ def build(profiles):
         bpm = next(speed for beat, speed in reversed(tempo) if beat <= i*3)
         frets = tuple(None if c == "x" else int(c) for c in shape)
         options = dict(direction=way)
-        if profiles:
+        if "gestures" in profiles:
+            row = profiles["gestures"][i]
+            take = StringOnsets(**row)
+            if take.direction != way or sorted(w for w, _ in take.contacts_ms) != [1, 2, 3, 4]:
+                raise ValueError("gesture does not match the written chord")
+            options = take.options(bpm)
+        elif profiles:
             options = StrumClock(**profiles[way]).options(frets, bpm)
+        if profiles:
             options["accent_db"] = 4. if way == "down" else -12.
         chord = strum(frets, Q(7, 4) if first else 3, vel=power, stroke="brush", **options)
         events.append((i*3, chord))
