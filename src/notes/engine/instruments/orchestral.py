@@ -1216,9 +1216,11 @@ class BowedString(Instrument):
                 env[end:] = env[end]
         else:
             entry = bow_sensitivity('soft_entry', v.params.get('soft_entry', self.soft_entry))
+            rise = bow_sensitivity('pressure_rise', v.params.get('pressure_rise', self.pressure_rise))
             env = violin_bridge.envelope(t, ctx.samples(v.dur)/ctx.sr, attack, self.release,
                                          v.vel, touch[-1] if moving else v.vel,
-                                         soft_entry=0. if v.params.get('legato') else entry)
+                                         soft_entry=0. if v.params.get('legato') else entry,
+                                         pressure_rise=0. if v.params.get('legato') else rise)
         if n:
             count = min(n, max(2, ctx.samples(0.002)))
             env[-count:] *= np.linspace(1, 0, count)
@@ -1251,6 +1253,7 @@ class Violin(BowedString):
     bow_grain: float = 1.
     bow_capture: float = 0.
     soft_entry: float = 0.
+    pressure_rise: float = 0.
 
     def __post_init__(self):
         super().__post_init__()
@@ -1265,6 +1268,9 @@ class Violin(BowedString):
         if self.violin_model != 'concert' and self.bow_capture:
             raise ValueError('bow_capture requires the concert model')
         bow_sensitivity('soft_entry', self.soft_entry)
+        bow_sensitivity('pressure_rise', self.pressure_rise)
+        if self.violin_model != 'concert' and self.pressure_rise:
+            raise ValueError('pressure_rise requires the concert model')
         if self.violin_model != 'concert' and self.soft_entry:
             raise ValueError('soft_entry requires the concert model')
         if self.violin_model != 'concert' and self.violin_string != 'auto':
@@ -1276,6 +1282,8 @@ class Violin(BowedString):
             spec.pop('bow_capture')
         if not self.soft_entry:
             spec.pop('soft_entry')
+        if not self.pressure_rise:
+            spec.pop('pressure_rise')
         return spec
 
     @classmethod
@@ -1287,6 +1295,8 @@ class Violin(BowedString):
         velocity-dependent friction transient once per bow phrase.
         soft_entry (0..1) eases in the whole stroke by up to 5 dB below
         mf (velocity .65). A note can override it with .param(soft_entry=...).
+        pressure_rise (0..1, also per note) blends from the existing entry
+        to a slower dynamic-dependent onset, once per non-legato stroke.
         Explicit G, D, A accept 0..17 semitones
         above open, E accepts 0..29. bow_grain (0..1) scales the slow drift
         and harmonic flutter independently of bow_noise and vibrato.
