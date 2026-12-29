@@ -64,7 +64,7 @@ class LinkedPluck(Voice):
     outgoing: Stop | None = None
 
 
-def links(events, tempo, ctx, cuts, *, electric=False):
+def links(events, tempo, ctx, cuts, *, electric=False, max_gap=.025):
     """Match an explicitly numbered idle-free string, respecting event cuts."""
     previous = {}
     incoming = {}
@@ -89,7 +89,7 @@ def links(events, tempo, ctx, cuts, *, electric=False):
         end = min(e.end, cuts.get(i, e.end))
         room = ctx.samples(tempo.seconds(end)) - ctx.samples(onset)
         width = min(ctx.samples(0.009), room // 3, delta // 3)
-        if gap > 0.025 + 1.0e-12 or width < ctx.samples(0.002):
+        if gap > max_gap + 1.0e-12 or width < ctx.samples(0.002):
             continue
         incoming[i] = outgoing[j] = Stop(delta, width, old.vel, previous_pitch=old.pitch, next_pitch=e.pitch)
     return incoming, outgoing

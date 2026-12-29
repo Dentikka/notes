@@ -120,3 +120,27 @@ def test_explicit_acoustic_fret_level():
             play(bad)
     with pytest.raises(ValueError, match='fret_level_db'):
         play(-6., False)
+
+
+def test_extended_hold_is_opt_in_and_respects_mutes_and_tempo():
+    from notes.engine.open_strings import _blocked
+
+    long = replace(MODEL, legato_gap=.165)
+    assert 'legato_gap' not in MODEL.to_spec()
+    first = Note(69, .1, .7).param(string=1)
+    second = Note(67, .4, .7).param(string=1, legato=True)
+    # 100 ms before the tempo change and 60 ms after it.
+    notes = [(0, first), (.32, second)]
+    x, y = stem(MODEL, notes), stem(long, notes)
+    assert strength(y[round(.21*SR):round(.25*SR)]) > .001
+    assert strength(x[round(.21*SR):round(.25*SR)]) == 0.
+    s = score(long, notes)
+    _, spans = _blocked(s.events, s.tempo_map(), long, RenderContext(SR, 60.), 0, SR,
+                        {0: s.events[1].time}, held=(0,))
+    assert spans[0][0][1] == spans[0][1][0] == round(.26*SR)
+    for interrupted in [notes+[(.16, Note(61, .02, 0.).param(string=2, damp_strings=(1,)))],
+                        [(0, first), (.34, second)]]:
+        np.testing.assert_array_equal(stem(MODEL, interrupted), stem(long, interrupted))
+    for bad in (True, np.nan, -.1, .251):
+        with pytest.raises(ValueError, match="legato_gap"):
+            replace(MODEL, legato_gap=bad)

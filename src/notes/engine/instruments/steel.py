@@ -127,6 +127,7 @@ class SteelGuitar(Instrument):
     fret_balance: tuple[tuple[float, ...], ...] = ()
     peak_softening: float = 0.
     pull_off_damping: float = 0.
+    legato_gap: float = .025
 
     @classmethod
     def concert(cls, **overrides):
@@ -152,6 +153,8 @@ class SteelGuitar(Instrument):
         pull_off_damping (0..1) unloads the old stop and limits the
         energy of a descending left-hand note. A linked destination can
         specify fret_level_db instead of the automatic arrival level.
+        legato_gap sets the longest gap in seconds that an explicit
+        same-string legato may sustain across. A hand mute still wins.
         """
         return cls.responsive(**{'body_model': 'concert', **overrides})
 
@@ -166,6 +169,9 @@ class SteelGuitar(Instrument):
         validate_sympathetic(self)
         _check('peak_softening', self.peak_softening, 0., 1.)
         _check('pull_off_damping', self.pull_off_damping, 0., 1.)
+        _check('legato_gap', self.legato_gap, 0., .25)
+        if self.legato_gap != .025 and not self.linked_stops:
+            raise ValueError('legato_gap requires linked_stops')
         if self.pull_off_damping and not self.linked_stops:
             raise ValueError('pull_off_damping requires linked_stops')
         if not isinstance(self.fret_losses, (list, tuple)):
@@ -245,6 +251,8 @@ class SteelGuitar(Instrument):
             spec.pop('peak_softening')
         if not self.pull_off_damping:
             spec.pop('pull_off_damping')
+        if self.legato_gap == .025:
+            spec.pop('legato_gap')
         if not self.strum_softness:
             spec.pop('strum_softness')
         if not self.stereo_width:

@@ -96,7 +96,7 @@ def hand_stops(model, events, cuts):
             cuts[i] = points[j]
 
 
-def _blocked(events, tempo, model, ctx, offset, n, cuts):
+def _blocked(events, tempo, model, ctx, offset, n, cuts, held=()):
     tuning = BASS if model.spec_type == "bass_guitar" else GUITAR
     spans = [[] for _ in tuning]
     for i, e in enumerate(events):
@@ -108,7 +108,8 @@ def _blocked(events, tempo, model, ctx, offset, n, cuts):
             span = model.sounding_gate(dict(e.params), 0.)
             stop = start + ctx.samples(span) + ctx.samples(model.release)
         if i in cuts:
-            stop = min(stop, ctx.samples(tempo.seconds(cuts[i])) - offset)
+            cut = ctx.samples(tempo.seconds(cuts[i])) - offset
+            stop = cut if i in held else min(stop, cut)
         for wire in (played, *damp):
             spans[wire - 1].append((min(n, start), min(n, max(start + 1, stop))))
     return tuning, spans
@@ -125,10 +126,10 @@ def _ring(drive, hit, hz, sr, t60, strength):
 
 
 class OpenStrings:
-    def __init__(self, model, events, tempo, ctx, n, offset, cuts):
+    def __init__(self, model, events, tempo, ctx, n, offset, cuts, held=()):
         self.model = model
         self.ctx = ctx
-        self.tuning, self.spans = _blocked(events, tempo, model, ctx, offset, n, cuts)
+        self.tuning, self.spans = _blocked(events, tempo, model, ctx, offset, n, cuts, held)
         self.hit = np.zeros(n)
         self.contacts = [] if getattr(model, "sympathetic_model", None) == "extended" else None
 
