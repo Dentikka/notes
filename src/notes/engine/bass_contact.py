@@ -93,6 +93,26 @@ def palm_loss(t, wire, ratio, amount, primary, partner):
     return np.minimum(18., -delta*elapsed)
 
 
+def palm_attack(t, wire, amount, gain, lift, loss, prompt, excess, relax, prompt_tau):
+    """Relative contact level and brief upper-mode lift on a muted string.
+
+    Preserve the modeled modal power while redistributing energy to
+    H2–H8. The lowest string also has a softer initial contact.
+    """
+    level = -2.4*amount if wire == 3 else 0.
+    weights = np.interp(np.arange(1, len(gain)+1), (1, 2, 4, 6, 9), (0., .35, .9, 1., 0.))
+    weights *= amount * (0., 4., 3., 3.)[wire]
+    times = np.linspace(0., .295, 60)
+    u = np.clip((times-.085)/.21, 0., 1.)
+    fade = 1.-u*u*(3.-2.*u)
+    clock = times[:, None]
+    db = lift - loss*clock + prompt*np.exp(-clock/prompt_tau) + excess*np.exp(-clock/relax)
+    power = gain**2 * 10.**(db/10.)
+    shifted = power * 10.**(fade[:, None]*weights/10.)
+    direct = 10.*np.log10(power.sum(1)/shifted.sum(1)) + level*np.exp(-times/.052)*fade
+    return np.interp(t, times, direct), weights, np.interp(t, times, fade)
+
+
 def palm_limit(t, gain, lift, loss, prompt, excess, relax, prompt_tau):
     """Keep transient energy finite when the palm excites many modes.
 
