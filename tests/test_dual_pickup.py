@@ -3,9 +3,47 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from notes import Note, Score, SingleCoilGuitar, Song, Track, place
+from notes.ears.pick_envelopes import fit_pick_envelopes
 from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.coil import OPEN
 from notes.engine.dual_pickup import modes
+
+
+def test_pick_envelopes_follow_string_and_leave_legato_and_sustain_alone():
+    source = SingleCoilGuitar.dual_pick(amplified=False)
+    assert "pick_envelopes" not in source.to_spec()
+    tables = [(), ((.05, 1., .2), (.3, 1., 1.)), (), (), (), ()]
+    fitted = replace(source, pick_envelopes=tables)
+    assert build_instrument(fitted.to_spec()) == fitted
+    def play(g, wire=2, **params):
+        v = Voice(329.63, 64, .5, .75, dict(string=wire, **params))
+        return g.voice(v, RenderContext(24000, 90), np.random.default_rng(42))
+    for opts in (dict(wire=1), dict(legato=True), dict(palm_mute=True)):
+        np.testing.assert_array_equal(play(source, **opts), play(fitted, **opts))
+    a, b = play(source), play(fitted)
+    assert np.linalg.norm(a-b) > 1e-4
+    np.testing.assert_allclose(a[9600:], b[9600:], atol=1e-8)
+    for bad in [tables[:5], [((0., -1.),)]*6, [((.2, 1.), (.1, 2.))]*6]:
+        with pytest.raises(ValueError, match="pick_envelopes"):
+            replace(source, pick_envelopes=bad)
+
+
+def test_pick_level_fit_requires_distinct_frets_and_ignores_overall_gain():
+    t = np.arange(9600)/24000
+    a = []
+    for fret in (0, 3, 5):
+        phase = 2*np.pi*440*2**((64+fret-69)/12)*t
+        x = np.sin(phase)
+        y = np.sin(phase*2)
+        a.append((1, fret, x+.2*y, .2*(x+.6*y)))
+    fit = fit_pick_envelopes(a, 24000)
+    assert .5 < fit[0][0][2] < .8 and fit[0][-1][2] == 1.
+    assert all(not table for table in fit[1:])
+    assert fit == fit_pick_envelopes([*a, a[0]], 24000)
+    with pytest.raises(ValueError, match="distinct"):
+        fit_pick_envelopes([a[0]]*3, 24000)
+    with pytest.raises(ValueError, match="silent"):
+        fit_pick_envelopes([(1, 0, x, x*0)], 24000)
 
 
 @pytest.mark.parametrize("rate", [8000, 16000, 44100, 48000, 96000])

@@ -1,7 +1,9 @@
 """Ash Current. Single bridge pickup into a driven stack, no other instruments."""
 
+import json
 import os
 from fractions import Fraction as Q
+from pathlib import Path
 
 from notes import Cabinet, Filter, Note, Room, SingleCoilGuitar, Song, Track, TwoStageDrive, place
 
@@ -22,7 +24,7 @@ LINES = [
 ]
 
 
-def build(mic, filter_position=.5):
+def build(mic, filter_position=.5, envelopes=()):
     events = []
     for i, bar in enumerate(LINES):
         tick = 0
@@ -46,6 +48,7 @@ def build(mic, filter_position=.5):
         assert tick == 16
     g = SingleCoilGuitar.dual_pick(
         bridge_only=True,
+        pick_envelopes=envelopes,
         amplified=False,
         linked_stops=True,
         fret_response=1.0,
@@ -75,4 +78,6 @@ def build(mic, filter_position=.5):
     )
 
 
-song = build(os.getenv("NOTES_MIC", "stack_ribbon"), float(os.getenv("NOTES_RODENT_FILTER", ".5")))
+path = os.getenv("NOTES_PICK_ENVELOPES")
+song = build(os.getenv("NOTES_MIC", "stack_ribbon"), float(os.getenv("NOTES_RODENT_FILTER", ".5")),
+             json.loads(Path(path).read_text(encoding="utf-8")) if path else ())
