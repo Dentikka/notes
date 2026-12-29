@@ -19,7 +19,25 @@ def _quadrature(sr):
     return kernel * np.hanning(len(i))
 
 
-def keyboard_side(wave, sr, key, spread=1.0):
+def pair_profile(rows):
+    """Canonical MIDI key, signed side position and early/late quadrature gain."""
+    if not isinstance(rows, (tuple, list)) or len(rows) > 88:
+        raise ValueError("pair_profile requires up to 88 rows")
+    result = []
+    for row in rows:
+        if (not isinstance(row, (tuple, list)) or len(row) != 4
+                or any(isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, float, np.integer, np.floating))
+                       for v in row)):
+            raise ValueError("pair_profile requires numeric key, position, attack and tail")
+        key, position, early, late = row
+        if (not 21 <= key <= 108 or not -1 <= position <= 1 or not 0 <= early <= 2 or not 0 <= late <= 2
+                or (result and key <= result[-1][0])):
+            raise ValueError("invalid or unordered pair_profile")
+        result.append(tuple(map(float, row)))
+    return tuple(result)
+
+
+def keyboard_side(wave, sr, key, spread=1.0, profile=()):
     """Signed side signal for a single key. The caller retains the mid.
 
     Smooth register trends drawn from isolated Salamander grand strikes
@@ -32,6 +50,11 @@ def keyboard_side(wave, sr, key, spread=1.0):
     position = spread * np.interp(key, keys, (-0.24, -0.22, -0.10, 0.055, 0.23, 0.27, 0.045, 0.01))
     attack = np.interp(key, keys, (0.49, 0.66, 0.53, 0.58, 0.69, 0.66, 0.75, 0.61))
     late = np.interp(key, keys, (0.33, 0.50, 0.41, 0.62, 0.77, 0.70, 0.46, 0.32))
+    if profile:
+        axis, positions, attacks, tails = zip(*profile, strict=True)
+        position = spread*np.interp(key, axis, positions)
+        attack = np.interp(key, axis, attacks)
+        late = np.interp(key, axis, tails)
     # Smoothly rebalance the direct attack and ringing board. This filter
     # acts only inside the note, never before its onset or after its tail.
     t = np.arange(len(wave)) / sr

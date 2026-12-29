@@ -7,6 +7,48 @@ from notes.engine.instruments.orchestral import Piano
 from notes.engine.instruments.voiced_piano import PianoAnchor, VoicedPiano
 
 
+def fit_grand_pair(takes, sr):
+    """Estimate a mono-compatible pair_profile from isolated stereo sustains.
+
+    Pass (representative MIDI key, channels-first float audio) pairs at
+    key-down. For close chords use the middle key. Repeated notes at one
+    pitch share a vote. Return only positions and relative side energy.
+    """
+    if type(sr) is not int or sr < 16000:
+        raise ValueError("expected integer sample rate >= 16000")
+    groups = {}
+    for key, audio in takes:
+        x = np.asarray(audio)
+        if (type(key) is not int or not 21 <= key <= 108 or x.ndim != 2 or x.shape[0] != 2
+                or x.shape[1] < .94*sr or x.dtype.kind != 'f' or not np.isfinite(x).all()):
+            raise ValueError("expected a piano key and 940 ms of stereo floating point audio")
+        values = []
+        for lo, hi in ((.02, .18), (.25, .55), (.65, .94)):
+            left, right = x[:, round(lo*sr):round(hi*sr)].astype(float)
+            mid = (left+right)*.5
+            side = (right-left)*.5
+            power = np.mean(mid**2)
+            if power < 1.e-14 or power < .05*np.mean(side**2):
+                raise ValueError("insufficient mono signal in piano calibration")
+            position = np.mean(mid*side)/power
+            width = np.sqrt(np.mean((side-position*mid)**2)/power)
+            values.append((position, width))
+        groups.setdefault(key, []).append((np.median(np.array(values)[:, 0]), values[0][1], values[2][1]))
+    if len(groups) < 3:
+        raise ValueError("need three distinct piano keys")
+    keys = np.array(sorted(groups))
+    data = np.array([np.median(groups[k], axis=0) for k in keys])
+    rows = []
+    for key in keys:
+        # Smooth over local resonances rather than fitting a single chord.
+        nearest = np.argsort(abs(keys-key), kind='stable')[:5]
+        pos, attack, tail = np.median(data[nearest], axis=0)
+        # The engine blends attack towards tail with a 320 ms time constant.
+        attack, tail = attack+.40*(attack-tail), tail-.13*(attack-tail)
+        rows.append((int(key), *np.clip([pos, attack, tail], [-.6, 0., 0.], [.6, 1.5, 1.5]).tolist()))
+    return tuple(rows)
+
+
 @dataclass(frozen=True)
 class KeyBalance:
     pitch: int

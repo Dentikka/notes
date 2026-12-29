@@ -12,7 +12,7 @@ from notes.ears.compare import ANALYSIS_RATE, Comparison, compare, format_compar
 from notes.ears.drive_response import DriveResponse, drive_response
 from notes.ears.excitation_fit import ExcitationBasis, ExcitationGainFit, excitation_basis, fit_excitation_gains
 from notes.ears.fit import FitResult, fit_loss, fit_reference
-from notes.ears.grand_balance import KeyBalance, fit_grand_balance, key_balance
+from notes.ears.grand_balance import KeyBalance, fit_grand_balance, fit_grand_pair, key_balance
 from notes.ears.grand_decay import GrandDecayFit, GrandStrike, fit_grand_decay
 from notes.ears.idmt import idmt_music
 from notes.ears.inharmonicity import (
@@ -55,6 +55,7 @@ __all__ = [
     "KeyBalance",
     "key_balance",
     "fit_grand_balance",
+    "fit_grand_pair",
     "fit_bow_response",
     "fit_bowed_note",
     "GrandDecayFit",

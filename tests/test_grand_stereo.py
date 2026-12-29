@@ -3,6 +3,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from notes import Note, Piano, Score, Song, Track, place
+from notes.ears import fit_grand_pair
 from notes.engine import build_instrument
 from notes.engine.grand_stereo import keyboard_side
 from notes.engine.mixer import _render_track
@@ -21,6 +22,28 @@ def score(width, *, pan=0.0, spread=1.0, rate=16000, notes=None, **kw):
 
 def stem(s):
     return _render_track(s, "p")[1]
+
+
+def test_measured_pair_is_mono_compatible_and_replayable():
+    sr = 16000
+    phase = np.arange(sr)*2*np.pi*200/sr
+    mid = np.sin(phase)
+    side = .13*mid + .43*np.cos(phase)
+    x = np.stack((mid-side, mid+side))
+    rows = fit_grand_pair([(key, x) for key in [48, 60, 72]], sr)
+    np.testing.assert_allclose(np.array(rows)[:, 1:], [[.13, .43, .43]]*3, atol=1e-10)
+    s = score(1., pair_profile=rows)
+    y = stem(s)
+    np.testing.assert_array_equal(y, stem(Score.from_json(s.to_json())))
+    np.testing.assert_allclose(y.mean(0), stem(score(0.)).mean(0), atol=1e-7)
+    np.testing.assert_array_equal(y[::-1], stem(score(-1., pair_profile=rows)))
+    assert "pair_profile" not in Piano.grand().to_spec()
+    for bad in ([(55, 0., 0.)], [rows[1], rows[0]], [(48, .1, np.nan, .8)]):
+        with pytest.raises(ValueError, match="pair_profile"):
+            Piano.grand(pair_profile=bad)
+    for bad in (mid, -x[:1], x[:, :100], np.stack([mid, -mid])):
+        with pytest.raises(ValueError):
+            fit_grand_pair([(k, bad) for k in (48, 60, 72)], sr)
 
 
 def test_virtual_pair_parameters():
