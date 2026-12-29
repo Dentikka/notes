@@ -144,6 +144,7 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
                   unison_motion: float = 0.,
                   touch_voicing: float = 0.,
                   felt_colour: float = 0.,
+                  colour_db: tuple = (),
                   fundamental_db: float = 0.,
                   _damping: tuple[int, np.ndarray, np.ndarray] | None = None,
                   _strike=None,
@@ -217,6 +218,10 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
     if (isinstance(fundamental_db, bool) or not isinstance(fundamental_db, (int, float))
             or not -10 <= fundamental_db <= 10 or (fundamental_db and grand_key is None)):
         raise ValueError('fundamental_db needs a grand key and a finite value in [-10,10]')
+    if colour_db and (grand_key is None or len(colour_db) != 3 or
+                      any(isinstance(v, bool) or not isinstance(v, (int, float)) or not -10 <= v <= 10
+                          for v in colour_db)):
+        raise ValueError('colour_db needs a grand key and three finite offsets in [-10,10]')
     if strings is not None and (not np.isfinite(detune) or detune < 0):
         raise ValueError('explicit unison detune must be finite and nonnegative')
     if n <= 0:
@@ -288,6 +293,9 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
             from notes.engine.grand import felt_colour_gain
 
             bridge *= felt_colour_gain(grand_key, velocity, k, frequencies, felt_colour)
+        if colour_db:
+            db = np.interp(frequencies, (700., 1400., 2800., 5600., 9000.), (0., *colour_db, 0.))
+            bridge *= 10.**(db*(k > 1)/20.)
     contact_samples = min(n * factor, int(0.025 * rate))
     contact = np.zeros(contact_samples)
     contact_gains = None

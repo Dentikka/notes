@@ -22,6 +22,7 @@ from notes.ears.grand_balance import (
     grand_chord,
     key_balance,
 )
+from notes.ears.grand_colour import fit_grand_colour, grand_bands, voice_grand_colour
 from notes.ears.grand_decay import GrandDecayFit, GrandStrike, fit_grand_decay, fit_ring_balance
 from notes.ears.idmt import idmt_music
 from notes.ears.inharmonicity import (
@@ -80,6 +81,9 @@ __all__ = [
     "GrandDecayFit",
     "GrandStrike",
     "fit_grand_decay",
+    "fit_grand_colour",
+    "grand_bands",
+    "voice_grand_colour",
     "fit_ring_balance",
     "TimbreError",
     "TimbreProbe",
