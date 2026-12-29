@@ -16,6 +16,38 @@ from notes.ir import Score
 SR = 22050
 
 
+@pytest.mark.parametrize("cls,key,param,lower", [(Cello.arco, 57, "cello_string", "D"),
+                                                 (Violin.concert, 69, "violin_string", "D")])
+def test_open_vibrato_respects_played_string(cls, key, param, lower):
+    assert "open_vibrato" not in cls().to_spec()
+    with pytest.raises(ValueError, match="open_vibrato"):
+        cls(open_vibrato=-.1)
+
+    def play(amount, wire, depth=.15):
+        source = cls(vibrato=depth, vibrato_wander=1., vibrato_colour=1., open_vibrato=amount)
+        line = Note(key, .9, .65).param(**{param: wire})
+        score = Song(Track("lead", source)(line), bpm=60., sample_rate=16000, loudness=None).compile()
+        return render_score(Score.from_json(score.to_json())).audio
+
+    np.testing.assert_array_equal(play(1., lower), play(0., lower))
+    np.testing.assert_array_equal(play(0., "A"), play(1., "A", 0.))
+    np.testing.assert_array_equal(play(0., "auto"), play(0., "A"))
+    assert not np.array_equal(play(1., "A"), play(0., "A"))
+
+
+def test_open_vibrato_releases_on_the_same_pitch():
+    a = Note(69, 1., .65)
+    line = (a.param(violin_string="D")+a.param(violin_string="A")).slur()
+    def play(amount):
+        source = Violin.concert(vibrato=.15, open_vibrato=amount)
+        score = Song(Track("part", source)(line), bpm=60., sample_rate=16000, loudness=None).compile()
+        return render_score(score).audio[0]
+    original, eased = play(1.), play(0.)
+    np.testing.assert_array_equal(original[:14400], eased[:14400])
+    # Compare the held note, excluding independently trimmed tails.
+    assert np.linalg.norm(original[17000:32000]-eased[17000:32000]) > .01
+
+
 def test_shift_depth_never_compounds_and_ignores_repeated_pitch():
     t = np.linspace(0., 4., 4001)
     points = ((1., 0., .6), (1.1, 2., .7), (1.2, 2., .7), (1.3, 5., .6))
@@ -24,6 +56,7 @@ def test_shift_depth_never_compounds_and_ignores_repeated_pitch():
     assert y[1050] == y[1250] == y.min() == .5
     assert np.max(abs(np.diff(y))) < .002
     np.testing.assert_array_equal(shift_envelope(t, points[1:3], 1.), np.ones_like(t))
+    np.testing.assert_array_equal(shift_envelope(t, points[:2], 1., depths=[0., 1.]), np.ones_like(t))
 
 
 @pytest.mark.parametrize("cls,key", [(Cello.arco, 50), (Violin.concert, 70)])

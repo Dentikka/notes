@@ -15,6 +15,7 @@ from notes.engine.bow_phrase import bow_response, response_gains
 # Relative colour on the same pitch, fit to 31 pairs in the University
 # of Iowa mf arco scales. Rows are C, G, D, A, and the original response.
 _OPEN = (36, 43, 50, 57)
+OPEN_PITCH = dict(zip("CGDA", _OPEN, strict=True))
 _NAMES = ("C", "G", "D", "A", "neutral")
 _ORDERS = (1, 2, 3, 4, 6, 8, 12, 16)
 _COLOUR = (

@@ -82,7 +82,7 @@ def bowed_vibrato(points, t, duration, depth, rate, delay, *, wander=0., rng=Non
     return amp*np.sin(phase)
 
 
-def shift_envelope(t, points, amount, strings=None):
+def shift_envelope(t, points, amount, strings=None, depths=None):
     """Reduce excursion without resetting phase or compounding adjacent shifts."""
     envelope = np.ones_like(t, dtype=float)
     for i, (left, right) in enumerate(zip(points[:-1], points[1:], strict=True)):
@@ -92,7 +92,10 @@ def shift_envelope(t, points, amount, strings=None):
         lo, hi = np.searchsorted(t, (start-.62, end+.72))
         segment = t[lo:hi]
         u = np.clip(np.maximum((start-segment)/.62, (segment-end)/.72), 0., 1.)
-        loss = .50*amount*(1.-u*u*(3.-2.*u))
+        # A finger coming off an open string does not need the full
+        # preparation used when both endpoints are stopped.
+        overlap = min(depths[i], depths[i+1]) if depths is not None else 1.
+        loss = .50*amount*overlap*(1.-u*u*(3.-2.*u))
         envelope[lo:hi] = np.minimum(envelope[lo:hi], 1.-loss)
     return envelope
 
