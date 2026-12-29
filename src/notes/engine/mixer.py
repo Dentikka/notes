@@ -36,7 +36,7 @@ from notes.engine.instruments.rock_drums import RockKit
 from notes.engine.instruments.single_coil import SingleCoilGuitar
 from notes.engine.instruments.steel import SteelGuitar
 from notes.engine.instruments.strings import ElectricGuitar
-from notes.engine.loudness import limit, lufs, peak_db
+from notes.engine.loudness import limiter_gain, lufs, peak_db
 from notes.engine.open_strings import OpenStrings, extra_tail, hand_stops
 from notes.engine.pick_return import pairs as pick_pairs
 from notes.engine.pick_return import return_motion
@@ -59,6 +59,7 @@ class RenderResult:
     audio: np.ndarray
     sample_rate: int
     stats: dict[str, Any]
+    stems: dict[str, np.ndarray] | None = None
 
     @property
     def duration(self) -> float:
@@ -238,7 +239,11 @@ def _trim(x: np.ndarray, sr: int, keep: int) -> np.ndarray:
     """Cut the silent tail (never before `keep` samples) and fade the last 30 ms."""
     loud = np.flatnonzero(np.max(np.abs(x), axis=0) > _SILENCE)
     end = min(x.shape[1], max(keep, (int(loud[-1]) + 1) if loud.size else 0) + int(0.05 * sr))
-    y = x[:, :end].copy()
+    return _fade_end(x[:, :end].copy(), sr)
+
+
+def _fade_end(y, sr):
+    end = y.shape[1]
     ramp = min(end, int(0.03 * sr))
     if ramp:
         y[:, end - ramp :] *= np.linspace(1.0, 0.0, ramp)
@@ -334,14 +339,18 @@ def _registering_modules(score: Score) -> list[str] | None:
     return None if any(m.startswith("__") for m in modules) else modules
 
 
-def render_score(score: Score, workers: int = 1) -> RenderResult:
+def render_score(score: Score, workers: int = 1, *, keep_stems: bool = False) -> RenderResult:
     """Render a score to a stereo master plus statistics (loudness, peaks, per-track levels).
+
+    With keep_stems, each named track has the mix length, effects, shared
+    limiter curve and final fade. Their sum recovers the floating-point mix.
 
     Tracks are independent until the master bus, so with `workers` > 1 they render in
     separate processes. Stems are summed in track order either way: the output is identical
     for any number of workers.
     """
     started = time.perf_counter()
+    captures = {} if keep_stems else None
     sr = score.sample_rate
     song_n = int(round(score.duration_seconds() * sr)) + 1
     names = [t.name for t in score.tracks]
@@ -363,6 +372,8 @@ def render_score(score: Score, workers: int = 1) -> RenderResult:
             if end > mix.shape[1]:
                 mix = np.pad(mix, ((0, 0), (0, end - mix.shape[1])))
             mix[:, offset:end] += stem
+            if captures is not None:
+                captures[name] = (offset, stem)
             track_stats[name] = raw
     finally:
         if pool is not None:
@@ -370,8 +381,25 @@ def render_score(score: Score, workers: int = 1) -> RenderResult:
     raw_lufs = lufs(mix, sr)
     target = score.master.get("loudness")
     gain_db = target - raw_lufs if target is not None and np.isfinite(raw_lufs) else 0.0
-    mix, reduction = limit(mix * db_to_gain(gain_db), sr, float(score.master.get("ceiling", -1.0)))
+    master = db_to_gain(gain_db)
+    mix *= master
+    gain, reduction = limiter_gain(mix, sr, float(score.master.get("ceiling", -1.0)))
+    if gain is not None:
+        mix *= gain
     mix = _trim(mix, sr, song_n - 1)
+    stems = None
+    if captures is not None:
+        stems = {}
+        for name in names:
+            offset, stem = captures.pop(name)
+            aligned = np.zeros_like(mix)
+            length = min(stem.shape[1], mix.shape[1]-offset)
+            if length > 0:
+                aligned[:, offset:offset+length] = stem[:, :length]
+            aligned *= master
+            if gain is not None:
+                aligned *= gain[:mix.shape[1]]
+            stems[name] = _fade_end(aligned, sr)
     stats = {
         "duration_s": round(mix.shape[1] / sr, 3),
         "lufs": round(lufs(mix, sr), 2),
@@ -390,4 +418,4 @@ def render_score(score: Score, workers: int = 1) -> RenderResult:
         "workers": workers,
         "seed": score.seed,
     }
-    return RenderResult(mix, sr, stats)
+    return RenderResult(mix, sr, stats, stems)

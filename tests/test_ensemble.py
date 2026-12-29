@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from notes import Note, Piano, Score, Song, Track, hit
+from notes import Bell, Note, Piano, Rest, Score, Song, Track, hit
 from notes.engine import render_score
 from notes.ensemble import studio_ensemble
 
@@ -35,3 +35,18 @@ def test_defaults_and_invalid_profile():
     assert tracks["piano"].instrument.pedal_contact == 1.
     with pytest.raises(ValueError, match="graded"):
         studio_ensemble(piano=Piano().to_spec())
+
+
+@pytest.mark.parametrize("workers,ceiling", [(1, 0.), (2, -22.)])
+def test_synchronized_stems_reconstruct_master(workers, ceiling):
+    a = Track('first', Bell(), pan=-.5)(Note(64, .4, .75))
+    b = Track('last', Bell(), pan=.5)(Rest(.6)+Note(76, .25, .6))
+    song = Song(a | b, bpm=60, sample_rate=16000, loudness=-24., ceiling=ceiling)
+    original = song.render()
+    result = song.render(workers=workers, keep_stems=True)
+    assert original.stems is None and set(result.stems) == {'first', 'last'}
+    assert (result.stats['limiter_db'] > 0) == (ceiling < 0)
+    assert not np.any(result.stems['last'][:, :9000])
+    np.testing.assert_array_equal(result.audio, original.audio)
+    np.testing.assert_allclose(sum(result.stems.values()), result.audio, atol=1e-12)
+    assert all(v.shape == result.audio.shape for v in result.stems.values())
