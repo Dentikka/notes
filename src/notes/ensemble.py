@@ -1,0 +1,66 @@
+"""A seven-part studio lineup with optional measured parameter tables."""
+from dataclasses import replace
+
+from notes.engine import (
+    BassGuitar,
+    Cabinet,
+    Cello,
+    Filter,
+    Piano,
+    RockKit,
+    Room,
+    SingleCoilGuitar,
+    SteelGuitar,
+    TwoStageDrive,
+    Violin,
+    build_instrument,
+)
+from notes.lang.song import Track
+
+
+def studio_ensemble(*, piano=None, violin=(), cello=(), electric=(), acoustic=(), bass=(), pedal=()):
+    """Return fresh playable Track objects with relative levels, pan and effects.
+
+    Optional inputs are numeric calibration outputs. Pass a graded grand
+    instrument spec for piano, a bow_response table for violin, string
+    response tables for cello, pick_envelopes for electric, and tuples of
+    open_stiffness coefficients for acoustic and bass. No files are read.
+    The compiled score includes all settings and can be replayed on its own.
+    """
+    if piano is None:
+        grand = Piano.grand(register_model="balanced", damper_model="graded", stretch_tuning=1.,
+                            unison_motion=1., key_return=.86, restrike=1., repetition_damping=1.,
+                            touch_voicing=1., fundamental_loss=(2.907323, -2.30848), stereo_width=.85,
+                            ring_method="blocks")
+    else:
+        grand = build_instrument(piano)
+        if not isinstance(grand, Piano) or grand.damper_model != "graded":
+            raise ValueError("piano must be a graded piano specification")
+    grand = replace(grand, felt_return=1., pedal_contact=1.)
+    bow = dict(vibrato_wander=1., bow_fluctuation=.8)
+    high = Violin.concert(bow_response=violin, bow_texture=.83, bow_capture=1., soft_entry=1.,
+                          vibrato=.13, vibrato_rate=5.47, **bow)
+    low = Cello.arco(string_responses=cello, cello_string="auto", relative_strings=True, position_colour=1.,
+                     register_balance=.66, vibrato=.105, vibrato_rate=5.1, **bow)
+    steel = SteelGuitar.concert(body_coupling=(0., 1., 1.), pick_edge=(1., .6), stereo_width=1.,
+                                sympathetic=.35, open_stiffness=acoustic)
+    lead = SingleCoilGuitar.dual_pick(
+        amplified=False, bridge_only=True, bridge_profile="warm", bridge_attack=0. if electric and electric[0] else 1.,
+        pick_envelopes=electric, length_loss=1., wire_dispersion=1., wound_loss=1., pick_softness=1., pick_focus=1.,
+        linked_stops=True, fret_response=1., fret_excitation=1., pull_off_level=.6, pick_return=.31,
+    )
+    amp = (TwoStageDrive.rodent(input_db=-35., filter_position=.73),
+           Cabinet(model="stack_ribbon", room=0., tone=.16), Filter(cutoff=3850.),
+           Filter(kind="peak", cutoff=2300., gain_db=-7.5, q=.92), Room(decay=.72, mix=.066))
+    bottom = BassGuitar.studio(strike_model="travel", open_stiffness=bass, palm_response=1., palm_attack=1.)
+    kit = RockKit.acoustic(kick_rebound=.5, floor_contact=1., shell_overheads=.45, shell_ambience=.15, snare_settle=1.)
+    room = Room(decay=1.27, size=.56, damp=.56, mix=.11)
+    return {
+        "piano": Track("piano", grand, gain=14., pan=-.09, sustain_pedal=pedal),
+        "violin": Track("violin", high, gain=-7., pan=.21, fx=(room,)),
+        "cello": Track("cello", low, gain=-9., pan=-.18, fx=(room,)),
+        "acoustic": Track("acoustic", steel, gain=-4., pan=-.34),
+        "electric": Track("electric", lead, gain=7., pan=.11, fx=amp),
+        "bass": Track("bass", bottom, gain=-1.),
+        "drums": Track("drums", kit),
+    }
