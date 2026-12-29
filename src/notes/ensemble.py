@@ -60,7 +60,7 @@ def studio_ensemble(*, piano=None, violin=(), cello=(), electric=(), acoustic=()
         "violin": Track("violin", high, gain=-7., pan=.21, fx=(room,)),
         "cello": Track("cello", low, gain=-9., pan=-.18, fx=(room,)),
         "acoustic": Track("acoustic", steel, gain=-4., pan=-.34),
-        "electric": Track("electric", lead, gain=7., pan=.11, fx=amp),
-        "bass": Track("bass", bottom, gain=-1.),
-        "drums": Track("drums", kit),
+        "electric": Track("electric", lead, gain=10.5, pan=.11, fx=amp),
+        "bass": Track("bass", bottom, gain=-4.),
+        "drums": Track("drums", kit, gain=-1.8),
     }
