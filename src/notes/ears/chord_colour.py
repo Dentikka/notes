@@ -3,16 +3,25 @@ import numpy as np
 from scipy.signal import butter, sosfilt
 
 
-def flatwound_preview(frets, onset, strength, sr=48000):
+def flatwound_preview(frets, onset, strength, sr=48000, *, string_gain_db=None, separate=False):
     """Render an isolated DI brush stroke using a detected StringOnsets gesture."""
+    from dataclasses import replace
+
     from notes import SingleCoilGuitar, Song, Track, strum
     from notes.engine import render_score
 
     accent = 4. if onset.direction == "down" else -12.
-    notes = strum(frets, 1.3, stroke="brush", vel=.75, accent_db=accent, **onset.options(100))
+    notes = strum(frets, 1.3, stroke="brush", vel=.75, accent_db=accent,
+                  string_gain_db=string_gain_db, **onset.options(100))
     track = Track("electric", SingleCoilGuitar.flatwound(amplified=False))
     song = Song(track(notes.param(flatwound_bloom=strength)), bpm=100, sample_rate=sr, seed=411, loudness=None)
-    return render_score(song.compile()).audio.mean(axis=0)
+    score = song.compile()
+    if separate:
+        # Preserve event times and seeds. Trim variable release tails to the common gate.
+        events = sorted(score.events, key=lambda e: -e.param("string"))
+        size = round(.75*sr)
+        return np.stack([render_score(replace(score, events=(e,))).audio.mean(axis=0)[:size] for e in events])
+    return render_score(score).audio.mean(axis=0)
 
 
 def fit_flatwound_bloom(reference, dry, bright, sr) -> float:
