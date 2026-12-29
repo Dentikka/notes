@@ -166,18 +166,23 @@ def fret_steps(audio, sr, *, step=1, open_pitch=64, recover=False):
     return tuple(result)
 
 
-def voice_steel_hammers(source, drills, *, velocity=.66, hardness=.44, interval=1):
+def voice_steel_hammers(source, drills, *, velocity=.66, hardness=.44, interval=1, position_levels=False):
     """Return a steel guitar calibrated from repeated ascending exercises.
 
     Supply (wire, mono audio, sample rate) or add a fourth element with
     selected FretStep events. Wire 1 is high E. At least three destination
     pitches per supplied string are required. Replace only the measured
     strings' levels and the response for that string and interval.
+    With position_levels, use the median of repeated stops on each fret
+    and match the level measurement windows. Unmeasured frets retain
+    the per-string estimate. A single take cannot set a fret override.
     """
     if not isinstance(source, SteelGuitar) or not source.linked_stops:
         raise ValueError("expected a steel guitar with linked stops")
     if type(interval) is not int or not 1 <= interval <= 5:
         raise ValueError("expected an ascending interval of 1..5 frets")
+    if type(position_levels) is not bool:
+        raise ValueError("position_levels must be boolean")
     if (type(velocity) not in (int, float) or not 0 < velocity <= 1
             or type(hardness) not in (int, float) or not 0 <= hardness <= 1):
         raise ValueError("invalid calibration touch")
@@ -200,7 +205,18 @@ def voice_steel_hammers(source, drills, *, velocity=.66, hardness=.44, interval=
     for wire, group in groups.items():
         levels[wire-1] = fit_hammer_level(event for event, _ in group)
     keep = tuple(row for row in source.hammer_response if row[0] not in groups or row[1] != interval)
-    model = replace(source, hammer_on_db=tuple(levels), hammer_response=keep)
+    positions = [row for row in source.hammer_levels if row[0] not in groups or row[1] != interval]
+    if position_levels:
+        for wire, group in sorted(groups.items()):
+            by_fret = {}
+            for event, _ in group:
+                fret = event.pitch-_STANDARD_TUNING[6-wire]
+                by_fret.setdefault(fret, []).append(event.fret_level_db)
+            for fret, values in sorted(by_fret.items()):
+                if len(values) >= 2:
+                    positions.append((wire, interval, fret, float(np.median(values))))
+    model = replace(source, hammer_on_db=tuple(levels), hammer_response=keep, hammer_levels=tuple(positions),
+                    match_fret_level=source.match_fret_level or position_levels)
     ctx = RenderContext(24000, 60.)
     pairs = []
     for wire, group in groups.items():

@@ -13,6 +13,14 @@ import numpy as np
 from notes.engine.base import Voice
 
 
+def fret_windows(sr, change):
+    """Matched 40 ms windows around a fret change at a sample index."""
+    width = round(.04*sr)
+    a = change-round(.01*sr)
+    b = change+round(.015*sr)
+    return slice(a-width, a), slice(b, b+width)
+
+
 @dataclass
 class Stop:
     offset: int
@@ -23,11 +31,12 @@ class Stop:
     previous_pitch: float = 0.0
     electric_modes: dict[int, tuple[float, float, float]] = field(default_factory=dict)
     next_pitch: float | None = None
+    before_rms: float | None = None
 
     def rise(self):
         return np.sin(np.linspace(0.0, np.pi / 2, self.length)) ** 2
 
-    def depart(self, sound, sr, *, unloading=0.):
+    def depart(self, sound, sr, *, unloading=0., match_level=False):
         start = self.offset
         self.rms = float(np.sqrt(np.mean(sound[max(0, start - round(0.04 * sr)) : start] ** 2)))
         if unloading:
@@ -37,8 +46,12 @@ class Stop:
             u = np.minimum(1., np.arange(lead+self.length)/max(1, lead))
             sound[start-lead:start+self.length] *= 10.**(-1.6*unloading*u*u*(3.-2.*u)/20.)
         sound[start : start + self.length] *= 1.0 - self.rise()
+        if match_level:
+            before, _ = fret_windows(sr, start)
+            if before.start >= 0:
+                self.before_rms = float(np.sqrt(np.mean(sound[before]**2)))
 
-    def arrive(self, sound, sr, velocity, target=.92, *, level_db=None, unloading=0.):
+    def arrive(self, sound, sr, velocity, target=.92, *, level_db=None, unloading=0., gate=None):
         # Keep the new attack close to the pressure present just before
         # the stop, but allow a left-hand accent or a soft pull-off.
         segment = sound[: round(0.04 * sr)]
@@ -53,7 +66,12 @@ class Stop:
         if level_db is not None:
             # A measured arrival replaces both the generic target and the
             # relative touch. Limit boost on a nearly silent destination.
-            gain = min(4., 10.**(level_db/20.) * self.rms / max(level, 1.0e-12))
+            prior = self.rms
+            _, after = fret_windows(sr, 0)
+            if self.before_rms is not None and gate is not None and after.stop <= min(gate, len(sound)):
+                prior = self.before_rms
+                level = np.sqrt(np.mean(sound[after]**2))
+            gain = min(4., 10.**(level_db/20.) * prior / max(level, 1.0e-12))
         sound *= gain
         sound[: self.length] *= self.rise()
 
