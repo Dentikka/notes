@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 from notes import Cello, Note, Song, Track, Violin
-from notes.ears import fit_bow_response, fit_bowed_note
+from notes.ears import fit_bow_response, fit_bowed_note, fit_open_tuning, known_note_tuning
 from notes.ears.vibrato import (
     fit_vibrato_colour,
     measure_vibrato,
@@ -14,6 +14,36 @@ from notes.engine.bow_phrase import bow_fluctuations, bowed_vibrato, finger_phas
 from notes.ir import Score
 
 SR = 22050
+
+
+@pytest.mark.parametrize("kind,strings,keys", [("violin", "GDAE", (55, 62, 69, 76)),
+                                               ("cello", "CGDA", (36, 43, 50, 57))])
+def test_open_tuning_is_string_specific(kind, strings, keys):
+    t = np.arange(round(SR*1.3))/SR
+    expected = [10., -4., 7., -6.]
+    samples = [(s, np.sin(2*np.pi*t*440*2**((key-69+c/100)/12)))
+               for s, key, c in zip(strings, keys, expected, strict=True)]
+    offsets = fit_open_tuning(kind, samples[::-1], SR)
+    np.testing.assert_allclose(offsets, expected, atol=.02)
+    with pytest.raises(ValueError, match="reliable"):
+        fit_open_tuning(kind, samples[1:], SR)
+    factory = Violin.concert if kind == "violin" else Cello.arco
+    assert "open_tuning" not in factory().to_spec()
+    for bad in ([1.], [True]*4, [np.nan]*4, [51.]*4):
+        with pytest.raises(ValueError, match="open_tuning"):
+            factory(open_tuning=bad)
+    key = keys[2]
+    hz = 440.*2**((key-69)/12.)
+    def play(string, tuning):
+        inst = factory(vibrato=0., bow_texture=0., open_tuning=tuning)
+        params = {kind+"_string": string}
+        v = Voice(hz, key, 1.3, .65, params)
+        return inst.voice(v, RenderContext(SR, 60), np.random.default_rng(42))
+    np.testing.assert_array_equal(play(strings[1], ()), play(strings[1], offsets))
+    original, adjusted = [known_note_tuning(play(strings[2], value), SR, hz, start=.35, end=1.1)
+                          for value in ((), offsets)]
+    assert original.reliable and adjusted.reliable
+    assert 1200*np.log2(adjusted.f0/original.f0) == pytest.approx(expected[2], abs=.2)
 
 
 @pytest.mark.parametrize("cls,key,param,lower", [(Cello.arco, 57, "cello_string", "D"),
