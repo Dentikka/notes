@@ -375,7 +375,19 @@ def _guitar_chord(args: argparse.Namespace) -> int:
         result.update(direction=None, reason=str(exc))
     else:
         result.update(direction=onset.direction, contacts_ms=onset.contacts_ms, margin=onset.margin)
-        if args.fit_bloom:
+        if args.fit_balance:
+            from notes.ears.chord_colour import flatwound_preview
+            from notes.ears.strum_balance import fit_strum_balance
+
+            dry = flatwound_preview(chord.frets, onset, 0., separate=True)
+            bright = flatwound_preview(chord.frets, onset, 1., separate=True)
+            try:
+                fit = fit_strum_balance(audio, dry, bright, 48000, chord.frets)
+                result.update(flatwound_bloom=fit.flatwound_bloom, string_gain_db=fit.string_gain_db,
+                              stroke="brush", accent_db=4. if onset.direction == "down" else -12.)
+            except ValueError as exc:
+                result.update(string_gain_db=None, balance_error=str(exc))
+        elif args.fit_bloom:
             from notes.ears.chord_colour import fit_flatwound_bloom, flatwound_preview
 
             dry = flatwound_preview(chord.frets, onset, 0.)
@@ -591,6 +603,8 @@ def main(argv: list[str] | None = None) -> int:
     chord.add_argument("audio", help="clean chord with at least 970 ms of sustain")
     chord.add_argument("--profile", help="optional harmonic calibration JSON for this guitar and pickup")
     chord.add_argument("--fit-bloom", action="store_true", help="estimate flatwound_bloom from a dry DI stroke")
+    chord.add_argument("--fit-balance", action="store_true",
+                       help="fit both flatwound_bloom and six string gains (low to high) from dry DI")
     chord.set_defaults(func=_guitar_chord)
     trans = sub.add_parser("transcribe", help="extract notes from an isolated stem and render a reconstruction")
     trans.add_argument("reference")

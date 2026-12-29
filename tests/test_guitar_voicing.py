@@ -77,3 +77,10 @@ def test_guitar_chord_cli(tmp_path, capsys):
     fitted = json.loads(capsys.readouterr().out)
     assert 0. <= fitted.pop("flatwound_bloom") <= 1.
     assert fitted == result
+    assert main(["guitar-chord", str(path), "--profile", str(bank), "--fit-balance"]) == 0
+    balanced = json.loads(capsys.readouterr().out)
+    assert balanced["stroke"] == "brush" and balanced["accent_db"] == 4.
+    assert 0. <= balanced["flatwound_bloom"] <= 1.
+    gains = balanced["string_gain_db"]
+    assert len(gains) == 6 and gains[0] == gains[1] == gains[5] == 0.
+    assert max(map(abs, gains)) <= 6.

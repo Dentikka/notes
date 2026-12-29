@@ -27,7 +27,8 @@ __all__ = ["chord", "chords", "euclid", "hit", "melody", "parse_hits", "steps", 
 def strum(frets: Sequence[int | None], dur: BeatsLike = 1, *, vel: float = .75,
           spread: BeatsLike | None = None, direction: str = 'down', stroke: str = 'even',
           accent_db: float = 0., sweep_curve: BeatsLike | None = None,
-          contact_offsets: Sequence[BeatsLike] | None = None) -> Music:
+          contact_offsets: Sequence[BeatsLike] | None = None,
+          string_gain_db: Sequence[float] | None = None) -> Music:
     """Sweep a standard guitar shape in low-to-high string notation.
 
     strum((None, 3, 2, 0, 1, 0)) plays an open C downstroke. None skips
@@ -41,11 +42,18 @@ def strum(frets: Sequence[int | None], dur: BeatsLike = 1, *, vel: float = .75,
     Negative values space the last contacts farther apart.
     contact_offsets sets exact beat offsets in playing order, starting at
     zero, one per sounding string. Omit spread and sweep_curve in this mode.
+    string_gain_db adds six dB offsets in fret order (low E first), even
+    on upstrokes. Muted strings ignore their offsets.
     """
     if len(frets) != 6 or any(f is not None and (type(f) is not int or not 0 <= f <= 24) for f in frets):
         raise ValueError('frets must contain six integers 0..24 or None')
     if direction not in ('down', 'up'):
         raise ValueError('direction must be down or up')
+    if string_gain_db is not None and (
+        len(string_gain_db) != 6 or any(isinstance(v, bool) or not isinstance(v, (int, float))
+                                        or not -24 <= v <= 24 for v in string_gain_db)
+    ):
+        raise ValueError('string_gain_db needs six offsets in [-24, 24] dB')
     if isinstance(accent_db, bool) or not isinstance(accent_db, (int, float)) or not -18 <= accent_db <= 18:
         raise ValueError('accent_db must be between -18 and 18')
     if stroke not in ('even', 'brush', 'quick'):
@@ -83,10 +91,12 @@ def strum(frets: Sequence[int | None], dur: BeatsLike = 1, *, vel: float = .75,
         x = Fraction(abs(i-indices[0]), span)
         start = offsets[j] if offsets is not None else width*(x+curve*x*(1-x))
         note = Note(tuning[i]+frets[i], length-start, vel).param(string=6-i)
-        if len(indices) > 1 and (gesture or accent_db):
+        if (len(indices) > 1 and (gesture or accent_db)) or string_gain_db is not None:
             gain = gesture.pressure_db[i]-center if gesture else 0.
+            if string_gain_db is not None:
+                gain += string_gain_db[i]
             note = note.param(source_gain_db=gain+accent_db*(float(x)-mean_position))
-            if gesture:
+            if gesture and len(indices) > 1:
                 note = note.param(strum_touch=f'{stroke}_{direction}')
         notes.append((start, note))
     return place(notes, length=length)

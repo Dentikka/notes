@@ -45,6 +45,7 @@ from notes.ears.polyphonic import TemplateTrack, notes_from_templates, template_
 from notes.ears.shared_lines import LineShare, SharedLines, find_shared_lines
 from notes.ears.spectral import spectral_profile
 from notes.ears.steel_motion import PluckMotion, pluck_motion
+from notes.ears.strum_balance import StrumBalance, fit_strum_balance
 from notes.ears.texture import (
     InterharmonicEnergy,
     RoughnessEstimate,
@@ -141,6 +142,8 @@ __all__ = [
     "compare",
     "chord_balance",
     "fit_flatwound_bloom",
+    "fit_strum_balance",
+    "StrumBalance",
     "band_peak_trajectory",
     "bow_pause",
     "BowReversal",
