@@ -141,6 +141,39 @@ def fit_pick_treble(notes, sr):
     return tuple(result)
 
 
+def fit_pickup_balance(notes, sr):
+    """Estimate sustained relative H1–H10 gains for a fixed pickup setting.
+
+    Pass (string, fret, recorded DI, synthesized DI) pairs aligned to the
+    pluck, at matching velocity. Supply at least three frets per string.
+    Preserve the strike envelope and use only the two post-attack windows.
+    """
+    if type(sr) is not int or sr < 24000:
+        raise ValueError("expected sample rate of at least 24000 Hz")
+    groups = [{} for _ in OPEN]
+    for wire, fret, ref, syn in notes:
+        if type(wire) is not int or not 1 <= wire <= 6 or type(fret) is not int or not 0 <= fret <= 24:
+            raise ValueError("expected string 1..6 and fret 0..24")
+        hz = 440.*2**((OPEN[wire-1]+fret-69)/12.)
+        a, b = (_levels(x, sr, hz)[1:] for x in (ref, syn))
+        residual = (a-b).mean(axis=0)
+        residual[hz*np.arange(1, 11) > .45*sr] = 0.
+        groups[wire-1].setdefault(fret, []).append(residual)
+    if not any(groups):
+        raise ValueError("no notes")
+    result = []
+    for group in groups:
+        if not group:
+            result.append(())
+            continue
+        if len(group) < 3:
+            raise ValueError("need three distinct frets per string")
+        error = np.array([np.median(takes, axis=0) for takes in group.values()])
+        db = np.clip(.85*np.median(error, axis=0), -10., 10.)
+        result.append(tuple(map(float, db.round(3))))
+    return tuple(result)
+
+
 def fit_pick_envelopes(notes, sr):
     """Return six dual_pick tables from (string, fret, reference, synthetic) pairs.
 

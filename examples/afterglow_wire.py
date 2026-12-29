@@ -24,9 +24,12 @@ BARS = [
 ]
 
 
-def build(losses=()):
+def build(losses=(), *, pickup="neck", balance=()):
+    if pickup not in ("neck", "bridge"):
+        raise ValueError("expected neck or bridge")
     guitar = SingleCoilGuitar.dual_pick(
-        neck_only=True, amplified=False, pick_softness=1., pick_focus=1., length_loss=1.,
+        neck_only=pickup == "neck", bridge_only=pickup == "bridge", pickup_balance=balance,
+        amplified=False, pick_softness=1., pick_focus=1., length_loss=1.,
         wire_dispersion=1., wound_loss=1., b_string_loss=1., pick_return=.31, fret_losses=losses,
     )
     effects = (TwoStageDrive.rodent(input_db=-15., filter_position=.84, bias_tracking=-1.5, second_bias=-.6),
@@ -49,4 +52,7 @@ def build(losses=()):
 
 
 path = os.getenv("NOTES_ELECTRIC_LOSSES")
-song = build(json.loads(Path(path).read_text(encoding="utf-8")) if path else ())
+profile = os.getenv("NOTES_PICKUP_BALANCE")
+song = build(json.loads(Path(path).read_text(encoding="utf-8")) if path else (),
+             pickup=os.getenv("NOTES_WIRE_PICKUP", "neck"),
+             balance=json.loads(Path(profile).read_text(encoding="utf-8")) if profile else ())

@@ -176,6 +176,7 @@ class SingleCoilGuitar(Instrument):
     pull_off_level: float = 0.
     pick_treble: tuple = ()
     fret_losses: tuple[tuple[float, ...], ...] = ()
+    pickup_balance: tuple[tuple[float, ...], ...] = ()
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -208,6 +209,8 @@ class SingleCoilGuitar(Instrument):
 
         For a direct signal use amplified=False. The integrated layout
         supersedes the optional layout and wire_response of flex_pick.
+        pickup_balance gives ten relative modal gains in dB per string,
+        high E first. Empty rows leave the pickup response unchanged.
         fret_losses rows give string, fret and extra dB/s for H1 to H6
         on a held note. Use the same position map across pickup switches.
         pick_treble accepts six rows of four dB offsets at 50, 140, 295
@@ -318,6 +321,17 @@ class SingleCoilGuitar(Instrument):
         if losses and (self.pick_model != 'dual' or not self.length_loss):
             raise ValueError('fret_losses requires dual_pick with length_loss')
         object.__setattr__(self, 'fret_losses', tuple(losses.values()))
+        rows = self.pickup_balance
+        if not isinstance(rows, (tuple, list)) or len(rows) not in (0, 6):
+            raise ValueError('pickup_balance requires six string rows')
+        balance = []
+        for row in rows:
+            if not isinstance(row, (tuple, list)) or len(row) not in (0, 10):
+                raise ValueError('pickup_balance needs ten gains or an empty row')
+            balance.append(tuple(_control('pickup_balance', x, -10., 10.) for x in row))
+        if rows and self.pick_model != 'dual':
+            raise ValueError('pickup_balance requires dual_pick')
+        object.__setattr__(self, 'pickup_balance', tuple(balance) if any(map(any, balance)) else ())
         if self.bridge_profile not in ('standard', 'warm'):
             raise ValueError('bridge_profile must be standard or warm')
         if self.bridge_profile != 'standard' and not self.bridge_only:
@@ -455,6 +469,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('pick_treble')
         if not self.fret_losses:
             spec.pop('fret_losses')
+        if not self.pickup_balance:
+            spec.pop('pickup_balance')
         for key in ('pick_softness', 'pick_focus', 'length_loss', 'wire_dispersion', 'wound_loss', 'b_string_loss'):
             if not getattr(self, key):
                 spec.pop(key)
@@ -632,6 +648,11 @@ class SingleCoilGuitar(Instrument):
                     i, h, 1./scale, v.freq, self.pickup_position, pick, touch, neck_only=self.neck_only,
                     neck_profile=self.neck_profile, bridge_only=self.bridge_only, bridge_profile=self.bridge_profile
                 )
+                if self.pickup_balance and self.pickup_balance[i]:
+                    # Preserve the modal norm feeding the pickup load and pedal.
+                    norm = np.linalg.norm(gain)
+                    gain[:10] *= 10.**(np.asarray(self.pickup_balance[i])/20.)
+                    gain *= norm/max(np.linalg.norm(gain), 1.e-10)
             elif self.layout is None:
                 gain, slope, lift, tau = model(i, h, 1./scale, v.freq, self.pickup_position, pick, touch)
             else:

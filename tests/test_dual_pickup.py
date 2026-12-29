@@ -3,10 +3,35 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from notes import Note, Score, SingleCoilGuitar, Song, Track, place
-from notes.ears.pick_envelopes import fit_electric_losses, fit_pick_envelopes, fit_pick_treble
+from notes.ears.pick_envelopes import fit_electric_losses, fit_pick_envelopes, fit_pick_treble, fit_pickup_balance
 from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.coil import OPEN
 from notes.engine.dual_pickup import modes
+
+
+def test_pickup_balance_relative_levels_and_string_scope():
+    sr = 24000
+    pairs = []
+    for fret in (1, 4, 7):
+        t = np.arange(sr)*2*np.pi*440*2**((OPEN[1]+fret-69)/12)/sr
+        x, y = np.sin(t), np.sin(2*t)
+        pairs.append((2, fret, x+.2*y, .3*(x+.1*y)))
+    table = fit_pickup_balance(pairs, sr)
+    assert table[1][1]-table[1][0] == pytest.approx(.85*20*np.log10(2), abs=.05)
+    assert fit_pickup_balance(pairs+pairs[:1]*4, sr) == table
+    for bad in ([], pairs[:1]*3, [(7, 0, x, x)]):
+        with pytest.raises(ValueError):
+            fit_pickup_balance(bad, sr)
+    base = SingleCoilGuitar.dual_pick(bridge_only=True)
+    assert "pickup_balance" not in base.to_spec()
+    tuned = build_instrument(replace(base, pickup_balance=table).to_spec())
+    for wire in (1, 2):
+        voice = Voice(440., 69, .5, .75, dict(string=wire))
+        a, b = [m.voice(voice, RenderContext(sr, 90), np.random.default_rng(42)) for m in (base, tuned)]
+        assert np.array_equal(a, b) == (wire == 1)
+    for bad in (table[:2], [(1.,)*9]*6, [(np.nan,)*10]*6, [(11.,)*10]*6):
+        with pytest.raises(ValueError, match="pickup_balance"):
+            replace(base, pickup_balance=bad)
 
 
 def test_sustained_electric_fret_loss_and_position_isolation():
