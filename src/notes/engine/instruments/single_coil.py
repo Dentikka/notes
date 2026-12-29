@@ -184,7 +184,7 @@ class SingleCoilGuitar(Instrument):
         return factory(**{**options, **overrides})
 
     @classmethod
-    def dual_pick(cls, **overrides):
+    def dual_pick(cls, *, bridge_attack=0., **overrides):
         """Two magnetic pickups with a moving pluck and finite sensing widths.
 
         Both pickups are active by default. neck_only=True selects a single
@@ -194,6 +194,9 @@ class SingleCoilGuitar(Instrument):
         "humbucker". These are instrument and pick voicings, not coil wiring.
         bridge_only=True selects a single bridge humbucker on the same
         free-string path. It cannot be combined with neck_only.
+        bridge_attack (0..1) fills the high E pick envelope for this
+        pickup, softening its initial upper harmonics. Leave the first
+        table empty if supplying separate envelopes for the other strings.
 
         For a direct signal use amplified=False. The integrated layout
         supersedes the optional layout and wire_response of flex_pick.
@@ -216,7 +219,16 @@ class SingleCoilGuitar(Instrument):
         A pair (hammer-on, pull-off) controls the two techniques separately.
         """
         options = dict(pick_model='dual', pick_lead=electric_launch.MAX_LEAD, polarization=.12)
-        return cls.wide_pick(**{**options, **overrides})
+        inst = cls.wide_pick(**{**options, **overrides})
+        amount = _control('bridge_attack', bridge_attack, 0., 1.)
+        if not amount:
+            return inst
+        if not inst.bridge_only:
+            raise ValueError('bridge_attack requires bridge_only')
+        tables = inst.pick_envelopes or ((),)*6
+        if tables[0]:
+            raise ValueError('bridge_attack conflicts with an explicit high E pick envelope')
+        return replace(inst, pick_envelopes=(dual_pickup.high_e_attack(amount), *tables[1:]))
 
     @classmethod
     def round_pick(cls, **overrides):

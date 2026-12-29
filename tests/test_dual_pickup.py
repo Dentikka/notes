@@ -9,6 +9,35 @@ from notes.engine.coil import OPEN
 from notes.engine.dual_pickup import modes
 
 
+def test_bridge_attack_is_a_composable_high_e_preset():
+    factory = SingleCoilGuitar.dual_pick
+    with pytest.raises(ValueError, match="bridge_attack"):
+        factory(bridge_attack=1.)
+    for bad in (1.1, -.1, np.nan):
+        with pytest.raises(ValueError, match="bridge_attack"):
+            factory(bridge_only=True, bridge_attack=bad)
+    tables = [(), ((.05, 1., .7),)] + [()]*4
+    plain = factory(bridge_only=True, pick_envelopes=tables)
+    active = factory(bridge_only=True, pick_envelopes=tables, bridge_attack=1.)
+    assert build_instrument(active.to_spec()) == active
+    assert active.pick_envelopes[1:] == plain.pick_envelopes[1:]
+    with pytest.raises(ValueError, match="conflicts"):
+        factory(bridge_only=True, pick_envelopes=active.pick_envelopes, bridge_attack=.4)
+    ctx = RenderContext(24000, 90)
+    def play(g, **params):
+        voice = Voice(440., 69, .85, .75, params)
+        return g.voice(voice, ctx, np.random.default_rng(814))
+    for opts in (dict(string=2), dict(string=1, legato=True), dict(string=1, palm_mute=True)):
+        np.testing.assert_array_equal(play(plain, **opts), play(active, **opts))
+    a, b = play(plain, string=1), play(active, string=1)
+    def energy(x):
+        p = abs(np.fft.rfft(x[360:2040]*np.hanning(1680)))**2
+        f = np.fft.rfftfreq(1680, 1./ctx.sr)
+        return p[(f>=2400)&(f<=5000)].sum()/p.sum()
+    assert energy(b) < energy(a)
+    np.testing.assert_allclose(a[16000:], b[16000:], atol=1e-8)
+
+
 def test_pick_envelopes_follow_string_and_leave_legato_and_sustain_alone():
     source = SingleCoilGuitar.dual_pick(amplified=False)
     assert "pick_envelopes" not in source.to_spec()
