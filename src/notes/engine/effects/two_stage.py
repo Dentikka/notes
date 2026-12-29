@@ -7,7 +7,7 @@ This is a behavioural model. It stores only scalar controls.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import chain
 
 import numpy as np
@@ -240,6 +240,7 @@ class TwoStageDrive(Effect):
     output gain. Use the factories for the six measured settings.
     filter_position adds the Rodent output control, from 0 (bright)
     to 1 (dark). The default .5 leaves all preset responses unchanged.
+    bias_tracking varies clipping asymmetry with the recent drive level.
     """
 
     first_gain_db: float = _TABLE["rodent_normal"][0]
@@ -265,13 +266,16 @@ class TwoStageDrive(Effect):
     input_db: float = 0.0
     polarity: int = 1
     filter_position: float = .5
+    bias_tracking: float = 0.
 
     def __post_init__(self):
         if isinstance(self.polarity, bool) or not isinstance(self.polarity, int) or self.polarity not in (-1, 1):
             raise ValueError("polarity must be -1 or 1")
-        for key in (*_FIELDS, "input_db", "filter_position"):
+        for key in (*_FIELDS, "input_db", "filter_position", "bias_tracking"):
             if key.endswith("_hz"):
                 bounds = (3.0, 20000.0)
+            elif key == "bias_tracking":
+                bounds = (-2., 2.)
             elif key.endswith("_bias"):
                 bounds = (-3.0, 3.0)
             elif key in ("first_gain_db", "second_gain_db"):
@@ -296,7 +300,30 @@ class TwoStageDrive(Effect):
         spec = super().to_spec()
         if self.filter_position == .5:
             spec.pop("filter_position")
+        if not self.bias_tracking:
+            spec.pop("bias_tracking")
         return spec
+
+    def match_input(self, dry, sr, *, target_db=-19.5):
+        """Return a static input trim for an entire dry part after pan and gain.
+
+        Match median active 100 ms RMS to the Rodent calibration level.
+        Use a shared trim across channels and ignore rests more than 30 dB
+        below the strongest block. The returned preset retains note dynamics.
+        """
+        x = np.asarray(dry, dtype=float)
+        if type(sr) is not int or sr < 8000 or x.ndim not in (1, 2) or not x.size or not np.isfinite(x).all():
+            raise ValueError("expected finite mono or channels-first audio and sample rate >= 8000")
+        if isinstance(target_db, bool) or not isinstance(target_db, (int, float)) or not -80 <= target_db <= 0:
+            raise ValueError("target_db must be in [-80, 0]")
+        n = min(round(sr * .1), x.shape[-1])
+        blocks = x[..., :x.shape[-1] // n * n].reshape(-1, x.shape[-1] // n, n)
+        rms = np.sqrt(np.mean(blocks**2, axis=2)).max(axis=0)
+        if rms.max() < 1.e-9:
+            raise ValueError("cannot calibrate from silence")
+        level = 20 * np.log10(np.maximum(rms, 1.e-12))
+        active = level[level > level.max() - 30.]
+        return replace(self, input_db=float(np.clip(target_db - np.median(active), -80., 24.)))
 
     @classmethod
     def rodent(cls, mode="normal", **overrides):
@@ -348,11 +375,19 @@ class TwoStageDrive(Effect):
                 u = filters.shelf(2, u, self.body_hz, self.body_db)
                 u = filters.lowpass(3, u, self.bandwidth_hz)
                 a = np.tanh(first_gain * u + self.first_bias) - np.tanh(self.first_bias)
-                yield a - self.coupling * filters.lowpass(4, a, self.coupling_hz)
+                v = a - self.coupling * filters.lowpass(4, a, self.coupling_hz)
+                if self.bias_tracking:
+                    level = filters.lowpass(10, np.abs(a), 6.)
+                    yield np.stack((v, self.second_bias + self.bias_tracking * (level - .65)))
+                else:
+                    yield v
 
         def clipped():
             for a, left, n in _context(voltage(), 1):
-                wet = _integrated(second_gain * a + self.second_bias, 1.0) - np.tanh(self.second_bias)
+                bias = self.second_bias
+                if self.bias_tracking:
+                    a, bias = a
+                wet = _integrated(second_gain * a + bias, 1.0) - np.tanh(bias)
                 v = (wet + self.parallel * a)[..., left : left + n]
                 v = v - filters.lowpass(5, v, self.output_hz)
                 v = filters.shelf(6, v, self.low_hz, self.low_db)

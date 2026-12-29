@@ -11,8 +11,30 @@ MODELS = [TwoStageDrive.rodent(v) for v in ("mild", "normal", "hard")] + [
 ]
 
 
+def test_static_drive_calibration_keeps_rests_pan_and_dynamics():
+    m = TwoStageDrive.rodent(input_db=-35.)
+    assert "bias_tracking" not in m.to_spec()
+    x = np.repeat([0., .01, .1, .2, .1, 0.], 4800)
+    for dry in (x, np.stack((x, .1*x)), np.r_[np.zeros(48000), x]):
+        assert m.match_input(dry, 48000).input_db == pytest.approx(.5)
+    assert m.match_input(x*.001, 48000).input_db == 24.
+    for bad in ([], np.zeros(3), [np.nan], np.ones((1, 1, 2))):
+        with pytest.raises(ValueError):
+            m.match_input(bad, 48000)
+    for value in (True, 2.1, np.inf):
+        with pytest.raises(ValueError):
+            replace(m, bias_tracking=value)
+    t = np.arange(24000)/48000
+    wave = .1*np.sin(2*np.pi*220*t)
+    drive = TwoStageDrive.rodent()
+    tracked = replace(drive, bias_tracking=-1.5)
+    ctx = RenderContext(48000, 90)
+    assert np.std(drive.process(wave, ctx)-tracked.process(wave, ctx)) > .001
+
+
 @pytest.mark.parametrize("drive", [*MODELS, TwoStageDrive.rodent(filter_position=0.),
-                                   TwoStageDrive.rodent(filter_position=.83)])
+                                   TwoStageDrive.rodent(filter_position=.83),
+                                   TwoStageDrive.rodent(second_bias=-.6, bias_tracking=-1.5)])
 def test_independent_channels_and_exact_block_boundaries(drive):
     ctx = RenderContext(48000, 95.0)
     rng = np.random.default_rng(42)
