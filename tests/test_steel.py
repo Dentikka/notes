@@ -4,9 +4,57 @@ import numpy as np
 import pytest
 from notes import Score, Song, SteelGuitar, Track, strum
 from notes.ears.steel_dispersion import fit_steel_dispersion, steel_stiffness
-from notes.ears.steel_ring import fit_fret_losses
+from notes.ears.steel_ring import fit_fret_balance, fit_fret_losses
 from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.steel import STIFFNESS, modes
+
+
+def test_peak_softening_targets_upper_modes():
+    base = SteelGuitar.concert()
+    assert 'peak_softening' not in base.to_spec()
+    tuned = SteelGuitar.concert(peak_softening=1.)
+    assert build_instrument(tuned.to_spec()) == tuned
+    for bad in (-1., True, np.nan, 1.5):
+        with pytest.raises(ValueError):
+            SteelGuitar.concert(peak_softening=bad)
+
+    def pluck(g, pitch, wire):
+        v = Voice(440*2**((pitch-69)/12), pitch, .32, .85, dict(string=wire))
+        return g.voice(v, RenderContext(24000, 100.), np.random.default_rng(42))
+
+    np.testing.assert_array_equal(pluck(base, 45, 5), pluck(tuned, 45, 5))
+    a, b = [abs(np.fft.rfft(pluck(g, 76, 1)[480:5280]*np.hanning(4800))) for g in (base, tuned)]
+    assert np.linalg.norm(b[400:1100]) < np.linalg.norm(a[400:1100])
+    assert np.linalg.norm(b[120:145]) == pytest.approx(np.linalg.norm(a[120:145]), rel=.001)
+
+
+def test_fret_balance():
+    t = np.arange(6000)/24000
+    low, high = (np.sin(2*np.pi*f*t) for f in (440., 880.))
+    data = [(1, 5, low+.5*high, low+.12*high)]
+    table = fit_fret_balance(data, 24000)
+    assert table[0][3]-table[0][2] == pytest.approx(9.3, abs=.2)
+    for bad in ([], [(1, 5, low*0, low)], [(1, 5, low, high[:150])], [(7, 5, low, high)]):
+        with pytest.raises(ValueError):
+            fit_fret_balance(bad, 24000)
+    base = SteelGuitar.concert()
+    tuned = SteelGuitar.concert(fret_balance=table)
+    assert 'fret_balance' not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    for bad in (table*2, [(1, 5, *([13.]*10))], [(1, 5, np.nan)], [(0, 3, *([1.]*10))]):
+        with pytest.raises(ValueError):
+            SteelGuitar.concert(fret_balance=bad)
+
+    def pluck(g, wire):
+        v = Voice(440., 69, .3, .65, dict(string=wire))
+        return g.voice(v, RenderContext(24000, 100.), np.random.default_rng(42))
+
+    np.testing.assert_array_equal(pluck(base, 2), pluck(tuned, 2))
+    def ratio(g):
+        power = abs(np.fft.rfft(pluck(g, 1)[:6000]*np.hanning(6000)))
+        return power[220]/power[110]
+
+    assert ratio(tuned) > 2*ratio(base)
 
 
 def test_fret_losses_from_paired_decay():
