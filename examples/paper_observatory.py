@@ -135,7 +135,7 @@ def phrase(start, lines, power, shift=0, end=None):
     return 3 * start, line
 
 
-def strings(profile=None):
+def strings(profile=None, *, violin_only=False):
     low = [
         phrase(6, ["50:6", "55:5"], 0.38, end="lift"),
         phrase(8, THEME[:2], 0.56, -24, "lift"),
@@ -182,14 +182,17 @@ def strings(profile=None):
     if profile:
         cell = replace(cell, **profile["cello"])
         violin = replace(violin, **profile["violin"])
-    return Track("cello", cell, gain=-6.4, pan=0.23, fx=(AIR,))(place(low, length=END)) | Track(
-        "violin", violin, gain=-8.0, pan=-0.21, fx=(AIR,)
-    )(place(high, length=END))
+    top = Track("violin", violin, gain=-8.0, pan=-0.21, fx=(AIR,))(place(high, length=END))
+    if violin_only:
+        return top
+    return Track("cello", cell, gain=-6.4, pan=0.23, fx=(AIR,))(place(low, length=END)) | top
 
 
 path = os.getenv("NOTES_OBSERVATORY_STRINGS")
+solo = os.getenv("NOTES_OBSERVATORY_VIOLIN_ONLY") == "1"
+parts = strings(json.loads(Path(path).read_text(encoding="utf-8")) if path else None, violin_only=solo)
 song = Song(
-    keyboard() | strings(json.loads(Path(path).read_text(encoding="utf-8")) if path else None),
+    parts if solo else keyboard() | parts,
     title="Paper Observatory",
     meter="3/4",
     key="G minor",
