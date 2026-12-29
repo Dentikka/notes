@@ -17,6 +17,28 @@ FIXED = BassGuitar.studio()
 TRAVEL = BassGuitar.studio(strike_model="travel")
 
 
+def test_palm_attack_is_limited_to_muted_lower_strings():
+    assert "palm_attack" not in TRAVEL.to_spec()
+    with pytest.raises(ValueError, match="palm_attack"):
+        replace(FIXED, palm_attack=1.)
+    for bad in (-1., True, np.nan, 1.01):
+        with pytest.raises(ValueError, match="palm_attack"):
+            replace(TRAVEL, palm_attack=bad)
+    model = replace(TRAVEL, palm_attack=1.)
+    for wire, key in enumerate(OPEN, 1):
+        opts = dict(string=wire, key=key+3, rate=24000)
+        for extra in [dict(technique="finger"), dict(technique="mute", legato=True)]:
+            np.testing.assert_array_equal(play(model, **opts, **extra), play(TRAVEL, **opts, **extra))
+        a, b = [play(g, **opts, technique="mute") for g in (TRAVEL, model)]
+        np.testing.assert_array_equal(b, play(model, **opts, palm_mute=True))
+        np.testing.assert_array_equal(a[7200:], b[7200:])
+        assert np.isfinite(b).all()
+        assert np.array_equal(a, b) == (wire == 1)
+    note = Note(36, .45, .68).param(string=3, technique="mute")
+    score = Song(Track("bass", model)(note), sample_rate=24000, loudness=None).compile()
+    np.testing.assert_array_equal(render_score(score).audio, render_score(Score.from_json(score.to_json())).audio)
+
+
 def play(inst=TRAVEL, key=35, rate=22050, time=0.37, seed=12, **params):
     v = Voice(440.0 * 2 ** ((key - 69) / 12.0), key, time, 0.75, params)
     return inst.voice(v, RenderContext(rate, 60), np.random.default_rng(seed))

@@ -564,6 +564,7 @@ class BassGuitar(Instrument):
     bass_profile: tuple[tuple[float, ...], ...] = ()
     strike_model: str = 'fixed'
     palm_response: float = 0.
+    palm_attack: float = 0.
     open_stiffness: tuple[float, ...] = ()
 
     @classmethod
@@ -572,6 +573,8 @@ class BassGuitar(Instrument):
 
         open_stiffness specifies four open-length coefficients in G, D, A, E
         order. Per-note stiffness still sets the vibrating-length value.
+        palm_attack (0..1) adjusts the first 295 ms of muted travel
+        strokes according to the played string. Legato bypasses it.
         """
         return cls.articulated(**{'bass_model': 'studio', 'drive': 0., 'pitch_attack': 7., **overrides})
 
@@ -604,6 +607,9 @@ class BassGuitar(Instrument):
         if self.palm_response and self.bass_model != 'studio':
             raise ValueError('palm_response requires the studio bass')
         object.__setattr__(self, 'palm_response', float(self.palm_response))
+        object.__setattr__(self, 'palm_attack', _bounded_control('palm_attack', self.palm_attack, 1.))
+        if self.palm_attack and self.strike_model != 'travel':
+            raise ValueError('palm_attack requires strike_model=travel')
         if not isinstance(self.open_stiffness, (list, tuple)) or len(self.open_stiffness) not in (0, 4):
             raise ValueError('open_stiffness requires four coefficients')
         if self.open_stiffness and self.bass_model == 'waveguide':
@@ -639,6 +645,8 @@ class BassGuitar(Instrument):
             spec.pop('strike_model')
         if not self.palm_response:
             spec.pop('palm_response')
+        if not self.palm_attack:
+            spec.pop('palm_attack')
         if not self.open_stiffness:
             spec.pop('open_stiffness')
         if not self.sympathetic:

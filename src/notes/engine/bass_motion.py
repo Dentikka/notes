@@ -4,7 +4,7 @@ import numpy as np
 
 from notes.engine import bass_response as model
 from notes.engine.bass import OPEN, STIFFNESS_SCALE, STYLES
-from notes.engine.bass_contact import CONTACTS, impact, launch, palm_limit, palm_loss
+from notes.engine.bass_contact import CONTACTS, impact, launch, palm_attack, palm_limit, palm_loss
 from notes.engine.dsp import filt
 from notes.engine.hammer import _block_mode
 
@@ -137,6 +137,9 @@ def motion(n, sr, rng, bass, v, mode, ratio, stiffness, pickup, contact, losses,
     phase = np.exp(1j * rng.uniform(-1.4, 1.4))
     t = np.arange(n) / sr
     prompt = np.exp(-t / _PROMPT)
+    attack = bass.palm_attack if stroke and mode == "mute" and w > 0 else 0.
+    if attack:
+        direct, weights, fade = palm_attack(t, w, attack, gain, lift, slow, fast, excess, relax, _PROMPT)
     if stroke:
         front = np.exp(-t / relax)
     y = np.zeros(n)
@@ -149,10 +152,14 @@ def motion(n, sr, rng, bass, v, mode, ratio, stiffness, pickup, contact, losses,
             exponent += _DB * excess[k] * front
         if k == 0 and mode == "mute" and bass.palm_response:
             exponent += _DB * palm_loss(t, w, ratio, bass.palm_response, primary[k], partner[k])
+        if attack and weights[k]:
+            exponent += _DB * weights[k] * fade
         y += wave * np.exp(exponent)
     rise = stroke.rise if stroke else (0.0025, 0.012, 0.003 + 0.001 * w, 0.0015, 0.0025)[m]
     if stroke and mode == "mute":
         y *= palm_limit(t, gain, lift, slow, fast, excess, relax, _PROMPT)
+        if attack:
+            y *= np.exp(_DB * direct)
     if bass.bass_model == "roundwound":
         rise *= 0.24
         if mode != "mute" and not v.params.get("legato"):
