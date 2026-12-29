@@ -24,7 +24,8 @@ LINES = [
 ]
 
 
-def build(mic, filter_position=.5, envelopes=(), bridge_attack=0., profile="standard", treble=()):
+def build(mic, filter_position=.5, envelopes=(), bridge_attack=0., profile="standard", treble=(), *,
+          input_db=-35., tracking=False):
     events = []
     for i, bar in enumerate(LINES):
         tick = 0
@@ -62,8 +63,9 @@ def build(mic, filter_position=.5, envelopes=(), bridge_attack=0., profile="stan
         wound_loss=1.0,
         pick_return=0.31,
     )
+    clipping = dict(second_bias=-.6, bias_tracking=-1.5) if tracking else {}
     fx = (
-        TwoStageDrive.rodent(input_db=-35.0, filter_position=filter_position),
+        TwoStageDrive.rodent(input_db=input_db, filter_position=filter_position, **clipping),
         Cabinet(model=mic, room=0.0, tone=0.16),
         Filter(cutoff=3850.0),
         Filter(kind="peak", cutoff=2300.0, gain_db=-7.5, q=0.92),
@@ -86,4 +88,5 @@ treble_path = os.getenv("NOTES_PICK_TREBLE")
 song = build(os.getenv("NOTES_MIC", "stack_ribbon"), float(os.getenv("NOTES_RODENT_FILTER", ".5")),
              json.loads(Path(path).read_text(encoding="utf-8")) if path else (),
              float(os.getenv("NOTES_BRIDGE_ATTACK", "0")), os.getenv("NOTES_BRIDGE_PROFILE", "standard"),
-             json.loads(Path(treble_path).read_text(encoding="utf-8")) if treble_path else ())
+             json.loads(Path(treble_path).read_text(encoding="utf-8")) if treble_path else (),
+             input_db=float(os.getenv("NOTES_RODENT_INPUT", "-35")), tracking=os.getenv("NOTES_RODENT_TRACK") == "1")
