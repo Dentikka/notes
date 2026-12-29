@@ -98,6 +98,7 @@ class SingleCoilGuitar(Instrument):
     follows the calibration recordings and is lower than the base voice.
     flatwound_bloom (0..1) restores upper partials during the first
     half second of a picked flatwound chord, leaving the click alone.
+    Override it on a note or an entire strum via .param(flatwound_bloom=...).
     round_pick() models a broad middle pickup, a finite pluck aperture
     and register-dependent decay. It uses its own string stiffness for
     ringing notes. Muted notes can use the separate contact model.
@@ -579,6 +580,11 @@ class SingleCoilGuitar(Instrument):
             pick = _control('pick_position', params['pick_position'], .01, .5)
         hardness = _control('pick_hardness', params.get('pick_hardness', self.pick_hardness), 0., 1.)
         contact = _control('contact', params.get('contact', self.contact), 0., 2.)
+        strength_db_scale = self.flatwound_bloom
+        if 'flatwound_bloom' in params:
+            if self.voicing != 'flatwound':
+                raise ValueError('flatwound_bloom requires flatwound voicing')
+            strength_db_scale = _control('flatwound_bloom', params['flatwound_bloom'], 0., 1.)
         if 'palm_pressure' in params and (self.palm_model != 'contact' or not params.get('palm_mute', False)):
             raise ValueError('palm_pressure requires a contact palm mute')
         if 'palm_close' in params and (self.voicing != 'nickel' or not params.get('palm_mute', False)):
@@ -715,7 +721,7 @@ class SingleCoilGuitar(Instrument):
                 local = np.maximum(np.asarray(losses[:nloss])/self.sustain, -.8*floor[:nloss])
                 held = np.clip(t-.2, 0., 2.6)
         onset = np.exp(-t/tau)
-        bloom = self.flatwound_bloom and not legato and incoming is None
+        bloom = strength_db_scale and not legato and incoming is None
         if bloom:
             # Effective upper-mode losses on Guitar-TECHS P1 major chords.
             bloom_weight = np.clip((mode*v.freq-850.)/500., 0., 1.)
@@ -723,7 +729,7 @@ class SingleCoilGuitar(Instrument):
             early = (0., 3., .5, 3., 2., 2.)[i]
             crest = (3., 4., 3., 4., 3., 3.)[i]
             bloom_db = np.interp(t, (0., .035, .12, .32, .5), (0., early, crest, 1.3, 0.))
-            bloom_db *= (np.log(10.)/20.)*self.flatwound_bloom
+            bloom_db *= (np.log(10.)/20.)*strength_db_scale
         flex = self.pick_model == 'flex'
         softness = self.pick_softness if not legato else 0.
         table = self.pick_envelopes[i] if self.pick_envelopes and not legato and incoming is None else ()

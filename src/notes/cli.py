@@ -375,6 +375,15 @@ def _guitar_chord(args: argparse.Namespace) -> int:
         result.update(direction=None, reason=str(exc))
     else:
         result.update(direction=onset.direction, contacts_ms=onset.contacts_ms, margin=onset.margin)
+        if args.fit_bloom:
+            from notes.ears.chord_colour import fit_flatwound_bloom, flatwound_preview
+
+            dry = flatwound_preview(chord.frets, onset, 0.)
+            bright = flatwound_preview(chord.frets, onset, 1.)
+            try:
+                result["flatwound_bloom"] = fit_flatwound_bloom(audio, dry, bright, 48000)
+            except ValueError as exc:
+                result.update(flatwound_bloom=None, bloom_error=str(exc))
     print(json.dumps(result, allow_nan=False))
     return 0
 
@@ -581,6 +590,7 @@ def main(argv: list[str] | None = None) -> int:
     chord = sub.add_parser("guitar-chord", help="estimate notes, frets and direction of one isolated guitar stroke")
     chord.add_argument("audio", help="clean chord with at least 970 ms of sustain")
     chord.add_argument("--profile", help="optional harmonic calibration JSON for this guitar and pickup")
+    chord.add_argument("--fit-bloom", action="store_true", help="estimate flatwound_bloom from a dry DI stroke")
     chord.set_defaults(func=_guitar_chord)
     trans = sub.add_parser("transcribe", help="extract notes from an isolated stem and render a reconstruction")
     trans.add_argument("reference")
