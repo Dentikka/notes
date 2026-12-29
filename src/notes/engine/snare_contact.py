@@ -89,14 +89,31 @@ def force(model, velocity, position, wires, rim, damping):
     return _mix(bare, active, wires) - 2.5
 
 
-def _excitation(model, v, position, wires, rim, mute):
+def _rim_weights(v, amount):
+    """Vary the club head resonances before mixing the dry and wet paths."""
+    if not amount:
+        return LEVELS["rim"]
+    weights = LEVELS["rim"].copy()
+    # Relative modal excitation in dB from Virtuosity close rim hits.
+    # Preserve the shorter stick transient and independent wire envelope.
+    blend = np.clip((v-.35)/.53, 0., 1.)
+    offsets = {334: 4.*blend, 487: -13.*blend, 628: 2.-24.*blend, 839: -5.+9.*blend}
+    i = 0
+    for hz, times in CLUB:
+        if hz in offsets:
+            weights[i:i+len(times)] *= 10.**(amount*offsets[hz]/20.)
+        i += len(times)
+    return weights
+
+
+def _excitation(model, v, position, wires, rim, mute, rim_response=0.):
     soft, hard = LEVELS[model + "_soft"], LEVELS[model + "_hard"]
     weights = _mix(soft, hard, np.clip((v - 0.26) / 0.54, 0.0, 1.0))
     if model == "club":
         dry = _mix(LEVELS["bare"], LEVELS["bare_side"], position)
         dry = _palm(dry, LEVELS["bare_half"], LEVELS["bare_mute"], mute)
         wet = _mix(weights, LEVELS["side"], position)
-        wet = _mix(wet, LEVELS["rim"], rim)
+        wet = _mix(wet, _rim_weights(v, rim_response if rim and wires and mute < .5 else 0.), rim)
         partial = _mix(LEVELS["half_soft"], LEVELS["half_hard"], np.clip((v - 0.26) / 0.50, 0.0, 1.0))
         wet = _palm(wet, partial, LEVELS["mute"], mute)
         return _mix(dry, wet, wires)
@@ -227,7 +244,7 @@ def strike(kit, sr, rng, velocity, position, mute):
         # Approximation for the close pair without hand-muted measurements.
         point += 0.44 * (1.0 - position) * 4.0 * mute * (1.0 - mute)
     profile = CLUB if model == "club" else STUDIO
-    weights = _excitation(model, v, point, wires, rim, pressure)
+    weights = _excitation(model, v, point, wires, rim, pressure, kit.rim_response)
     head = _modes(profile, weights, t, u, 2.0 ** (kit.tune / 12.0), v, wires, pressure, rim, rng, sr)
     brightness = kit.wire_brightness * wires + max(0.0, kit.wires - 0.8)
     settle = kit.snare_settle * (1.-rim)
