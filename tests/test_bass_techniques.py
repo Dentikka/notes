@@ -5,12 +5,38 @@ from pathlib import Path
 import numpy as np
 import pytest
 from notes import BassGuitar, Note, Song, Track, cat
+from notes.ears.bass_ring import fit_bass_losses
 from notes.ears.steel_dispersion import bass_stiffness, fit_bass_dispersion
-from notes.engine import RenderContext, Voice, render_score
+from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.bass import STYLES, length_ratio
 from notes.engine.mixer import _render_voices
 from notes.engine.string_model import _shape_excitation
 from notes.ir import Score
+
+
+def test_fret_loss_calibration_and_muted_bypass():
+    sr = 24000
+    t = np.arange(36000)/sr
+    wave = np.sin(2*np.pi*110*t)
+    ref = wave*10**(-9*t/20.)
+    syn = wave*10**(-3*t/20.)
+    table = fit_bass_losses([(2, 7, ref, syn)], sr)
+    assert table[0][:2] == (2, 7)
+    assert table[0][2] == pytest.approx(5., abs=.05)
+    assert not any(table[0][3:])
+    for bad in ([], [(1, 0, ref[:20], syn)], [(1, 1, ref*0, syn)], [(5, 0, ref, syn)]):
+        with pytest.raises(ValueError):
+            fit_bass_losses(bad, sr)
+    base = BassGuitar.studio()
+    assert "fret_losses" not in base.to_spec()
+    tuned = build_instrument(replace(base, fret_losses=table).to_spec())
+    for key, mode in [(45, "finger"), (45, "mute"), (46, "pop")]:
+        voice = Voice(440*2**((key-69)/12), key, 1.4, .75, dict(string=2, technique=mode))
+        a, b = [m.voice(voice, RenderContext(sr, 90), np.random.default_rng(42)) for m in (base, tuned)]
+        assert np.array_equal(a, b) == (mode != "finger")
+    for bad in (table*2, [(5, 1, *([2.]*8))], [(1, 1, *([np.nan]*8))], [(1, 2)]):
+        with pytest.raises(ValueError, match="fret_losses"):
+            replace(base, fret_losses=bad)
 
 BASS = BassGuitar.articulated()
 

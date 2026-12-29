@@ -566,6 +566,7 @@ class BassGuitar(Instrument):
     palm_response: float = 0.
     palm_attack: float = 0.
     open_stiffness: tuple[float, ...] = ()
+    fret_losses: tuple[tuple[float, ...], ...] = ()
 
     @classmethod
     def studio(cls, **overrides):
@@ -573,6 +574,8 @@ class BassGuitar(Instrument):
 
         open_stiffness specifies four open-length coefficients in G, D, A, E
         order. Per-note stiffness still sets the vibrating-length value.
+        fret_losses rows give string, fret and extra dB/s for H1 to H8.
+        Muted notes bypass these corrections.
         palm_attack (0..1) adjusts the first 295 ms of muted travel
         strokes according to the played string. Legato bypasses it.
         """
@@ -616,6 +619,22 @@ class BassGuitar(Instrument):
             raise ValueError('open_stiffness requires studio or roundwound bass')
         values = tuple(_bounded_control('open_stiffness', b, .001) for b in self.open_stiffness)
         object.__setattr__(self, 'open_stiffness', values)
+        if not isinstance(self.fret_losses, (list, tuple)):
+            raise ValueError('fret_losses must be a sequence')
+        table = {}
+        for row in self.fret_losses:
+            if not isinstance(row, (list, tuple)) or len(row) != 10:
+                raise ValueError('fret_losses requires a string, fret and eight rates')
+            wire, fret, *rates = row
+            if (type(wire) is not int or not 1 <= wire <= 4 or type(fret) is not int
+                    or not 0 <= fret <= 24 or (wire, fret) in table):
+                raise ValueError('fret_losses requires distinct strings 1..4 and frets 0..24')
+            if any(isinstance(x, bool) or not isinstance(x, (int, float)) or not -5 <= x <= 6 for x in rates):
+                raise ValueError('fret_losses rates must lie in [-5,6] dB/s')
+            table[wire, fret] = (wire, fret, *map(float, rates))
+        if table and self.bass_model == 'waveguide':
+            raise ValueError('fret_losses requires studio or roundwound bass')
+        object.__setattr__(self, 'fret_losses', tuple(table.values()))
         object.__setattr__(self, 'bass_profile', validate_profile(self.bass_profile))
         if self.bass_profile and self.bass_model != 'studio':
             raise ValueError('bass_profile requires bass_model=studio')
@@ -649,6 +668,8 @@ class BassGuitar(Instrument):
             spec.pop('palm_attack')
         if not self.open_stiffness:
             spec.pop('open_stiffness')
+        if not self.fret_losses:
+            spec.pop('fret_losses')
         if not self.sympathetic:
             spec.pop('sympathetic')
         return spec
