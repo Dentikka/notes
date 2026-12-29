@@ -139,6 +139,7 @@ class SteelGuitar(Instrument):
     legato_gap: float = .025
     hammer_on_db: float | tuple[float | None, ...] | None = None
     hammer_response: tuple[tuple[float, ...], ...] = ()
+    match_fret_level: bool = False
 
     @classmethod
     def concert(cls, **overrides):
@@ -172,6 +173,8 @@ class SteelGuitar(Instrument):
         for any string that should retain the normal arrival model.
         hammer_response rows contain string, ascending interval, destination
         fret and H1–H5 offsets in dB. Only linked hammer-ons are affected.
+        match_fret_level measures the same flanks as fit_fret_level when
+        both notes are long enough. Applies to explicit dB targets only.
         """
         return cls.responsive(**{'body_model': 'concert', **overrides})
 
@@ -187,6 +190,8 @@ class SteelGuitar(Instrument):
         _check('peak_softening', self.peak_softening, 0., 1.)
         _check('pull_off_damping', self.pull_off_damping, 0., 1.)
         _check('legato_gap', self.legato_gap, 0., .25)
+        if type(self.match_fret_level) is not bool or (self.match_fret_level and not self.linked_stops):
+            raise ValueError('match_fret_level must be boolean and requires linked_stops')
         if self.legato_gap != .025 and not self.linked_stops:
             raise ValueError('legato_gap requires linked_stops')
         if not isinstance(self.hammer_response, (tuple, list)):
@@ -297,6 +302,8 @@ class SteelGuitar(Instrument):
             spec.pop('hammer_on_db')
         if not self.hammer_response:
             spec.pop('hammer_response')
+        if not self.match_fret_level:
+            spec.pop('match_fret_level')
         if not self.strum_softness:
             spec.pop('strum_softness')
         if not self.stereo_width:
@@ -509,7 +516,7 @@ class SteelGuitar(Instrument):
         if legato:
             if incoming is not None:
                 unload = self.pull_off_damping if incoming.previous_pitch > v.pitch else 0.
-                incoming.arrive(y, sr, v.vel, unloading=unload, level_db=level_db)
+                incoming.arrive(y, sr, v.vel, unloading=unload, level_db=level_db, gate=gate)
             else:
                 y *= .65*(1.-np.exp(-t/.008))
         elif self.attack == 'prepared':
@@ -529,7 +536,8 @@ class SteelGuitar(Instrument):
                 y += self.contact*_contact(n, sr, v.vel, v.pitch, rng)
         if outgoing is not None:
             descending = outgoing.next_pitch is not None and outgoing.next_pitch < v.pitch
-            outgoing.depart(y, sr, unloading=self.pull_off_damping if descending else 0.)
+            outgoing.depart(y, sr, unloading=self.pull_off_damping if descending else 0.,
+                            match_level=self.match_fret_level)
         main = self.level*y*_gate(gate, n, sr, self.release)
         if 'strum_touch' in p and not legato:
             main = sweep_response(main, sr, p['strum_touch'], self.strum_softness)

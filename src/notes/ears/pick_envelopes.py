@@ -4,6 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 from notes.engine.coil import OPEN
+from notes.engine.steel_link import fret_windows
 
 
 def _sustain_levels(audio, sr, hz):
@@ -69,10 +70,10 @@ def fit_fret_level(audio, sr, change):
             or isinstance(change, bool) or not isinstance(change, (float, int))
             or not .05 <= change <= len(x)/sr-.055):
         raise ValueError("expected finite mono DI with 50 ms before and 55 ms after the change")
-    i = round(sr*change)
-    n = round(.04*sr)
-    a, b = i-round(.01*sr), i+round(.015*sr)
-    levels = np.array([np.linalg.norm(x[a-n:a]), np.linalg.norm(x[b:b+n])])
+    before, after = fret_windows(sr, round(sr*change))
+    if before.start < 0 or after.stop > len(x):
+        raise ValueError("incomplete flanks at fret change")
+    levels = np.array([np.linalg.norm(x[before]), np.linalg.norm(x[after])])
     if levels.min() < 1.e-10:
         raise ValueError("silent flank at fret change")
     return float(np.clip(20.*np.log10(levels[1]/levels[0]), -24., 6.))

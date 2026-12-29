@@ -3,7 +3,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from notes import Note, Score, Song, SteelGuitar, Track, place
-from notes.engine import RenderContext, render_score
+from notes.ears.pick_envelopes import fit_fret_level
+from notes.engine import RenderContext, build_instrument, render_score
 from notes.engine.mixer import _render_track
 from notes.engine.steel_link import LinkedPluck, Stop, links
 
@@ -144,3 +145,36 @@ def test_extended_hold_is_opt_in_and_respects_mutes_and_tempo():
     for bad in (True, np.nan, -.1, .251):
         with pytest.raises(ValueError, match="legato_gap"):
             replace(MODEL, legato_gap=bad)
+
+
+@pytest.mark.parametrize("sr", [12000, 22050, 44100, 48000])
+def test_fret_level_skips_both_transients(sr):
+    i = round(.1*sr)
+    n = round(.009*sr)
+    x = np.exp(-5*np.arange(i+n)/sr)
+    y = np.exp(-12*np.arange(i)/sr)
+    stop = Stop(i, n, .7)
+    stop.depart(x, sr, unloading=1., match_level=True)
+    stop.arrive(y, sr, .7, level_db=-3., gate=i)
+    mix = np.r_[x[:i], y]
+    mix[i:i+n] += x[i:]
+    assert fit_fret_level(mix, sr, .1) == pytest.approx(-3., abs=.002)
+
+
+def test_steel_fret_windows_opt_in_and_short_fallback():
+    base = replace(MODEL, hammer_on_db=-4.)
+    tuned = replace(base, match_fret_level=True)
+    assert "match_fret_level" not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    with pytest.raises(ValueError, match="match_fret_level"):
+        replace(BASE, match_fret_level=True)
+    with pytest.raises(ValueError, match="match_fret_level"):
+        replace(base, match_fret_level=1)
+    for onset, length in [(.04, .2), (.14, .04), (.14, .2)]:
+        notes = [(0, Note(44, onset, .66).param(string=6)),
+                 (onset, Note(45, length, .66).param(string=6, legato=True))]
+        x, y = stem(base, notes), stem(tuned, notes)
+        if min(onset, length) < .05:
+            np.testing.assert_array_equal(x, y)
+        else:
+            assert fit_fret_level(y, SR, onset) == pytest.approx(-4., abs=.02)
