@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.optimize import least_squares
 from scipy.signal import resample_poly
 
 from notes.engine.base import RenderContext, Voice
@@ -11,6 +12,35 @@ from notes.engine.instruments.orchestral import Piano
 
 _SR = 48000
 _CENTERS = np.array([0.15, 0.55, 0.80, 1.05, 1.30])
+
+
+def fit_ring_balance(pitches, recorded_db, rendered_db) -> tuple[float, ...]:
+    """Estimate Piano.ring_balance from aligned, one-second triad exercises.
+
+    Pass one mean MIDI pitch per chord, and two N by 6 arrays of RMS dB
+    levels measured relative to onset in windows (ms) [-330,-70], [75,250],
+    [350,550], [550,750], [780,970], [1040,1140]. Match pedal and key
+    timings, and render with ring_balance disabled. Each take has its own
+    level reference. Distant mics can reach the room floor before release.
+    """
+    pitch = np.asarray(pitches, dtype=float)
+    ref, syn = (np.asarray(z, dtype=float) for z in (recorded_db, rendered_db))
+    if (pitch.ndim != 1 or not pitch.size or not np.all((pitch >= 21) & (pitch <= 108))
+            or ref.shape != (pitch.size, 6) or syn.shape != ref.shape
+            or not np.isfinite(ref).all() or not np.isfinite(syn).all()):
+        raise ValueError("expected piano pitches and two finite N by 6 level matrices")
+    valid = (ref[:, 2:] - ref[:, :1] > 10) & (ref[:, 1:2] - ref[:, :1] > 10)
+    if not valid.any():
+        raise ValueError("no measurements above the noise floor")
+    keys = np.arange(24, 109, 12)
+    weights = np.array([np.interp(pitch, keys, col) for col in np.eye(len(keys))]).T
+    elapsed = np.array([.45, .65, .875, 1.09]) - .1625
+    design = (weights[:, None, :] * elapsed[None, :, None])[valid]
+    target = ((ref[:, 2:] - ref[:, 1:2]) - (syn[:, 2:] - syn[:, 1:2]))[valid]
+    # Shrink unsupported rates towards zero and discourage octave jumps.
+    fit = least_squares(lambda r: np.r_[design @ r - target, r, np.diff(r)], np.zeros(len(keys)),
+                        loss="soft_l1", f_scale=2, bounds=(-6, 6))
+    return tuple(map(float, fit.x.round(3)))
 
 
 @dataclass(frozen=True)
