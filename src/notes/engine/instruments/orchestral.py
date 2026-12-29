@@ -259,6 +259,7 @@ class Piano(Instrument):
     escapement: float = 0.
     felt_return: float = 0.
     pedal_contact: float = 0.
+    ring_balance: tuple[float, ...] = field(default=(), kw_only=True)
 
     @classmethod
     def grand(cls, **overrides):
@@ -279,6 +280,9 @@ class Piano(Instrument):
         touch_voicing (0..1) softens the third and fourth partials
         on gentle strikes between MIDI 50 and 83. Velocity .76 and up
         keeps the full response. This changes radiation only.
+        ring_balance adjusts the whole string sound in dB/s at MIDI
+        24, 36, ..., 108. It leaves the first 160 ms and key noise alone
+        and stops accumulating after one second of correction.
         fundamental_loss adds dB/s to the ringing fundamental at nominal
         sustain. The first value covers MIDI 60-88 and the second 92 and
         up, with linear transitions and no effect at or below MIDI 57.
@@ -322,6 +326,8 @@ class Piano(Instrument):
             spec.pop('touch_voicing')
         if not any(self.fundamental_loss):
             spec.pop('fundamental_loss')
+        if not self.ring_balance:
+            spec.pop('ring_balance')
         if not self.repeat_lift:
             spec.pop('repeat_lift')
         if not self.restrike:
@@ -361,6 +367,13 @@ class Piano(Instrument):
         if any(rates) and self.register_model not in ('grand', 'balanced'):
             raise ValueError('fundamental_loss requires grand or balanced')
         object.__setattr__(self, 'fundamental_loss', tuple(map(float, rates)))
+        balance = self.ring_balance
+        if (not isinstance(balance, (tuple, list)) or len(balance) not in (0, 8) or
+                any(isinstance(x, bool) or not isinstance(x, (int, float)) or not -6 <= x <= 6 for x in balance)):
+            raise ValueError('ring_balance needs eight rates in [-6,6] dB/s or an empty tuple')
+        if balance and self.register_model not in ('grand', 'balanced'):
+            raise ValueError('ring_balance requires grand or balanced')
+        object.__setattr__(self, 'ring_balance', tuple(map(float, balance)))
         if (isinstance(self.stretch_tuning, bool) or not isinstance(self.stretch_tuning, (int, float))
                 or not 0 <= self.stretch_tuning <= 1):
             raise ValueError('stretch_tuning must be finite in [0,1]')
@@ -526,6 +539,10 @@ class Piano(Instrument):
     def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
         action = key_return.control(v.params.get('key_return', self.key_return))
         y = self._strings(v, ctx, rng)
+        if self.ring_balance:
+            rate = np.interp(v.pitch, range(24, 109, 12), self.ring_balance)
+            elapsed = np.clip(np.arange(len(y))/ctx.sr-.16, 0., 1.)
+            y = y*10**(rate*elapsed/20)
         if action:
             return key_return.add_return(y, v, ctx, rng, self.level*action)
         return y

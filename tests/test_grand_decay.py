@@ -3,7 +3,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from notes import Note, Piano, Score, Song, Track
-from notes.ears import GrandStrike, fit_grand_decay
+from notes.ears import GrandStrike, fit_grand_decay, fit_ring_balance
 from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.grand import fundamental_loss, modes
 
@@ -12,6 +12,31 @@ def audio(source, key, rate=48000):
     return source.voice(
         Voice(440.0 * 2 ** ((key - 69) / 12), key, 1.5, 0.65, {}), RenderContext(rate, 100.0), np.random.default_rng(42)
     )
+
+
+def test_ring_balance_uses_relative_levels_and_rejects_room_floor():
+    keys = np.repeat(np.arange(24, 109, 12), 32)
+    syn = np.tile([-80., -12., -16., -19., -22., -25.], (keys.size, 1))
+    ref = syn + 7
+    ref[:, 2:] += 3 * (np.array([.45, .65, .875, 1.09]) - .1625)
+    ref[::2, -1] = -70.
+    assert fit_ring_balance(keys, ref, syn) == pytest.approx((3.,)*8, abs=.2)
+    for bad in (ref[:, :4], ref * np.nan, np.zeros_like(ref)):
+        with pytest.raises(ValueError):
+            fit_ring_balance(keys, bad, syn)
+
+
+def test_ring_balance_preserves_attack_interpolates_and_caps_gain():
+    base = Piano.grand()
+    assert "ring_balance" not in base.to_spec()
+    source = replace(base, ring_balance=[-2., 4., 0., 0., 0., 0., 0., 0.])
+    y = audio(build_instrument(source.to_spec()), 30)
+    x = audio(base, 30)
+    np.testing.assert_array_equal(y[:7680], x[:7680])
+    np.testing.assert_allclose(y[56000:], x[56000:] * 10**.05)
+    for bad in (None, (1.,), [True]*8, [np.nan]*8, [-6.1]*8):
+        with pytest.raises(ValueError, match="ring_balance"):
+            replace(base, ring_balance=bad)
 
 
 def test_known_loss_and_invalid_inputs():
