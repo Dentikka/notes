@@ -1,7 +1,9 @@
 """Blue Receipt. Muted bass theme with a slap answer and clipped electric piano."""
 
+import json
 import os
 from fractions import Fraction as Q
+from pathlib import Path
 
 from notes import BassGuitar, EPiano, Note, RockKit, Room, Song, Track, hit, place
 
@@ -94,10 +96,11 @@ def rhythm():
     )(place(keys, length=END))
 
 
-def build(version):
+def build(version, stiffness=()):
     if version not in ("old", "new", "old-bass", "new-bass"):
         raise ValueError("invalid NOTES_RECEIPT")
-    inst = BassGuitar.studio(strike_model="travel", palm_response=float(version.startswith("new")))
+    inst = BassGuitar.studio(strike_model="travel", palm_response=float(version.startswith("new")),
+                            open_stiffness=stiffness)
     music = Track("bass", inst, gain=-1.55)(bass())
     if not version.endswith("-bass"):
         music = music | rhythm()
@@ -113,4 +116,6 @@ def build(version):
     )
 
 
-song = build(os.getenv("NOTES_RECEIPT", "new"))
+profile = os.getenv("NOTES_BASS_PROFILE")
+song = build(os.getenv("NOTES_RECEIPT", "new"),
+             json.loads(Path(profile).read_text(encoding="utf-8"))["open_stiffness"] if profile else ())
