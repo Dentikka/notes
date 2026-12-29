@@ -1,7 +1,38 @@
 import numpy as np
 import pytest
 from notes import Cello, Note, Score, Song, Track, cat
+from notes.ears.bow_entry import bow_rise
 from notes.engine import RenderContext, Voice, render_score
+
+
+@pytest.mark.parametrize("sr", [16000, 44100, 48000])
+def test_bow_rise_level_and_leading_silence(sr):
+    t = np.arange(round(sr*1.3))/sr
+    wave = np.sin(2*np.pi*200*t)*np.minimum(t/.4, 1.)
+    a, ms = bow_rise(wave, sr)
+    b, delayed = bow_rise(np.pad(wave, (sr//10, 0))*.3, sr)
+    assert 168 <= ms <= 185 and ms == delayed
+    np.testing.assert_allclose(a, b, atol=.01)
+    for bad in (wave[:sr], wave*0., wave*np.nan):
+        with pytest.raises(ValueError):
+            bow_rise(bad, sr)
+
+
+def test_bow_build_respects_legato_and_release():
+    def sound(amount, **params):
+        v = Voice(130.81, 48, 1.3, .65, params)
+        return Cello.arco(bow_build=amount).voice(v, RenderContext(16000, 60.), np.random.default_rng(42))
+
+    a, b = sound(0.), sound(1.)
+    assert np.linalg.norm(a[:1600]) > np.linalg.norm(b[:1600])*2
+    np.testing.assert_array_equal(a[16000:], b[16000:])
+    np.testing.assert_array_equal(a, sound(1., bow_build=0.))
+    np.testing.assert_array_equal(sound(0., legato=True), sound(1., legato=True))
+    assert "bow_build" not in Cello.arco().to_spec()
+    with pytest.raises(ValueError):
+        Cello(bow_build=1.)
+    with pytest.raises(ValueError):
+        Cello.arco(bow_build=np.nan)
 
 
 def play(amount, dur=1.0, legato=False):
