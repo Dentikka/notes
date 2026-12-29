@@ -1,9 +1,42 @@
 """Brightness calibration from paired single notes, independent of recording gain."""
 
+from collections.abc import Iterable
+from dataclasses import replace
+
 import numpy as np
 from scipy.optimize import least_squares
+from scipy.signal import resample_poly
 
+from notes.ears.grand_decay import GrandStrike
+from notes.engine import RenderContext, Voice
 from notes.engine.grand import COLOUR_KEYS, COLOUR_TOUCH
+from notes.engine.instruments.orchestral import Piano
+
+
+def voice_grand_colour(source: Piano, strikes: Iterable[GrandStrike]) -> Piano:
+    """Return a new piano calibrated to isolated notes, replacing any previous colour profile."""
+    if not isinstance(source, Piano) or source.register_model not in ("balanced", "grand"):
+        raise ValueError("expected grand or balanced piano")
+    piano = replace(source, colour_profile=())
+    ctx = RenderContext(48000, 100.)
+    keys, velocities, reference, rendered = [], [], [], []
+    for strike in strikes:
+        k, v, rate = strike.pitch, strike.velocity, strike.rate
+        if not isinstance(k, (int, np.integer)) or not 21 <= k < 75:
+            raise ValueError("expected MIDI key 21..74")
+        if isinstance(v, bool) or not isinstance(v, (int, float, np.floating)) or not 0 < v <= 1:
+            raise ValueError("expected velocity in (0,1]")
+        if not isinstance(rate, (int, np.integer)) or not 16000 <= rate <= 192000:
+            raise ValueError("invalid recording rate")
+        x = np.asarray(strike.audio, dtype=float)
+        if x.ndim not in (1, 2) or not x.size or (x.ndim == 2 and len(x) not in (1, 2)):
+            raise ValueError("expected mono or stereo recording")
+        reference.append(grand_bands(resample_poly(x, ctx.sr, int(rate), axis=-1), ctx.sr))
+        note = Voice(440*2**((int(k)-69)/12), int(k), 1.1, float(v), {})
+        rendered.append(grand_bands(piano.voice(note, ctx, np.random.default_rng(42)), ctx.sr))
+        keys.append(k)
+        velocities.append(v)
+    return replace(piano, colour_profile=fit_grand_colour(keys, velocities, reference, rendered))
 
 
 def grand_bands(audio, sr):

@@ -1,5 +1,7 @@
 """Copper Rain. A D minor study of touch in compound time."""
+import json
 import os
+from pathlib import Path
 
 from notes import Note, Piano, Song, Track, place
 
@@ -20,7 +22,7 @@ BARS = [
 ]
 
 
-def build(colour):
+def build(colour, profile=()):
     notes, pedal = [], []
     for bar, (bass, inner, power, line) in enumerate(BARS):
         start = 3*bar
@@ -39,11 +41,13 @@ def build(colour):
 
     piano = Piano.grand(register_model="balanced", damper_model="graded", stretch_tuning=1., unison_motion=1.,
                         key_return=.86, restrike=1., repetition_damping=1., touch_voicing=1., felt_colour=colour,
-                        fundamental_loss=(2.907323, -2.30848), stereo_width=.85, ring_method="blocks")
+                        fundamental_loss=(2.907323, -2.30848), stereo_width=.85, ring_method="blocks",
+                        colour_profile=profile)
     track = Track("grand", piano, sustain_pedal=pedal)
     return Song(track(place(notes, length=36)), title="Copper Rain", key="D minor", meter="6/8", bpm=81,
                 tempo=[(0, 81), (9, 75), (12, 87), (18, 93), (24, 83), (30, 71), (33, 55)],
                 seed=182, sample_rate=44100, loudness=-22.)
 
 
-song = build(float(os.getenv("NOTES_FELT_COLOUR", "1")))
+path = os.getenv("NOTES_COLOUR_PROFILE")
+song = build(float(os.getenv("NOTES_FELT_COLOUR", "1")), json.loads(Path(path).read_text()) if path else ())
