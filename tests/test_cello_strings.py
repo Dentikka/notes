@@ -5,6 +5,46 @@ from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.bow_phrase import bow_phrases
 
 
+def test_response_crosses_strings_at_one_pitch_in_db():
+    from notes.engine.cello_contact import response_path
+
+    tables = {"D": ((57., .65, -6., 4.),), "A": ((57., .65, 6.),)}
+    v = Voice(220., 57, 1., .65, {"bow_points": ((.4, 0., .65), (.6, 0., .65)),
+                                   "_cello_strings": ("D", "auto")})
+    t = np.linspace(0., 1., 501)
+    pitches = 57.+.1*np.sin(10*np.pi*t)
+    db = 20*np.log10(response_path(v, "neutral", tables, (), t, pitches, np.full_like(t, .65)))
+    np.testing.assert_allclose(db[[0, 250, 500]], [[-6., 4.], [0., 2.], [6., 0.]], atol=1e-10)
+    assert abs(np.diff(db[:, 0])).max() < .19
+    # A single-row table fades to zero four semitones outside the key.
+    # Pitch wander affects that fade, but must never reselect a string.
+    level = 6.*(1.-abs(pitches-57.)/4.)
+    np.testing.assert_allclose(db[:200, 0], -level[:200])
+    np.testing.assert_allclose(db[301:, 0], level[301:])
+
+
+def test_string_tables_replace_colour_and_survive_score_roundtrip():
+    rows = ((60, .65, -8., 7.),)
+    tables = {"D": rows, "A": ((60, .65, 4., -3.),)}
+    source = Cello.arco(string_responses=tables, cello_string="D")
+    assert build_instrument(source.to_spec()) == source
+    assert 'string_responses' not in Cello.arco().to_spec()
+    ctx = RenderContext(24000, 90)
+    def play(inst, **params):
+        return inst.voice(Voice(261.63, 60, .5, .65, params), ctx, np.random.default_rng(42))
+    np.testing.assert_array_equal(play(source), play(Cello.arco(bow_response=rows)))
+    np.testing.assert_array_equal(play(source, cello_string="G"), play(Cello.arco(cello_string="G")))
+    override = play(Cello.arco(cello_string="D"), bow_response=rows)
+    np.testing.assert_array_equal(play(source, bow_response=rows), override)
+    a = Note(60, .5)
+    score = Song(Track("part", source)(cat(a, a.param(cello_string="A"), a).slur("solo")),
+                 bpm=60, seed=71, sample_rate=16000, loudness=None).compile()
+    np.testing.assert_array_equal(render_score(score).audio, render_score(Score.from_json(score.to_json())).audio)
+    for bad in ({"E": rows}, {"D": ()}, [("A", rows)]*2, {"A": ((52., .6, 1.),)}):
+        with pytest.raises(ValueError):
+            Cello(string_responses=bad)
+
+
 def tone(name, key=60):
     inst = Cello.stopped(cello_string=name)
     voice = Voice(440.0 * 2 ** ((key - 69) / 12), key, 0.64, 0.65, {})

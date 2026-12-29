@@ -228,6 +228,8 @@ def fit_bow_response(instrument, notes, sr, *, count=12, min_rate=3., seed=784, 
     if type(pool_repeats) is not bool:
         raise ValueError("pool_repeats must be a boolean")
     source = replace(instrument, bow_response=(), partial_gain_points=())
+    if isinstance(source, Cello) and source.string_responses:
+        source = replace(source, string_responses=(), cello_string="neutral")
     rows = []
     for pitch, velocity, audio in notes:
         if steady:
