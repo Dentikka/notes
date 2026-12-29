@@ -136,6 +136,7 @@ class SingleCoilGuitar(Instrument):
     contact: float = 1.
     fret_damping: float = 0.
     flatwound_bloom: float = 0.
+    upper_balance: float = 0.
     sustain: float = 1.
     response: CoilResponse | Mapping[str, float] | None = None
     polarization: float = .19
@@ -240,6 +241,9 @@ class SingleCoilGuitar(Instrument):
         upper modes at a linked stop, independently of the pick attack.
         pull_off_level (0..1) varies the strength of a linked release
         with its destination fret, string and interval.
+        upper_balance (0..1) restores H2-H7 on high plain strings with
+        both pickups active. It fades in above E4 and preserves the
+        modal norm before amplification. Hard picks need less correction.
         For a specific linked hammer-on or pull-off, fret_level_db
         (-24..6 dB) sets the string RMS relative to the preceding note.
         This takes precedence over pull_off_level and relative velocity.
@@ -289,6 +293,9 @@ class SingleCoilGuitar(Instrument):
             raise ValueError('linked_stops needs a round or wide voice with damp_replucks')
         _control('wire_response', self.wire_response, 0., 1.)
         _control('flatwound_bloom', self.flatwound_bloom, 0., 1.)
+        _control('upper_balance', self.upper_balance, 0., 1.)
+        if self.upper_balance and (self.pick_model != 'dual' or self.bridge_only or self.neck_only):
+            raise ValueError('upper_balance requires dual_pick with both pickups')
         if self.flatwound_bloom and self.voicing != 'flatwound':
             raise ValueError('flatwound_bloom requires flatwound voicing')
         if not isinstance(self.pick_envelopes, (list, tuple)) or len(self.pick_envelopes) not in (0, 6):
@@ -464,6 +471,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('wire_response')
         if not self.flatwound_bloom:
             spec.pop('flatwound_bloom')
+        if not self.upper_balance:
+            spec.pop('upper_balance')
         if not self.bridge_attack:
             spec.pop('bridge_attack')
         if self.bridge_profile == 'standard':
@@ -698,6 +707,8 @@ class SingleCoilGuitar(Instrument):
         if incoming is not None and self.fret_excitation:
             gain = dual_pickup.fret_excitation(gain, i, h, v.pitch-incoming.previous_pitch,
                                                self.fret_excitation, 1./scale)
+        if self.upper_balance and i < 2 and v.pitch > 64:
+            gain = dual_pickup.upper_balance(gain, i, v.pitch, hardness, self.upper_balance)
         edge_time = np.exp(-17.*t)
         lift *= self.attack_colour*(.23 if legato else 1.)
         slow = slope/self.sustain

@@ -34,6 +34,32 @@ def test_pickup_balance_relative_levels_and_string_scope():
             replace(base, pickup_balance=bad)
 
 
+def test_plain_upper_balance():
+    from notes.engine.dual_pickup import upper_balance
+
+    gain = np.linspace(-1., 1., 56)
+    gain[3] = 0.
+    adjusted = upper_balance(gain, 0, 81, .45, 1.)
+    assert np.linalg.norm(adjusted) == pytest.approx(np.linalg.norm(gain))
+    assert adjusted[3] == 0.
+    assert adjusted[2]/adjusted[0] > gain[2]/gain[0]
+    np.testing.assert_array_equal(upper_balance(gain, 0, 81, 1., 1.), gain)
+    base = SingleCoilGuitar.dual_pick(amplified=False)
+    tuned = replace(base, upper_balance=1.)
+    assert 'upper_balance' not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    for bad in (True, np.nan, 1.1, -.1):
+        with pytest.raises(ValueError, match='upper_balance'):
+            replace(base, upper_balance=bad)
+    for opts in (dict(bridge_only=True), dict(neck_only=True)):
+        with pytest.raises(ValueError, match='upper_balance'):
+            replace(tuned, **opts)
+    for key, wire, same in [(64, 1, True), (71, 3, True), (72, 2, False), (81, 1, False)]:
+        v = Voice(440*2**((key-69)/12), key, .24, .8, dict(string=wire, pick_hardness=.45))
+        a, b = [m.voice(v, RenderContext(24000, 100.), np.random.default_rng(42)) for m in (base, tuned)]
+        assert np.isfinite(b).all() and np.array_equal(a, b) == same
+
+
 def test_sustained_electric_fret_loss_and_position_isolation():
     sr = 24000
     t = np.arange(round(2.2*sr))/sr
