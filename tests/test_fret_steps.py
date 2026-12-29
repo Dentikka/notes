@@ -3,7 +3,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from notes import Note, Song, SteelGuitar, Track, place
-from notes.ears.fret_steps import FretStep, fit_hammer_level, fret_steps
+from notes.ears.fret_steps import FretStep, fit_hammer_level, fit_hammer_response, fret_steps, hammer_bands
 from notes.engine import build_instrument, render_score
 
 
@@ -29,6 +29,42 @@ def test_pool_frets():
     assert not fret_steps(np.zeros(24000), 24000)
     with pytest.raises(ValueError):
         fret_steps(np.zeros(24000), 24000, step=0)
+
+
+def test_hammer_response_interpolation_and_limits():
+    t = np.arange(6000)/12000
+    step = FretStep(.1, 69, -1.)
+    a = np.sin(2*np.pi*440*t)
+    b = np.sin(2*np.pi*880*t)
+    ref = hammer_bands(a+b*.1, 12000, step)
+    syn = hammer_bands(a+b*.5, 12000, step)
+    table = fit_hammer_response([(1, step, ref, syn)])
+    assert [row[:3] for row in table] == [(1, 1, fret) for fret in (4, 5, 6)]
+    assert table[1][4] == -8.
+    for bad in [[], [(1, step, ref, syn[:1])], [(1, replace(step, interval=-1), ref, syn)]]:
+        with pytest.raises(ValueError):
+            fit_hammer_response(bad)
+    with pytest.raises(ValueError):
+        hammer_bands(a*0, 12000, step)
+    base = SteelGuitar.concert()
+    tuned = replace(base, hammer_response=table)
+    assert "hammer_response" not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    for bad in [table*2, [(1, 2, 1, 0., 0., 0., 0., 0.)], [(1, 1, 5, 0., np.nan, 0., 0., 0.)]]:
+        with pytest.raises(ValueError, match="hammer_response"):
+            replace(base, hammer_response=bad)
+
+    def play(instrument, start, wire=1, linked=True):
+        music = place([(0, Note(start, .2).param(string=wire)),
+                       (.2, Note(69, .3).param(string=wire, legato=linked))])
+        return render_score(Song(Track("part", instrument)(music), bpm=60, sample_rate=24000,
+                                 loudness=None).compile()).audio
+
+    for args in [(67,), (70,), (68, 2), (68, 1, False)]:
+        np.testing.assert_array_equal(play(base, *args), play(tuned, *args))
+    x, y = play(base, 68), play(tuned, 68)
+    np.testing.assert_array_equal(x[:, :4800], y[:, :4800])
+    assert not np.array_equal(x, y)
 
 
 def test_hammer_level_applies_only_to_ascending_links():

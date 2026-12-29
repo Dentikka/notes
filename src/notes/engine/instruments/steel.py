@@ -27,6 +27,15 @@ def _check(name, x, low, high):
     return float(x)
 
 
+def _balance_modes(gain, offsets):
+    """Apply relative readout changes without raising the group's total power."""
+    if offsets and any(offsets):
+        group = gain[:len(offsets)]
+        norm = np.linalg.norm(group)
+        group *= 10.**(np.array(offsets[:len(group)])/20.)
+        group *= norm/max(np.linalg.norm(group), 1.e-15)
+
+
 def _edge_controls(value, attack, body):
     pair = value if isinstance(value, (tuple, list)) else (value, value)
     if len(pair) != 2:
@@ -129,6 +138,7 @@ class SteelGuitar(Instrument):
     pull_off_damping: float = 0.
     legato_gap: float = .025
     hammer_on_db: float | None = None
+    hammer_response: tuple[tuple[float, ...], ...] = ()
 
     @classmethod
     def concert(cls, **overrides):
@@ -158,6 +168,8 @@ class SteelGuitar(Instrument):
         same-string legato may sustain across. A hand mute still wins.
         hammer_on_db is the typical relative level of a linked ascending
         stop at equal velocities. An explicit fret_level_db overrides it.
+        hammer_response rows contain string, ascending interval, destination
+        fret and H1–H5 offsets in dB. Only linked hammer-ons are affected.
         """
         return cls.responsive(**{'body_model': 'concert', **overrides})
 
@@ -175,6 +187,19 @@ class SteelGuitar(Instrument):
         _check('legato_gap', self.legato_gap, 0., .25)
         if self.legato_gap != .025 and not self.linked_stops:
             raise ValueError('legato_gap requires linked_stops')
+        if not isinstance(self.hammer_response, (tuple, list)):
+            raise ValueError('hammer_response must be a sequence')
+        hammer = {}
+        for row in self.hammer_response:
+            if not self.linked_stops or not isinstance(row, (tuple, list)) or len(row) != 8:
+                raise ValueError('hammer_response needs linked stops and rows with five gains')
+            wire, interval, fret, *levels = row
+            key = wire, interval, fret
+            if (any(type(x) is not int for x in key) or not 1 <= wire <= 6
+                    or not 1 <= interval <= fret <= 20 or key in hammer):
+                raise ValueError('hammer_response needs unique playable positions')
+            hammer[key] = (*key, *(_check('hammer_response', x, -12., 12.) for x in levels))
+        object.__setattr__(self, 'hammer_response', tuple(hammer.values()))
         if self.hammer_on_db is not None:
             _check('hammer_on_db', self.hammer_on_db, -24., 6.)
             if not self.linked_stops:
@@ -262,6 +287,8 @@ class SteelGuitar(Instrument):
             spec.pop('legato_gap')
         if self.hammer_on_db is None:
             spec.pop('hammer_on_db')
+        if not self.hammer_response:
+            spec.pop('hammer_response')
         if not self.strum_softness:
             spec.pop('strum_softness')
         if not self.stereo_width:
@@ -400,11 +427,11 @@ class SteelGuitar(Instrument):
         gain = np.copysign(10.**(db/20.), comb)
         if self.fret_balance:
             offsets = next((row[2:] for row in self.fret_balance if row[:2] == (string, position)), ())
-            if offsets and any(offsets):
-                group = gain[:len(offsets)]
-                norm = np.linalg.norm(group)
-                group *= 10.**(np.array(offsets[:len(group)])/20.)
-                group *= norm/max(np.linalg.norm(group), 1.e-15)
+            _balance_modes(gain, offsets)
+        if self.hammer_response and incoming is not None and legato:
+            key = string, v.pitch-incoming.previous_pitch, position
+            offsets = next((row[3:] for row in self.hammer_response if row[:3] == key), ())
+            _balance_modes(gain, offsets)
         coupled = any(self.body_coupling) and v.freq < 310.
         soften = self.peak_softening*np.clip((v.pitch-55.)/10., 0., 1.)
         if soften:
