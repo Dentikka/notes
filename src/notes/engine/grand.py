@@ -132,6 +132,22 @@ def touch_gain(key, velocity, h, amount):
     return 10. ** (-amount * soft * depth / 20.)
 
 
+def felt_colour_gain(key, velocity, h, hz, amount):
+    """Velocity-dependent upper-mode radiation, estimated on Salamander strikes.
+
+    In the wound register a gentle strike excites much less short-wave
+    motion. Around middle C the louder strikes need more of that motion.
+    Keep the fundamental and the short treble strings unchanged.
+    """
+    keys = (21., 30., 42., 49., 57., 63., 70., 75.)
+    gentle = np.interp(key, keys, (-17., -15., -9., -7., -6., -3., -2., 0.))
+    medium = np.interp(key, keys, (-6., -3., -2., 1., 2., 3., 1., 0.))
+    hard = np.interp(key, keys, (0., 0., 0., 3., 5., 5., 1., 0.))
+    db = np.interp(velocity, (.12, .36, .76), (gentle, medium, hard))
+    shelf = np.clip((hz-650.)/750., 0., 1.)
+    return 10.**(amount*db*shelf**2*(3.-2.*shelf)*(h > 1)/20.)
+
+
 def fundamental_loss(key, rates):
     """Additional dB/s at nominal sustain. Fade in above A3, blend near F#6."""
     middle, high = rates

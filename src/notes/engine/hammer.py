@@ -143,6 +143,7 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
                   balanced: bool = False,
                   unison_motion: float = 0.,
                   touch_voicing: float = 0.,
+                  felt_colour: float = 0.,
                   fundamental_db: float = 0.,
                   _damping: tuple[int, np.ndarray, np.ndarray] | None = None,
                   _strike=None,
@@ -210,6 +211,9 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
     if (isinstance(touch_voicing, bool) or not isinstance(touch_voicing, (int, float))
             or not 0 <= touch_voicing <= 1 or (touch_voicing and grand_key is None)):
         raise ValueError('touch_voicing needs a grand key and a finite value in [0,1]')
+    if (isinstance(felt_colour, bool) or not isinstance(felt_colour, (int, float))
+            or not 0 <= felt_colour <= 1 or (felt_colour and grand_key is None)):
+        raise ValueError('felt_colour needs a grand key and a finite value in [0,1]')
     if (isinstance(fundamental_db, bool) or not isinstance(fundamental_db, (int, float))
             or not -10 <= fundamental_db <= 10 or (fundamental_db and grand_key is None)):
         raise ValueError('fundamental_db needs a grand key and a finite value in [-10,10]')
@@ -280,6 +284,10 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
                                              balanced=balanced, touch_voicing=touch_voicing,
                                              fundamental_db=fundamental_db)
         bridge = bridge*scale
+        if felt_colour and grand_key < 75:
+            from notes.engine.grand import felt_colour_gain
+
+            bridge *= felt_colour_gain(grand_key, velocity, k, frequencies, felt_colour)
     contact_samples = min(n * factor, int(0.025 * rate))
     contact = np.zeros(contact_samples)
     contact_gains = None

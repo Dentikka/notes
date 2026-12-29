@@ -14,6 +14,26 @@ def wave(source, key=93, vel=.65, gate=.34, sr=44100, seed=121, **params):
     return source.voice(v, RenderContext(sr, 60.), np.random.default_rng(seed))
 
 
+def test_felt_colour_controls():
+    base = Piano.grand(register_model='balanced', ring_method='blocks')
+    assert 'felt_colour' not in base.to_spec()
+    tuned = replace(base, felt_colour=1.)
+    assert build_instrument(tuned.to_spec()) == tuned
+    for bad in (True, np.nan, -1., 1.1, '1'):
+        with pytest.raises(ValueError, match='felt_colour'):
+            replace(base, felt_colour=bad)
+    with pytest.raises(ValueError, match='felt_colour'):
+        Piano(felt_colour=.5)
+    np.testing.assert_array_equal(wave(base, 75), wave(tuned, 75))
+    for key, vel, sign in ((33, .18, -1), (60, .85, 1)):
+        def upper(g, pitch=key, power=vel):
+            x = wave(g, pitch, power, sr=24000)[:7200]
+            p = abs(np.fft.rfft(x*np.hanning(len(x))))**2
+            return p[450:1200].sum()/p.sum()
+
+        assert sign*(upper(tuned)-upper(base)) > 0
+
+
 def test_treble_board_controls():
     base = Piano.grand()
     assert 'treble_board' not in base.to_spec()
