@@ -96,6 +96,8 @@ class SingleCoilGuitar(Instrument):
     flatwound() sets up a bridge voice with a separate response for
     each string before clipping and a close-miked combo. Its DI level
     follows the calibration recordings and is lower than the base voice.
+    flatwound_bloom (0..1) restores upper partials during the first
+    half second of a picked flatwound chord, leaving the click alone.
     round_pick() models a broad middle pickup, a finite pluck aperture
     and register-dependent decay. It uses its own string stiffness for
     ringing notes. Muted notes can use the separate contact model.
@@ -132,6 +134,7 @@ class SingleCoilGuitar(Instrument):
     attack_colour: float = 1.
     contact: float = 1.
     fret_damping: float = 0.
+    flatwound_bloom: float = 0.
     sustain: float = 1.
     response: CoilResponse | Mapping[str, float] | None = None
     polarization: float = .19
@@ -284,6 +287,9 @@ class SingleCoilGuitar(Instrument):
                 self.voicing not in ('round','wide') or not self.damp_replucks)):
             raise ValueError('linked_stops needs a round or wide voice with damp_replucks')
         _control('wire_response', self.wire_response, 0., 1.)
+        _control('flatwound_bloom', self.flatwound_bloom, 0., 1.)
+        if self.flatwound_bloom and self.voicing != 'flatwound':
+            raise ValueError('flatwound_bloom requires flatwound voicing')
         if not isinstance(self.pick_envelopes, (list, tuple)) or len(self.pick_envelopes) not in (0, 6):
             raise ValueError('pick_envelopes requires six string tables')
         if self.pick_envelopes:
@@ -455,6 +461,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('bridge_only')
         if not self.wire_response:
             spec.pop('wire_response')
+        if not self.flatwound_bloom:
+            spec.pop('flatwound_bloom')
         if not self.bridge_attack:
             spec.pop('bridge_attack')
         if self.bridge_profile == 'standard':
@@ -707,6 +715,15 @@ class SingleCoilGuitar(Instrument):
                 local = np.maximum(np.asarray(losses[:nloss])/self.sustain, -.8*floor[:nloss])
                 held = np.clip(t-.2, 0., 2.6)
         onset = np.exp(-t/tau)
+        bloom = self.flatwound_bloom and not legato and incoming is None
+        if bloom:
+            # Effective upper-mode losses on Guitar-TECHS P1 major chords.
+            bloom_weight = np.clip((mode*v.freq-850.)/500., 0., 1.)
+            # High E and G already have a pronounced initial attack.
+            early = (0., 3., .5, 3., 2., 2.)[i]
+            crest = (3., 4., 3., 4., 3., 3.)[i]
+            bloom_db = np.interp(t, (0., .035, .12, .32, .5), (0., early, crest, 1.3, 0.))
+            bloom_db *= (np.log(10.)/20.)*self.flatwound_bloom
         flex = self.pick_model == 'flex'
         softness = self.pick_softness if not legato else 0.
         table = self.pick_envelopes[i] if self.pick_envelopes and not legato and incoming is None else ()
@@ -777,6 +794,11 @@ class SingleCoilGuitar(Instrument):
                     secondary = (theta[outgoing.offset]*detune + cross + sign) % (2*np.pi)
                     outgoing.electric_modes[k] = (saved, secondary, detune)
                 other = self.polarization*np.sin(theta*detune+cross)
+            if bloom and bloom_weight[k]:
+                factor = np.exp(bloom_weight[k]*bloom_db)
+                wave *= factor
+                if self.polarization:
+                    other *= factor
             if profile is None:
                 if self.polarization:
                     wave += other

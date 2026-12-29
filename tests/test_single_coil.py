@@ -15,6 +15,24 @@ def pluck(g, pitch=45, dur=.8, seed=13, vel=.75, sr=24000, **params):
     return g.voice(v, RenderContext(sr, 60), np.random.default_rng(seed))
 
 
+def test_flatwound_bloom():
+    g = SingleCoilGuitar.flatwound(amplified=False)
+    assert 'flatwound_bloom' not in g.to_spec()
+    tuned = replace(g, flatwound_bloom=1.)
+    assert build_instrument(tuned.to_spec()) == tuned
+    for bad in (-.1, 1.1, np.nan, True):
+        with pytest.raises(ValueError, match='flatwound_bloom'):
+            replace(g, flatwound_bloom=bad)
+    with pytest.raises(ValueError, match='flatwound_bloom'):
+        SingleCoilGuitar(flatwound_bloom=.5)
+    for i, pitch in enumerate(OPEN, 1):
+        a, b = [pluck(inst, pitch, string=i) for inst in (g, tuned)]
+        assert np.isfinite(b).all()
+        assert np.linalg.norm(np.diff(b[1200:4800])) > np.linalg.norm(np.diff(a[1200:4800]))
+        np.testing.assert_array_equal(a[15000:], b[15000:])
+    np.testing.assert_array_equal(pluck(g, legato=True), pluck(tuned, legato=True))
+
+
 @pytest.mark.parametrize('rate', [8000, 22050, 44100, 48000, 96000])
 @pytest.mark.parametrize('pickup', ['neck', 'bridge', 'middle'])
 def test_sweep(rate, pickup):

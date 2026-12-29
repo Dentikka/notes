@@ -49,7 +49,7 @@ def build(profiles):
                 wire = 1 if key >= 64 else 2
                 n = Note(key, .44 if last else .84, power*(1.04 if j == 0 else .88))
                 events.append((i*3+2+Q(j, 2), n.param(string=wire)))
-    lead = SingleCoilGuitar.flatwound(amplified=False)
+    lead = SingleCoilGuitar.flatwound(amplified=False, flatwound_bloom=float(os.getenv("NOTES_BLOOM", "0")))
     track = Track("electric", lead, fx=(Cabinet(model="combo", room=0.), Room(decay=1.05, mix=.09)))
     return Song(track(place(events, length=36)), title="Sundial Steps", key="D minor", bpm=78,
                 meter="3/4", tempo=tempo, sample_rate=44100, seed=916, loudness=-22.)
