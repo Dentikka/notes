@@ -22,22 +22,34 @@ class Stop:
     rms: float = 0.0
     previous_pitch: float = 0.0
     electric_modes: dict[int, tuple[float, float, float]] = field(default_factory=dict)
+    next_pitch: float | None = None
 
     def rise(self):
         return np.sin(np.linspace(0.0, np.pi / 2, self.length)) ** 2
 
-    def depart(self, sound, sr):
+    def depart(self, sound, sr, *, unloading=0.):
         start = self.offset
         self.rms = float(np.sqrt(np.mean(sound[max(0, start - round(0.04 * sr)) : start] ** 2)))
+        if unloading:
+            # The fingertip yields before it leaves the fret. Measure the
+            # incoming energy above before damping the end of the old note.
+            lead = min(round(.018*sr), start//2)
+            u = np.minimum(1., np.arange(lead+self.length)/max(1, lead))
+            sound[start-lead:start+self.length] *= 10.**(-1.6*unloading*u*u*(3.-2.*u)/20.)
         sound[start : start + self.length] *= 1.0 - self.rise()
 
-    def arrive(self, sound, sr, velocity, target=.92, *, level_db=None):
+    def arrive(self, sound, sr, velocity, target=.92, *, level_db=None, unloading=0.):
         # Keep the new attack close to the pressure present just before
         # the stop, but allow a left-hand accent or a soft pull-off.
         segment = sound[: round(0.04 * sr)]
         level = np.sqrt(np.mean(segment**2))
         relative = np.clip(velocity / self.previous_velocity, 0.4, 1.8)
         gain = np.clip(target * self.rms * relative / max(level, 1.0e-12), 0.44, 1.75)
+        if unloading:
+            # The old gain floor can restore energy a decayed string has
+            # already lost. Relax it only on an explicit descending link.
+            released = min(gain, .68*self.rms*relative/max(level, 1.e-12))
+            gain += unloading*(released-gain)
         if level_db is not None:
             # A measured arrival replaces both the generic target and the
             # relative touch. Limit boost on a nearly silent destination.
@@ -79,5 +91,5 @@ def links(events, tempo, ctx, cuts, *, electric=False):
         width = min(ctx.samples(0.009), room // 3, delta // 3)
         if gap > 0.025 + 1.0e-12 or width < ctx.samples(0.002):
             continue
-        incoming[i] = outgoing[j] = Stop(delta, width, old.vel)
+        incoming[i] = outgoing[j] = Stop(delta, width, old.vel, previous_pitch=old.pitch, next_pitch=e.pitch)
     return incoming, outgoing
