@@ -153,8 +153,18 @@ def rapid_response(interval, gap, pitch, velocity):
     return float(soft * register * (rise - loss))
 
 
+def forte_response(interval, gap, pitch, velocity):
+    """Speed loss during the transition to shallow, rapid key returns."""
+    force = np.interp(velocity*127., (80., 93.), (0., 1.))
+    span = np.interp(pitch, (29., 37., 74., 88.), (0., 1., 1., 0.))
+    # Full release and very short partial returns lie outside the measured dip.
+    release = np.interp(gap, (.035, .065, .095, .14), (0., 1., 1., 0.))
+    speed = np.interp(interval, (.10, .145, .175, .22, .30), (0., .19, .21, .055, 0.))
+    return float(force * span * release * speed)
+
+
 def strikes(events, tempo, sr, amount, preparation=0.0, reset=0.0, repeat_touch=0.0, rapid_touch=0.0,
-            escapement=0.0, sustain_pedal=()):
+            escapement=0.0, sustain_pedal=(), *, forte_reset=0.):
     """Allocate O(notes * modes) state. Never mix keys, tracks or concurrent takes."""
     amount = strength(amount)
     preparation = strength(preparation, "repetition_damping")
@@ -162,15 +172,16 @@ def strikes(events, tempo, sr, amount, preparation=0.0, reset=0.0, repeat_touch=
     repeat_touch = strength(repeat_touch, "repeat_touch")
     rapid_touch = strength(rapid_touch, "rapid_touch")
     escapement = strength(escapement, "escapement")
-    pedal_times = [at for at, depth in sustain_pedal] if escapement else []
-    if not amount and not preparation and not reset and not repeat_touch and not rapid_touch:
+    forte_reset = strength(forte_reset, "forte_reset")
+    pedal_times = [at for at, depth in sustain_pedal] if escapement or forte_reset else []
+    if not amount and not preparation and not reset and not repeat_touch and not rapid_touch and not forte_reset:
         return {}
     by_key = defaultdict(list)
     for i, e in enumerate(events):
         if e.vel:
             by_key[e.pitch].append((i, round(tempo.seconds(e.time) * sr)))
     neighbors = {}
-    if repeat_touch or rapid_touch:
+    if repeat_touch or rapid_touch or forte_reset:
         neighbors = {key: [t for _, t in items] for key, items in by_key.items()}
     plan = {}
     for items in by_key.values():
@@ -198,7 +209,7 @@ def strikes(events, tempo, sr, amount, preparation=0.0, reset=0.0, repeat_touch=
             travel = 1.
             next_recovery = 0.
             next_idle = 0.
-            if (reset or repeat_touch or rapid_touch) and j and times[j] > times[j - 1]:
+            if (reset or repeat_touch or rapid_touch or forte_reset) and j and times[j] > times[j - 1]:
                 previous = events[items[j - 1][0]]
                 gap = (times[j] - round(tempo.seconds(previous.end) * sr)) / sr
                 # The isolated repeated-key measurements cover separated
@@ -212,7 +223,7 @@ def strikes(events, tempo, sr, amount, preparation=0.0, reset=0.0, repeat_touch=
                     speed = np.interp(interval, (.21, .30), (1., 0.))
                     span = np.interp(events[i].pitch, (30., 45., 82., 89.), (0., 1., 1., 0.))
                     travel = hammer_travel(gap, events[i].vel, reset * span * speed)
-                if rapid_touch and j >= 2 and gap > 0. and interval < .36:
+                if (rapid_touch or forte_reset) and j >= 2 and gap > 0. and interval < .36:
                     earlier = events[items[j-2][0]]
                     prior = (times[j-1] - times[j-2]) / sr
                     separated = round(tempo.seconds(earlier.end) * sr) < times[j-1]
@@ -220,6 +231,12 @@ def strikes(events, tempo, sr, amount, preparation=0.0, reset=0.0, repeat_touch=
                             and not _alternating(neighbors, events[i].pitch, times[j-1], times[j])
                             and not _alternating(neighbors, events[i].pitch, times[j-2], times[j-1])):
                         weight = np.interp(prior, (.36, .45), (1., 0.))
+                        if forte_reset:
+                            pos = bisect_right(pedal_times, previous.end)
+                            dry = 1. - sustain_pedal[pos-1][1] if pos else 1.
+                            force = min(earlier.vel, previous.vel, events[i].vel)
+                            loss = forte_response(interval, gap, events[i].pitch, force)
+                            travel *= 1. - forte_reset * dry * weight * loss
                         touch = max(earlier.vel, previous.vel, events[i].vel)
                         change = weight * rapid_response(interval, gap, events[i].pitch, touch)
                         if change < 0.:
