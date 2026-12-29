@@ -254,6 +254,7 @@ class Piano(Instrument):
     resonance_diffusion: float = 0.
     resonance_only: bool = False
     touch_voicing: float = 0.
+    felt_colour: float = field(default=0., kw_only=True)
     fundamental_loss: tuple[float, float] = (0., 0.)
     treble_board: float = 0.
     stereo_width: float = 0.
@@ -284,6 +285,8 @@ class Piano(Instrument):
         touch_voicing (0..1) softens the third and fourth partials
         on gentle strikes between MIDI 50 and 83. Velocity .76 and up
         keeps the full response. This changes radiation only.
+        felt_colour (0..1) varies upper-mode brightness with velocity
+        below MIDI 75. It does not change hammer contact or decay rates.
         ring_balance adjusts the whole string sound in dB/s at MIDI
         24, 36, ..., 108. It leaves the first 160 ms and key noise alone
         and stops accumulating after one second of correction.
@@ -328,6 +331,8 @@ class Piano(Instrument):
             spec.pop('unison_motion')
         if not self.touch_voicing:
             spec.pop('touch_voicing')
+        if not self.felt_colour:
+            spec.pop('felt_colour')
         if not any(self.fundamental_loss):
             spec.pop('fundamental_loss')
         if not self.ring_balance:
@@ -366,6 +371,10 @@ class Piano(Instrument):
                 or not 0 <= self.touch_voicing <= 1
                 or (self.touch_voicing and self.register_model not in ('grand', 'balanced'))):
             raise ValueError('touch_voicing requires grand or balanced and a value in [0,1]')
+        if (isinstance(self.felt_colour, bool) or not isinstance(self.felt_colour, (int, float))
+                or not 0 <= self.felt_colour <= 1
+                or (self.felt_colour and self.register_model not in ('grand', 'balanced'))):
+            raise ValueError('felt_colour requires grand or balanced and a value in [0,1]')
         rates = self.fundamental_loss
         if (not isinstance(rates, (tuple, list)) or len(rates) != 2 or
                 any(isinstance(x, bool) or not isinstance(x, (int, float)) or not -10 <= x <= 10 for x in rates)):
@@ -663,6 +672,7 @@ class Piano(Instrument):
                 readout_options['grand_key'] = v.pitch
                 readout_options['unison_motion'] = self.unison_motion
                 readout_options['touch_voicing'] = self.touch_voicing
+                readout_options['felt_colour'] = self.felt_colour
                 if any(self.fundamental_loss):
                     from notes.engine.grand import fundamental_loss
 
