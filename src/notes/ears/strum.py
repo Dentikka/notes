@@ -7,6 +7,7 @@ import numpy as np
 from scipy.signal import butter, resample_poly, sosfilt
 
 from notes import Song, SteelGuitar, Track, strum
+from notes.ears.strum_direction import StrumDirection
 from notes.engine import RenderContext, Voice
 from notes.guitar_stroke import STROKES
 
@@ -78,12 +79,20 @@ class StrumFit:
     accent_db: float
     error_db: float
     baseline_db: float
+    direction: str = "down"
+    stroke: str = "brush"
+    velocity: float = .63
 
     def spread(self, bpm):
         """Convert the physical duration to beats at the intended tempo."""
         if not np.isfinite(bpm) or bpm <= 0:
             raise ValueError("expected positive tempo")
         return Fraction(str(self.spread_ms))*Fraction(str(bpm))/60000
+
+    def options(self, bpm):
+        """Return the complete strum settings for replay at a local tempo."""
+        return dict(spread=self.spread(bpm), accent_db=self.accent_db, direction=self.direction,
+                    stroke=self.stroke, vel=self.velocity)
 
 
 def _profile(x):
@@ -160,15 +169,22 @@ def _candidate_error(audio, sr, frets, direction, stroke, vel, guitar, seed):
     return error, initial, abs(int(wires[-1]-wires[0]))
 
 
-def fit_strum(audio, sr, frets, *, direction="down", stroke="brush", vel=.63, guitar=None, seed=219):
+def fit_strum(audio, sr, frets, *, direction="down", stroke="brush", vel=.63, guitar=None, seed=219,
+              min_margin=0.):
     """Match one stroke to a known fingering using synthetic candidates.
 
     Supply clean mono audio with less than 100 ms of leading silence.
     Trim before the next stroke. A sustained take also constrains decay
     up to 1.48 seconds after the attack.
-    Pass the result's spread(bpm) and accent_db to strum with the same
-    shape, direction, velocity and stroke. Only scalar controls are returned.
+    Pass a fitted StrumDirection as direction for automatic inference.
+    Use result.options(bpm) with the same shape. Only scalar controls are returned.
     """
+    if isinstance(direction, StrumDirection):
+        direction = direction.predict(audio, sr, min_margin=min_margin)
+        if direction is None:
+            raise ValueError("ambiguous strum direction")
+    elif min_margin:
+        raise ValueError("min_margin requires a direction model")
     error, initial, _ = _candidate_error(audio, sr, frets, direction, stroke, vel, guitar, seed)
     baseline = error(initial, 0.)
     best = (baseline, initial, 0.)
@@ -177,7 +193,7 @@ def fit_strum(audio, sr, frets, *, direction="down", stroke="brush", vel=.63, gu
             cost = error(width, accent)
             if cost < best[0]:
                 best = (cost, width, accent)
-    return StrumFit(float(best[1]), best[2], best[0], baseline)
+    return StrumFit(float(best[1]), best[2], best[0], baseline, direction, stroke, vel)
 
 
 @dataclass(frozen=True)
