@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from notes import Song, SteelGuitar, Track, strum
-from notes.ears.strum import fit_strum
+from notes.ears.strum import fit_strum, fit_strum_clock
 from notes.engine import RenderContext, Voice, render_score
 from notes.engine.steel_sweep import response
 from notes.ir import Score
@@ -27,6 +27,29 @@ def test_default_strum_preserves_timing_and_params():
     assert a.to_json() == b.to_json()
     assert [e.time * 64 for e in line(a)] == [0, 1, 3, 4]
     assert all(dict(e.params) == dict(string=s) for e, s in zip(line(a), (5, 4, 2, 1), strict=True))
+
+
+@pytest.mark.parametrize("direction", ["up", "down"])
+def test_contact_clock_recovers_skipped_gaps_and_local_tempo(direction):
+    rows = line(chord(stroke="brush", direction=direction, spread=Fraction(11, 40), sweep_curve=-.3))
+    contacts = [(e.param("string"), 1.+float(e.time)*60/110) for e in rows]
+    clock = fit_strum_clock([contacts, contacts, [(w, t*2) for w, t in contacts]])
+    assert clock.direction == direction and clock.curve == -.3
+    assert clock.gap_ms == 37.5
+    events = line(chord(stroke="brush", **clock.options(SHAPE, 110)))
+    assert [r.time for r in rows] == [r.time for r in events]
+    assert clock.options(SHAPE, 55)["spread"] == Fraction(11, 80)
+
+
+def test_contact_clock_rejects_reversals_and_invalid_durations():
+    up = [(1, 0.), (2, .04), (3, .1)]
+    for bad in ([], [up[:2]], [up, [(3, 0.), (2, .04), (1, .1)]],
+                [[(2, 0.), (1, .1), (3, .2)]], [[(1, 0.), (2, .1), (3, .1)]],
+                [[(1, 0.), (2, .1), (3, np.nan)]]):
+        with pytest.raises(ValueError):
+            fit_strum_clock(bad)
+    with pytest.raises(ValueError, match="sweep_curve"):
+        chord(sweep_curve=1.1)
 
 
 @pytest.mark.parametrize("direction", ["up", "down"])
