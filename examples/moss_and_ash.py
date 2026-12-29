@@ -45,7 +45,7 @@ def line(rows, low):
     return place(out, length=48)
 
 
-def build(wander, colour=0., fluctuation=0.):
+def build(wander, colour=0., fluctuation=0., drift=0., swell=0.):
     room = Room(decay=1.27, size=0.56, damp=0.56, mix=0.11)
     profile = ((0.0, 0.04, 0.92), (0.21, 0.91, 0.98), (0.6, 1.13, 1.02), (0.88, 0.90, 1.0), (1.0, 0.51, 0.94))
     c = Cello.arco(
@@ -53,6 +53,8 @@ def build(wander, colour=0., fluctuation=0.):
         vibrato_rate=5.1,
         vibrato_colour=colour,
         bow_fluctuation=fluctuation,
+        finger_drift=drift,
+        bow_swell=swell,
         vibrato_profile=profile,
         vibrato_wander=wander,
         cello_string="auto",
@@ -69,6 +71,8 @@ def build(wander, colour=0., fluctuation=0.):
         vibrato_rate=5.47,
         vibrato_colour=colour,
         bow_fluctuation=fluctuation,
+        finger_drift=drift,
+        bow_swell=swell,
         vibrato_profile=profile,
         vibrato_wander=wander,
         release=0.4,
@@ -89,4 +93,5 @@ def build(wander, colour=0., fluctuation=0.):
 
 
 song = build(float(os.getenv("NOTES_MOSS", "1")), float(os.getenv("NOTES_MOSS_COLOUR", "0")),
-             float(os.getenv("NOTES_MOSS_FLUCTUATION", "0")))
+             float(os.getenv("NOTES_MOSS_FLUCTUATION", "0")), float(os.getenv("NOTES_MOSS_DRIFT", "0")),
+             float(os.getenv("NOTES_MOSS_SWELL", "0")))

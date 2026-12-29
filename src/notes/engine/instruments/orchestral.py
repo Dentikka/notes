@@ -19,6 +19,7 @@ from notes.engine.bow_phrase import (
     colour_control,
     response_gains,
     shift_envelope,
+    slow_excursion,
     soften_changes,
     vibrato_colour,
     vibrato_profile,
@@ -793,6 +794,8 @@ class BowedString(Instrument):
     relative friction noise by that many dB per dB of increase. Both sensitivities
     accept per-note values in 0..1. Set both to zero for gain alone. Neither
     changes the sound without a dynamics curve.
+    finger_drift (0..1) moves the vibrato centre slowly with finger depth.
+    bow_swell (0..1) adds separate slow level changes along the stroke.
     vibrato_wander (0..1, also per note) varies cycle length smoothly
     around the requested rate without changing the depth envelope.
     shift_vibrato (0..1) eases vibrato depth around finger changes in
@@ -841,6 +844,8 @@ class BowedString(Instrument):
     partial_gain_points: tuple[tuple[float, ...], ...] = ()
 
     bow_fluctuation: float = field(default=0., kw_only=True)
+    finger_drift: float = field(default=0., kw_only=True)
+    bow_swell: float = field(default=0., kw_only=True)
     shift_vibrato: float = field(default=0., kw_only=True)
     open_vibrato: float = field(default=1., kw_only=True)
     open_tuning: tuple[float, ...] = field(default=(), kw_only=True)
@@ -850,6 +855,8 @@ class BowedString(Instrument):
         object.__setattr__(self, 'partial_gain_points', _partial_gain_points(self.partial_gain_points))
         self._validate_noise_seed(self.bow_noise_seed)
         object.__setattr__(self, 'bow_fluctuation', bow_sensitivity('bow_fluctuation', self.bow_fluctuation))
+        for key in ('finger_drift', 'bow_swell'):
+            object.__setattr__(self, key, bow_sensitivity(key, getattr(self, key)))
         object.__setattr__(self, 'shift_vibrato', bow_sensitivity('shift_vibrato', self.shift_vibrato))
         object.__setattr__(self, 'open_vibrato', bow_sensitivity('open_vibrato', self.open_vibrato))
         if (not isinstance(self.open_tuning, (tuple, list)) or len(self.open_tuning) not in (0, 4)
@@ -880,6 +887,9 @@ class BowedString(Instrument):
             spec.pop('vibrato_wander')
         if not self.bow_fluctuation:
             spec.pop('bow_fluctuation')
+        for key in ('finger_drift', 'bow_swell'):
+            if not getattr(self, key):
+                spec.pop(key)
         if not self.shift_vibrato:
             spec.pop('shift_vibrato')
         if self.open_vibrato == 1.:
@@ -951,18 +961,23 @@ class BowedString(Instrument):
         profile = (vibrato_profile(v.params['vibrato_profile']) if 'vibrato_profile' in v.params
                    else self.vibrato_profile)
         wander = bow_sensitivity('vibrato_wander', v.params.get('vibrato_wander', self.vibrato_wander))
+        drift = bow_sensitivity('finger_drift', v.params.get('finger_drift', self.finger_drift))
+        swell = bow_sensitivity('bow_swell', v.params.get('bow_swell', self.bow_swell))
+        if swell:
+            swell_db = .8*swell*slow_excursion(t, rng, 'bow-swell')
         shift = bow_sensitivity('shift_vibrato', v.params.get('shift_vibrato', self.shift_vibrato))
         ease = shift and 'bow_points' in v.params
         open_depth = bow_sensitivity('open_vibrato', v.params.get('open_vibrato', self.open_vibrato))
         colour = colour_control(v.params.get('vibrato_colour', self.vibrato_colour))
         colour_count = len(colour) if isinstance(colour, tuple) else 27
         motion = None
-        if profile or wander:
+        if profile or wander or drift:
             depth = float(params.pop('vibrato'))
         curve = pitch_curve(params, n, ctx.sr, rng=rng)
-        if profile or wander:
+        if profile or wander or drift:
             motion = bowed_vibrato(profile, t, v.dur, depth, float(params['vibrato_rate']),
-                                    float(params.get('vibrato_delay', 0. if profile else .2)), wander=wander, rng=rng)
+                                    float(params.get('vibrato_delay', 0. if profile else .2)),
+                                    wander=wander, drift=drift, rng=rng)
             curve = motion if curve is None else curve+motion
         elif colour or ease or open_depth != 1.:
             motion = pitch_curve({key: params[key] for key in ('vibrato', 'vibrato_rate', 'vibrato_delay')
@@ -1188,6 +1203,8 @@ class BowedString(Instrument):
         else:
             y *= 1 + (1.-texture)*0.025*np.sin(2*np.pi*1.4*t+modulation_phase)
             y *= np.interp(t, stroke.time, stroke.level)
+        if swell:
+            y *= 10.**(swell_db/20.)
         if bridge is None:
             env = adsr(ctx.samples(v.dur), n, ctx.sr, attack, 0.3, 0.88, release)
             if onset:

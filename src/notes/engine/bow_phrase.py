@@ -60,7 +60,19 @@ def finger_phase(phase, amount, rng):
     return phase + amount * change
 
 
-def bowed_vibrato(points, t, duration, depth, rate, delay, *, wander=0., rng=None):
+def slow_excursion(t, rng, name):
+    """Bounded, zero-centred motion on a fixed clock independent of note length."""
+    if not len(t):
+        return np.zeros_like(t)
+    source = np.random.default_rng(stable_seed(name, rng.bit_generator.state))
+    clock = np.arange(int(np.ceil(t[-1]*100))+2)/100.
+    rates = source.uniform(.85, 2.25, 5)
+    offsets = source.uniform(-np.pi, np.pi, 5)
+    values = np.sin(2*np.pi*clock[:, None]*rates + offsets).sum(axis=1)*np.sqrt(.4)
+    return np.interp(t, clock, np.clip(values, -2.4, 2.4))*np.minimum(t/.22, 1.)
+
+
+def bowed_vibrato(points, t, duration, depth, rate, delay, *, wander=0., drift=0., rng=None):
     """Integrate instantaneous rate, holding endpoint controls into release."""
     if (not np.isfinite((depth, rate, delay)).all() or depth < 0 or rate <= 0 or delay < 0):
         raise ValueError('invalid profiled vibrato depth, rate or delay')
@@ -79,7 +91,12 @@ def bowed_vibrato(points, t, duration, depth, rate, delay, *, wander=0., rng=Non
         phase = 2.*np.pi*rate*np.maximum(t-delay, 0.)
     if wander:
         phase = finger_phase(phase, wander, rng)
-    return amp*np.sin(phase)
+    motion = amp*np.sin(phase)
+    if drift:
+        # Follow finger depth, including delayed entry. Cap extreme profiles.
+        amount = np.minimum(.2*amp, .035)*drift
+        motion += amount*slow_excursion(np.maximum(t-delay, 0.), rng, 'finger-centre')
+    return motion
 
 
 def shift_envelope(t, points, amount, strings=None, depths=None):
