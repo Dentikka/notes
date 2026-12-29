@@ -1,7 +1,9 @@
 """Playable rock guitar strips. The complete performance is baked into the IR."""
 from dataclasses import dataclass, replace
+from random import Random
 
 from notes.engine import Cabinet, Delay, Fader, Filter, Room, SingleCoilGuitar, TwoStageDrive
+from notes.engine.dsp import stable_seed
 from notes.engine.instruments.strings import _STANDARD_TUNING
 from notes.lang.guitar import guitar_legato
 from notes.lang.song import Track
@@ -32,7 +34,37 @@ def _rhythm(events, right):
         previous = note
 
 
-def _lead(events, tempo, ballad, reset):
+def finger_vibrato(duration, *, wire=1, seed=0, slow=False, strength=1.):
+    """Plan successive upward pushes for a held note, releasing before its end.
+
+    The timing and depth ranges are based on EG-IPT single notes on the
+    three plain strings. Short notes use one shallow gesture or none.
+    """
+    if (type(duration) not in (int, float) or not 0 < duration <= 20 or type(wire) is not int
+            or not 1 <= wire <= 6 or type(slow) is not bool or type(strength) not in (int, float)
+            or not 0 <= strength <= 2):
+        raise ValueError("invalid finger vibrato controls")
+    if not strength or duration < (.8 if slow else .35):
+        return ()
+    rng = Random(seed)
+    span = min(1., duration/1.1)
+    start = min(.46 if slow else .30, duration*.36)*rng.uniform(.90, 1.10)
+    period = (.94 if slow else .207)*rng.uniform(.93, 1.07)
+    depth = (.74 if slow else (.53, .56, .65)[min(wire, 3)-1])*strength*span
+    pulses = []
+    while start < duration:
+        width = min(duration-start, period*rng.uniform(.85, 1.))
+        if width < .56*period:
+            break
+        crest = start+width*rng.uniform(.40, .58)
+        amount = depth*rng.uniform(.79, 1.19)*min(1., width/(.85*period))
+        pulses.append((start, crest, start+width, amount))
+        start += width+period*rng.uniform(.01, .10)
+        period = max(.7 if slow else .16, min(1.1 if slow else .25, period*rng.uniform(.9, 1.07)))
+    return tuple(pulses)
+
+
+def _lead(events, tempo, ballad, reset, finger):
     line = guitar_legato(events, tempo, gap=.28 if ballad else .15, reach=5, group_size=4)
     for i, note in enumerate(line):
         params = dict(note.params)
@@ -52,6 +84,13 @@ def _lead(events, tempo, ballad, reset):
                      min(.20, .24*duration))
         if not ballad and duration > .65:
             touch["expression_points"] = ((0., 1.), (.16, 1.), (.58*duration, .79), (duration, .46))
+        if finger and (reset or "vibrato" not in params) and "vibrato_pulses" not in params:
+            seed = stable_seed(note.track, str(note.time), note.pitch)
+            pulses = finger_vibrato(min(duration, 20.), wire=params["string"], seed=seed, strength=finger)
+            if pulses:
+                params["vibrato_pulses"] = pulses
+            else:
+                touch["vibrato"] = 0.
         for key, value in touch.items():
             if reset or key not in params:
                 params[key] = value
@@ -62,14 +101,15 @@ def _lead(events, tempo, ballad, reset):
 class _RockTrack(Track):
     role: str
     ballad: bool
+    finger: float
 
     def phrase(self, events, tempo, *, reset=False):
         if self.role in ("left", "right"):
             return tuple(_rhythm(events, self.role == "right"))
-        return tuple(_lead(events, tempo, self.ballad, reset))
+        return tuple(_lead(events, tempo, self.ballad, reset, self.finger))
 
 
-def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0.):
+def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., finger=0.):
     """Make a lead, harmony, left or right guitar track for Song.
 
     The rock style lets long notes decay. The ballad style sustains them.
@@ -77,12 +117,16 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0.):
     tracks expect one voice. Mark accents with pick_again=True and rests
     with hold=False on the preceding note. Rhythm tracks accept ascending
     power chords and palm_mute. Give double tracks distinct names.
+    finger (0..2) enables individual vibrato pushes on longer lead
+    notes. Explicit vibrato on a note takes precedence.
     """
     if not isinstance(role, str) or role not in _ROLES or style not in ("rock", "ballad"):
         raise ValueError("expected lead/harmony/left/right and rock/ballad")
     if isinstance(output_db, bool) or not isinstance(output_db, (int, float)) or not -120 <= output_db <= 24:
         raise ValueError("output_db must be in [-120,24]")
     lead = role in ("lead", "harmony")
+    if type(finger) not in (float, int) or not 0 <= finger <= 2 or (finger and not lead):
+        raise ValueError("finger requires a melodic role and strength in [0,2]")
     ballad, right = style == "ballad", role == "right"
     gain, default_pan = _ROLES[role]
     guitar = SingleCoilGuitar.dual_pick(
@@ -106,10 +150,11 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0.):
               Filter(kind="peak", cutoff=2230., gain_db=-5., q=.86), Room(decay=.72, mix=.067))
     if output_db:
         fx += (Fader(points=((0, output_db),)),)
-    return _RockTrack(name, guitar, fx, gain, default_pan if pan is None else pan, role=role, ballad=ballad)
+    return _RockTrack(name, guitar, fx, gain, default_pan if pan is None else pan,
+                      role=role, ballad=ballad, finger=finger)
 
 
-def revoice_rock_guitars(score, roles, *, style="rock", reset_touch=False):
+def revoice_rock_guitars(score, roles, *, style="rock", reset_touch=False, finger=0.):
     """Replace named guitar strips and plan their notes, preserving the original pans.
 
     Use reset_touch=True to replace older vibrato and expression settings.
@@ -125,7 +170,9 @@ def revoice_rock_guitars(score, roles, *, style="rock", reset_touch=False):
             continue
         if track.instrument["type"] not in ("electric_guitar", "single_coil_guitar"):
             raise ValueError("expected an electric guitar track")
-        strip = rock_guitar(track.name, roles[track.name], style=style, pan=track.pan)
+        role = roles[track.name]
+        strip = rock_guitar(track.name, role, style=style, pan=track.pan,
+                            finger=finger if role in ("lead", "harmony") else 0.)
         tracks.append(strip.spec())
         events = strip.phrase_events(events, score.tempo_map(), reset=reset_touch)
     return replace(score, tracks=tuple(tracks), events=events)

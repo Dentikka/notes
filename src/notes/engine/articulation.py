@@ -7,6 +7,8 @@ notation ``~`` and ``^n``):
     bend     semitones the bend reaches         bend_start s (0.0)      bend_time s (0.15)
     slide    semitones away the note glides in from at its onset        slide_time s (0.08)
     pitch_points  [(seconds from onset, semitone offset), ...], linearly interpolated
+    vibrato_pulses  [(start, crest, end, depth), ...], times in seconds and
+                    upward excursion in semitones, replacing periodic vibrato
 
 `vibrato_shape` chooses how the pitch moves: 'sine' swings evenly around the note (voice,
 violin, synth); 'push' only ever raises it, the way a guitarist's finger pushes the string
@@ -152,6 +154,27 @@ def _vibrato_phase(rate: float, t: np.ndarray, sr: int, rng: np.random.Generator
     return 2.0 * np.pi * np.cumsum(inst) / sr
 
 
+def _finger_pulses(rows, time):
+    """Successive lateral string pushes with zero slope at each reversal."""
+    if not isinstance(rows, (tuple, list)) or not 1 <= len(rows) <= 256:
+        raise ValueError("vibrato_pulses needs 1..256 gestures")
+    curve = np.zeros_like(time)
+    last = 0.
+    for row in rows:
+        if (not isinstance(row, (tuple, list)) or len(row) != 4
+                or any(isinstance(v, (bool, np.bool_)) or not isinstance(v, (float, int, np.floating, np.integer))
+                       or not np.isfinite(v) for v in row)):
+            raise ValueError("vibrato_pulses expects start, crest, end and semitones")
+        start, crest, end, depth = row
+        if not (last <= start < crest < end and 0 <= depth <= 3.):
+            raise ValueError("vibrato_pulses needs ordered, non-overlapping gestures and depth in [0,3]")
+        i, j = np.searchsorted(time, (start, end))
+        t = time[i:j]
+        curve[i:j] = depth*_smoothstep(np.minimum((t-start)/(crest-start), (end-t)/(end-crest)))
+        last = end
+    return curve
+
+
 def pitch_curve(
     params: Mapping[str, Any],
     n: int,
@@ -165,7 +188,8 @@ def pitch_curve(
     bend = float(params.get("bend", 0.0))
     slide = float(params.get("slide", 0.0))
     points = params.get("pitch_points")
-    if not (vibrato or bend or slide) and points is None:
+    pulses = params.get("vibrato_pulses")
+    if not (vibrato or bend or slide) and points is None and pulses is None:
         return None
     t = np.arange(n) / sr
     curve = np.zeros(n)
@@ -180,7 +204,12 @@ def pitch_curve(
     if bend:
         start, time = float(params.get("bend_start", 0.0)), max(float(params.get("bend_time", 0.15)), 1e-3)
         curve += bend * _smoothstep((t - start) / time)
-    if vibrato:
+    if pulses is not None:
+        curve += _finger_pulses(pulses, t)
+        if vibrato and vibrato_shape == "push" and rng is not None:
+            # Replacing the default motion must not change the pick noise.
+            rng.uniform(-np.pi, np.pi, 2)
+    elif vibrato:
         delay, rate = float(params.get("vibrato_delay", 0.2)), float(params.get("vibrato_rate", 5.5))
         fade = np.clip((t - delay) / _VIBRATO_FADE_S, 0.0, 1.0)
         if vibrato_shape == "push":

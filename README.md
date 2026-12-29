@@ -33,6 +33,13 @@ Mark a new pick with `.param(pick_again=True)` or preserve a written rest
 with `.param(hold=False)` on its preceding note. The default lead can
 bridge gaps up to 150 ms (280 ms for ballads).
 
+Use `rock_guitar("lead", finger=.8)` to vary vibrato speed and depth
+from one push to the next. To match a particular held note, pass
+`notes.ears.fit_finger_pulses(audio, sr, pitch)` a mono recording trimmed
+to the attack. When the result is nonempty, use
+`note.param(vibrato_pulses=result)`. Each row contains start, crest and
+end in seconds, followed by peak upward excursion in semitones.
+
 For an existing electric guitar score, `revoice_rock_guitars(score,
 {"solo": "lead", "west": "left", "east": "right"})` returns a new score
 with those instruments and effect chains replaced. Pass `reset_touch=True`
