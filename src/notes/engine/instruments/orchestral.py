@@ -870,9 +870,12 @@ class BowedString(Instrument):
         tilt = bow_sensitivity('bow_tilt', v.params.get('bow_tilt', self.bow_tilt))
         friction = bow_sensitivity('bow_noise_response', v.params.get('bow_noise_response', self.bow_noise_response))
         string_gain = None
+        tables = {}
         if isinstance(self, Cello):
+            if self.string_responses and 'bow_response' not in v.params:
+                tables = dict(self.string_responses)
             string_gain = cello_contact.string_gains(v, self.cello_string, t, self.position_colour,
-                                                     relative=self.relative_strings)
+                                                     relative=self.relative_strings, calibrated=tables)
         use_tilt = db is not None and tilt > 0
         shape = use_tilt or string_gain is not None
         if shape:
@@ -958,12 +961,15 @@ class BowedString(Instrument):
                 releasing = knots >= end
                 finger[releasing] += amount * (motion[end]-finger[releasing])
         rows = bow_response(v.params['bow_response']) if 'bow_response' in v.params else self.bow_response
-        if rows and n:
+        if (rows or tables) and n:
             # Interpolate controls at 1 ms intervals, leaving audio phase at full rate.
             grid = np.unique(np.r_[np.arange(0, n, max(1, ctx.samples(.001))), n-1])
             pitches = v.pitch + (curve[grid] if curve is not None else np.zeros(len(grid)))
             velocities = touch[grid] if moving else np.full(len(grid), touch)
-            gains = response_gains(rows, pitches, velocities)
+            if tables:
+                gains = cello_contact.response_path(v, self.cello_string, tables, rows, t[grid], pitches, velocities)
+            else:
+                gains = response_gains(rows, pitches, velocities)
         phase = np.concatenate(([0.0], np.cumsum(freq[:-1] / ctx.sr)))[:n]
         y = np.zeros(n)
         onset = self.bow_onset if isinstance(self, Cello) and n and not v.params.get("legato") else 0.
@@ -1007,7 +1013,7 @@ class BowedString(Instrument):
             if turns:
                 partial *= drive
                 partial[changes] += amp[changes]*ring[changes]*np.cos(2*np.pi*k*phase[changes])
-            if rows and n and k <= gains.shape[1]:
+            if (rows or tables) and n and k <= gains.shape[1]:
                 response = np.interp(t, t[grid], gains[:, k-1])
                 partial *= response
                 if shape or chamber:
@@ -1180,6 +1186,9 @@ class Cello(BowedString):
     near A3 by up to 4.5 dB, tracking pitch through a connected phrase.
     Use a lower setting to keep more of the instrument's natural emphasis.
     cello_string selects C, G, D or A for a note or an entire instrument.
+    string_responses maps these names to bow_response tables, selected
+    by written fingering or auto. Calibrated strings replace generic
+    fingering colour. A per-note bow_response overrides the tables.
     Auto selects the highest playable open string. The default 'neutral'
     retains the original response. Within a slur each note can choose a
     string using .param(cello_string="D"). Only timbre changes.
@@ -1201,6 +1210,7 @@ class Cello(BowedString):
     bow_release: float = 0.
     register_balance: float = 0.
     cello_string: str = "neutral"
+    string_responses: tuple = ()
     position_colour: float = 0.
     relative_strings: bool = False
     bow_detail: float = 0.
@@ -1219,6 +1229,7 @@ class Cello(BowedString):
         bow_sensitivity('register_balance', self.register_balance)
         bow_sensitivity('bow_detail', self.bow_detail)
         cello_contact.check_string(self.cello_string)
+        object.__setattr__(self, 'string_responses', cello_contact.string_responses(self.string_responses))
         bow_sensitivity('position_colour', self.position_colour)
         if type(self.relative_strings) is not bool:
             raise ValueError('relative_strings must be boolean')
@@ -1237,6 +1248,8 @@ class Cello(BowedString):
             spec.pop('bow_detail')
         if self.cello_string == 'neutral':
             spec.pop('cello_string')
+        if not self.string_responses:
+            spec.pop('string_responses')
         if not self.position_colour:
             spec.pop('position_colour')
         if not self.relative_strings:
