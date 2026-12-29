@@ -191,6 +191,26 @@ def _contact(weights, u, rng, sr, brightness, wire_tau, settle=0.):
     return noise
 
 
+def _pulse(model, v, point, pressure, rim, u):
+    """Relative contact levels before the existing 25 ms force calibration."""
+    hard = np.clip((v-.35)/.45, 0., 1.)
+    if model == "studio":
+        db = (3.+2.*hard, 4.+hard, 2., 2., -.5, .5)
+    else:
+        centre = np.array([5.5, 2.+2.*hard, 3.5, -3.-3.*hard, 1., 0.])
+        outer = np.array([13., 7., 1., 2., 0., -.5])
+        half = np.array([6., 4., 1., -.5, 2.5, 1.])
+        closed = np.array([-2., -4., -3.*hard, -4., 4., 0.])
+        edge = np.array([-10., -9., 0., 5., 2., 0.])
+        head = (1.-point)*centre + point*outer
+        if pressure <= .5:
+            hit = head + 2.*pressure*(half-head)
+        else:
+            hit = half + (2.*pressure-1.)*(closed-half)
+        db = hit + rim*(edge-hit)
+    return np.interp(u, (.0004, .0011, .00185, .0028, .00425, .0065, .009), (*db, 0.))
+
+
 def strike(kit, sr, rng, velocity, position, mute):
     """Synthetic close hit, including its response to the drum tuning."""
     v = float(np.clip(velocity, 0.0, 1.0))
@@ -221,6 +241,18 @@ def strike(kit, sr, rng, velocity, position, mute):
     # The peak of membrane response occurs after initial stick contact.
     if model == "studio":
         signal *= 1.0 + 0.31 * np.exp(-(((u - 0.007) / 0.004) ** 2))
+    if kit.stick_pulse:
+        n = np.searchsorted(u, .009)
+        db = _pulse(model, v, point, pressure, rim, u[:n])
+        # Redistribute energy within the contact without changing the
+        # resonant tail. Taper the compensation back to unity at 9 ms.
+        pulse = signal[:n]
+        weight = np.clip((.009-u[:n])/.005, 0., 1.)
+        power = pulse*pulse*weight
+        factor = np.exp(kit.stick_pulse*db*(np.log(10.)/10.))
+        total = (power*factor).sum()
+        if total:
+            pulse *= np.sqrt((1.-weight)+weight*factor*(power.sum()/total))
     level = force(model, v, point, wires, rim, pressure)
     start = signal[: max(1, round(0.025 * sr * kit.decay))]
     anchor = max(np.sqrt(np.mean(start * start)), 1.0e-7)

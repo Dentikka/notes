@@ -18,6 +18,27 @@ def play(kit, rate=22050, vel=0.71, key=38, seed=59, **params):
 
 
 @pytest.mark.parametrize("model", ["studio", "club"])
+def test_stick_pulse_preserves_strike_energy_and_tail(model):
+    base = RockKit.acoustic(snare_model=model, snare_settle=1.)
+    kit = replace(base, stick_pulse=1.)
+    assert "stick_pulse" not in base.to_spec()
+    for bad in (-1., True, np.nan, 1.01):
+        with pytest.raises(ValueError, match="stick_pulse"):
+            replace(base, stick_pulse=bad)
+    with pytest.raises(ValueError, match="stick_pulse"):
+        RockKit(stick_pulse=.5)
+    np.testing.assert_array_equal(play(base, key=36), play(kit, key=36))
+    for rate in (8000, 44100, 96000):
+        for params in (dict(hit_position=.9), dict(rimshot=1.), dict(snare_mute=.5), dict(wires=0.)):
+            a, b = [play(x, rate, **params) for x in (base, kit)]
+            n = int(np.ceil(.009*rate))
+            assert not np.array_equal(a[:n], b[:n])
+            np.testing.assert_allclose(a[n:], b[n:], atol=1.e-13, rtol=0.)
+            assert np.linalg.norm(a[:n]) == pytest.approx(np.linalg.norm(b[:n]), rel=1.e-12)
+            np.testing.assert_array_equal(play(base, rate, stick_pulse=1., **params), b)
+
+
+@pytest.mark.parametrize("model", ["studio", "club"])
 def test_wire_rebound_is_optional_and_respects_bare_heads(model):
     base = RockKit.acoustic(snare_model=model)
     kit = replace(base, snare_settle=1.)
