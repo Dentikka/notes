@@ -831,6 +831,8 @@ class BowedString(Instrument):
     changes the sound without a dynamics curve.
     finger_drift (0..1) moves the vibrato centre slowly with finger depth.
     bow_swell (0..1) adds separate slow level changes along the stroke.
+    bow_colour is a separate curve of (stroke fraction, dB per octave)
+    points. Its slope adds to bow_tilt without changing the level curve.
     vibrato_wander (0..1, also per note) varies cycle length smoothly
     around the requested rate without changing the depth envelope.
     shift_vibrato (0..1) eases vibrato depth around finger changes in
@@ -881,6 +883,7 @@ class BowedString(Instrument):
     bow_fluctuation: float = field(default=0., kw_only=True)
     finger_drift: float = field(default=0., kw_only=True)
     bow_swell: float = field(default=0., kw_only=True)
+    bow_colour: tuple[tuple[float, float], ...] = field(default=(), kw_only=True)
     shift_vibrato: float = field(default=0., kw_only=True)
     open_vibrato: float = field(default=1., kw_only=True)
     open_tuning: tuple[float, ...] = field(default=(), kw_only=True)
@@ -901,6 +904,7 @@ class BowedString(Instrument):
         object.__setattr__(self, 'open_tuning', tuple(map(float, self.open_tuning)) if any(self.open_tuning) else ())
         object.__setattr__(self, 'bow_response', bow_response(self.bow_response))
         object.__setattr__(self, 'bow_dynamics', bow_dynamics_points(self.bow_dynamics))
+        object.__setattr__(self, 'bow_colour', self._colour_points(self.bow_colour))
         for key in ('bow_tilt', 'bow_noise_response', 'bow_texture', 'vibrato_wander'):
             object.__setattr__(self, key, bow_sensitivity(key, getattr(self, key)))
         object.__setattr__(self, 'vibrato_colour', colour_control(self.vibrato_colour))
@@ -916,6 +920,8 @@ class BowedString(Instrument):
 
     def to_spec(self):
         spec = super().to_spec()
+        if not self.bow_colour:
+            spec.pop('bow_colour')
         if not self.bow_texture:
             spec.pop('bow_texture')
         if not self.vibrato_wander:
@@ -975,6 +981,9 @@ class BowedString(Instrument):
         release = self.release_time_for(v.params)
         n = ctx.samples(v.dur) + ctx.samples(release)
         t = np.arange(n) / ctx.sr
+        colour_points = (self._colour_points(v.params['bow_colour']) if 'bow_colour' in v.params
+                         else self.bow_colour)
+        tilt_curve = bow_levels(colour_points, t, v.dur)
         dynamics = (bow_dynamics_points(v.params['bow_dynamics']) if 'bow_dynamics' in v.params
                     else self.bow_dynamics)
         db = bow_levels(dynamics, t, v.dur)
@@ -988,6 +997,9 @@ class BowedString(Instrument):
             string_gain = cello_contact.string_gains(v, self.cello_string, t, self.position_colour,
                                                      relative=self.relative_strings, calibrated=tables)
         use_tilt = db is not None and tilt > 0
+        if tilt_curve is not None:
+            tilt_curve = tilt_curve + db*tilt if use_tilt else tilt_curve
+            use_tilt = True
         shape = use_tilt or string_gain is not None
         if shape:
             original_power = np.zeros(n)
@@ -1196,7 +1208,10 @@ class BowedString(Instrument):
             if shape:
                 # Normalize the actual partial amplitudes, including body and
                 # manual gains, without tracking peaks or individual phases.
-                factor = 10.**(np.clip(db*(tilt*np.log2(k)), -18., 18.)/20.) if use_tilt else 1.
+                factor = 1.
+                if use_tilt:
+                    slope = tilt_curve*np.log2(k) if tilt_curve is not None else db*(tilt*np.log2(k))
+                    factor = 10.**(np.clip(slope, -18., 18.)/20.)
                 if string_gain is not None:
                     factor = factor * string_gain(k)
                 original_power += np.square(amp)
@@ -1294,6 +1309,16 @@ class BowedString(Instrument):
             soften_changes(y, ctx.sr, v.params['_bow_dips'])
         wave = _body_equalize(self.level * gain * y * env, ctx.sr, body_eq, release)
         return damp_turns(wave, ctx.sr, drive, damping) if turns and damping and n else wave
+
+    @staticmethod
+    def _colour_points(rows):
+        try:
+            points = bow_dynamics_points(rows)
+        except ValueError as exc:
+            raise ValueError("bow_colour needs increasing positions in [0,1] and numeric slopes") from exc
+        if any(abs(slope) > 4. for _, slope in points):
+            raise ValueError("bow_colour needs slopes in [-4,4] dB per octave")
+        return points
 
 
 @register_instrument("violin")
