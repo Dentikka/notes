@@ -142,7 +142,7 @@ _PROFILE = (
 )
 
 
-def graded_curves(motion, pitch, sr, limit, release, *, preparation=0., felt_return=0.):
+def graded_curves(motion, pitch, sr, limit, release, *, preparation=0., felt_return=0., pedal_contact=0.):
     """Independent post-contact gains for the fundamental and overtone group."""
     motion = _motion(motion)
     fast, slow, share, lag, rate_change, mix_change = (np.interp(pitch, _KEYS, a) for a in _PROFILE)
@@ -161,7 +161,17 @@ def graded_curves(motion, pitch, sr, limit, release, *, preparation=0., felt_ret
         relief = np.interp(pitch, (24., 36., 45., 56., 66., 76., 88.), (0., .14, .38, .44, .36, .12, 0.))
         slow *= 1. - felt_return*relief
     budget = .012+65./(min(fast, slow)*scale*min(1., 1.+rate_change))
-    active = np.maximum(0., _exposure(motion, sr, limit, budget, delay)-delay)
+    exposure = _exposure(motion, sr, limit, budget, delay)
+    if pedal_contact and felt_return and depth and travel:
+        # Felt starts brushing the string before the damper fully seats.
+        # Express the transition in accumulated contact time so lifting
+        # the pedal again freezes the loss. Restore the original curve
+        # after seating without increasing the envelope at any point.
+        fraction = np.interp(pitch, (24., 40., 52., 68.), (.32, .48, .74, .90))
+        advance = pedal_contact*felt_return*travel*depth**2*(1.-preparation)*fraction
+        u = np.clip((exposure-.045)/.060, 0., 1.)
+        delay = delay - advance*(1.-u*u*(3.-2.*u))
+    active = np.maximum(0., exposure-delay)
     contact = scale*(active+.012*np.expm1(-active/.012))
 
     def gains(time, mix):
@@ -170,12 +180,12 @@ def graded_curves(motion, pitch, sr, limit, release, *, preparation=0., felt_ret
     return gains(contact, share), gains(contact*(1.+rate_change), np.clip(share*(1.+mix_change), .01, .85))
 
 
-def render_graded(render_key, v, ctx, rng, *, limit, release, felt_return=0.):
+def render_graded(render_key, v, ctx, rng, *, limit, release, felt_return=0., pedal_contact=0.):
     """Damp string modes but let the independently excited board decay naturally."""
     strike = getattr(v, 'strike', None)
     early = strike.preparation if strike is not None else 0.
     low, high = graded_curves(v.damper_motion, v.pitch, ctx.sr, limit, release, preparation=early,
-                              felt_return=felt_return)
+                              felt_return=felt_return, pedal_contact=pedal_contact)
     gate = ctx.samples(v.dur)
     n = gate+len(low)
     extended = replace(v, dur=n/ctx.sr, damper_motion=())
