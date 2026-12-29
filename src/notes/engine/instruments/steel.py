@@ -122,6 +122,7 @@ class SteelGuitar(Instrument):
     pick_edge: float | tuple[float, float] = 0.
     stereo_width: float = 0.
     open_stiffness: tuple[float, ...] = ()
+    fret_losses: tuple[tuple[float, ...], ...] = ()
 
     @classmethod
     def concert(cls, **overrides):
@@ -137,6 +138,8 @@ class SteelGuitar(Instrument):
         stereo_width adds a short stereo reflection path in the track
         mixer. 1 is close, 3 is wide, negative values mirror the pair.
         The direct voice stays mono.
+        fret_losses rows hold (string, fret, H1 ... H10) extra dB/s.
+        Only measured positions change, from 140 ms through 1.33 s.
         """
         return cls.responsive(**{'body_model': 'concert', **overrides})
 
@@ -149,6 +152,20 @@ class SteelGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
+        if not isinstance(self.fret_losses, (list, tuple)):
+            raise ValueError('fret_losses must be a sequence')
+        losses = {}
+        for row in self.fret_losses:
+            if not isinstance(row, (list, tuple)) or len(row) != 12:
+                raise ValueError('fret_losses needs string, fret and ten rates')
+            wire, fret, *rates = row
+            if (type(wire) is not int or not 1 <= wire <= 6 or type(fret) is not int
+                    or not 0 <= fret <= 20 or (wire, fret) in losses):
+                raise ValueError('fret_losses needs distinct positions on strings 1..6 and frets 0..20')
+            losses[wire, fret] = (wire, fret, *(_check('fret_losses', x, -6., 8.) for x in rates))
+        if losses and self.body_model != 'concert':
+            raise ValueError('fret_losses requires concert body')
+        object.__setattr__(self, 'fret_losses', tuple(losses.values()))
         if not isinstance(self.open_stiffness, (list, tuple)) or len(self.open_stiffness) not in (0, 6):
             raise ValueError('open_stiffness requires six coefficients')
         object.__setattr__(self, 'open_stiffness',
@@ -191,6 +208,8 @@ class SteelGuitar(Instrument):
         spec = super().to_spec()
         if not self.open_stiffness:
             spec.pop('open_stiffness')
+        if not self.fret_losses:
+            spec.pop('fret_losses')
         if not self.stereo_width:
             spec.pop('stereo_width')
         if not any(self.pick_edge):
@@ -312,6 +331,10 @@ class SteelGuitar(Instrument):
             tail = np.maximum(0., t-.52)
             tail += .04*np.expm1(-tail/.04)
             front = np.exp(-t/.15)-np.exp(-.055/.15)
+        position = v.pitch-_STANDARD_TUNING[6-string]
+        losses = next((row[2:] for row in self.fret_losses if row[:2] == (string, position)), ())
+        if losses:
+            duration = np.clip(t-.14, 0., 1.19)/self.sustain
         gain = np.copysign(10.**(db/20.), comb)
         coupled = any(self.body_coupling) and v.freq < 310.
         if coupled:
@@ -358,6 +381,10 @@ class SteelGuitar(Instrument):
                 envelope += boost[k]*early
             if concert and k < 29:
                 envelope += burst[k]*front+late[k]*tail
+            if k < len(losses):
+                # Even the slower polarization must dissipate energy.
+                floor = 1. - self.sustain*(rate[k]*60./76. - max(0., late[k]))
+                envelope -= max(losses[k], min(0., floor))*duration
             if coupled and f < 310.:
                 envelope -= prompt_rate[k]*prompt_clock + slow_rate[k]*plate_clock
             y += gain[k]*wave*np.exp(np.log(10.)/20.*envelope)
