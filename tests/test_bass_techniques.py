@@ -5,13 +5,33 @@ from pathlib import Path
 import numpy as np
 import pytest
 from notes import BassGuitar, Note, Song, Track, cat
-from notes.ears.bass_ring import fit_bass_losses
+from notes.ears.bass_ring import fit_bass_losses, fit_bass_voicing
 from notes.ears.steel_dispersion import bass_stiffness, fit_bass_dispersion
 from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.bass import STYLES, length_ratio
 from notes.engine.mixer import _render_voices
 from notes.engine.string_model import _shape_excitation
 from notes.ir import Score
+
+
+def test_voicing_fits_relative_gain_and_weights_each_position_once():
+    sr = 24000
+    t = np.arange(sr)/sr
+    notes = []
+    for fret in (1, 2, 3):
+        phase = 2*np.pi*440*2**((38+fret-69)/12)*t
+        x = np.cos(phase)
+        notes.append(("pop", 2, fret, x+.2*np.cos(2*phase), .3*(x+.1*np.cos(2*phase))))
+    extra = ("pop", 2, 4, notes[0][4], notes[0][3])
+    profile = fit_bass_voicing(notes+[extra]*8, sr)
+    row = profile[tuple(STYLES).index("pop")]
+    assert row[1]-row[0] == pytest.approx(.85*20*np.log10(2), abs=.1)
+    assert not any(row[10:])
+    assert not any(profile[tuple(STYLES).index("mute")])
+    assert BassGuitar.studio(bass_profile=profile).bass_profile == profile
+    for bad in ([], [extra]*8, [("mute", *extra[1:])], [("pop", 0, *extra[2:])]):
+        with pytest.raises(ValueError):
+            fit_bass_voicing(bad, sr)
 
 
 def test_fret_loss_calibration_and_muted_bypass():
