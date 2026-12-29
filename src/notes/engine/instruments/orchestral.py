@@ -160,6 +160,8 @@ class Piano(Instrument):
     repeat_touch (0..1) strengthens light repetitions at longer gaps as
     the interval shortens. It skips alternating half- and whole-step
     gestures and leaves timing and the first attack unchanged.
+    forte_reset (0..1) reduces hammer travel during loud, separated
+    same-key repetitions without sustained pedal.
     rapid_touch (0..1) models the rise and loss of hammer speed in a
     fast run of at least three soft same-key strokes.
     escapement (0..1) adds near-missed launches during fast soft runs
@@ -258,6 +260,7 @@ class Piano(Instrument):
     keyboard_spread: float = 1.
     pair_profile: tuple[tuple[float, ...], ...] = field(default=(), kw_only=True)
     escapement: float = 0.
+    forte_reset: float = field(default=0., kw_only=True)
     felt_return: float = 0.
     pedal_contact: float = 0.
     ring_balance: tuple[float, ...] = field(default=(), kw_only=True)
@@ -343,6 +346,8 @@ class Piano(Instrument):
             spec.pop('rapid_touch')
         if not self.escapement:
             spec.pop('escapement')
+        if not self.forte_reset:
+            spec.pop('forte_reset')
         if not self.felt_return:
             spec.pop('felt_return')
         if not self.pedal_contact:
@@ -426,6 +431,9 @@ class Piano(Instrument):
         if self.rapid_touch and self.damper_model != 'graded':
             raise ValueError('rapid_touch requires graded dampers')
         object.__setattr__(self, 'escapement', restrike_strength(self.escapement, 'escapement'))
+        object.__setattr__(self, 'forte_reset', restrike_strength(self.forte_reset, 'forte_reset'))
+        if self.forte_reset and self.damper_model != 'graded':
+            raise ValueError('forte_reset requires graded dampers')
         object.__setattr__(self, 'felt_return', restrike_strength(self.felt_return, 'felt_return'))
         if self.felt_return and self.damper_model != 'graded':
             raise ValueError('felt_return requires graded dampers')
@@ -628,7 +636,8 @@ class Piano(Instrument):
             elif speeds:
                 readout_options['hammer_speed'] = float(np.interp(v.vel, *np.asarray(speeds).T))
             travel = 1.
-            if ((self.hammer_reset or self.repeat_touch or self.rapid_touch) and isinstance(v, PianoVoice)
+            if ((self.hammer_reset or self.repeat_touch or self.rapid_touch or self.forte_reset)
+                    and isinstance(v, PianoVoice)
                     and v.strike and 'hammer_speed' not in v.params):
                 travel = v.strike.travel
                 if travel != 1.:

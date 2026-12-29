@@ -98,6 +98,37 @@ def test_rapid_touch_is_causal_and_recovers_inside_a_run():
     assert all(s.travel == 1. for s in strikes(trilling, CLOCK, RATE, 0., rapid_touch=1.).values())
 
 
+def test_forte_reset_requires_consecutive_loud_dry_strokes():
+    def run(times, vel=.86, duration=.08, pedal=()):
+        notes = [SimpleNamespace(time=t, end=t+duration, pitch=k, vel=vel) for t, k in times]
+        plan = strikes(notes, CLOCK, RATE, 0., forte_reset=1., sustain_pedal=pedal)
+        return plan[len(notes)-1].travel
+
+    three = [(0., 60), (.16, 60), (.32, 60)]
+    assert .78 < run(three) < .82
+    assert run(three[:2]) == run(three, vel=.5) == run(three, duration=.16) == 1.
+    assert run(three, pedal=((.2, 1.),)) == 1.
+    assert run(three) < run(three, pedal=((.2, .5),)) < 1.
+    assert run([*three[:2], (.24, 62), three[-1]]) == 1.
+    assert run([*three[:2], (.24, 36), three[-1]]) == run(three)
+
+
+def test_forte_reset_replay_and_speed_override():
+    assert "forte_reset" not in SOURCE.to_spec()
+    with pytest.raises(ValueError, match="forte_reset"):
+        Piano.grand(forte_reset=1.)
+    with pytest.raises(ValueError, match="forte_reset"):
+        replace(SOURCE, forte_reset=np.nan)
+    model = replace(SOURCE, forte_reset=1.)
+    notes = [(t, Note(60, .16, .86)) for t in (.2, .52, .84)]
+    a, b = [score(p, notes) for p in (SOURCE, model)]
+    out = stem(b)
+    assert not np.array_equal(stem(a), out)
+    np.testing.assert_array_equal(out, stem(Score.from_json(b.to_json())))
+    fixed = [*notes[:2], (.84, notes[-1][1].param(hammer_speed=3.))]
+    np.testing.assert_array_equal(stem(score(SOURCE, fixed)), stem(score(model, fixed)))
+
+
 def test_rapid_touch_audio_override_and_bounds():
     assert "rapid_touch" not in SOURCE.to_spec()
     with pytest.raises(ValueError, match="rapid_touch"):
