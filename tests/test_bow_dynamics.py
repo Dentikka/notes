@@ -6,7 +6,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 from notes import Cello, Note, Rest, Song, Track, Violin, cat
-from notes.engine import RenderContext, Voice, render_score
+from notes.ears import fit_bow_contour
+from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.bow_phrase import bow_levels, bow_phrases
 from notes.ir import Score
 
@@ -17,6 +18,44 @@ def voice(inst, rate=16000, **params):
     rng = np.random.default_rng(42)
     v = Voice(250., 59., 1., .64, params)
     return inst.voice(v, RenderContext(rate, 60), rng), rng.random()
+
+
+@pytest.mark.parametrize("cls", [Violin, Cello])
+def test_independent_bow_colour(cls):
+    base = cls()
+    assert "bow_colour" not in base.to_spec()
+    inst = replace(base, bow_colour=((0., -1.), (1., 1.)))
+    assert build_instrument(inst.to_spec()) == inst
+    before, state = voice(base)
+    after, other = voice(inst)
+    assert other == state and not np.array_equal(before, after)
+    np.testing.assert_array_equal(before, voice(inst, bow_colour=())[0])
+    for bad in [((0., 4.1),), ((1., 0.), (0., 0.)), ((0., np.nan),)]:
+        with pytest.raises(ValueError, match="bow_colour"):
+            voice(base, bow_colour=bad)
+
+
+def test_fit_independent_bow_contour(tmp_path):
+    sr = 24000
+    t = np.arange(sr*2)/sr
+    low, high = (np.sin(2*np.pi*f*t) for f in (220., 2640.))
+    preview = low+.08*high
+    target = low*(1.+t)+.08*high
+    result = fit_bow_contour(np.pad(target*.03, (sr, 0)), preview, sr, 1.5)
+    repeat = fit_bow_contour(target, preview, sr, 1.5, repeats=[preview, -preview])
+    for key in ("bow_colour", "bow_dynamics"):
+        np.testing.assert_allclose(result[key], repeat[key], atol=1.e-9)
+    stroke = cat(Note(52, .75), Note(53, .75)).slur("rise").param(**repeat)
+    score = Song(Track("test", Cello.arco())(stroke), sample_rate=24000).compile()
+    path = tmp_path / "rise.json"
+    score.to_json(path)
+    np.testing.assert_array_equal(render_score(score).audio, render_score(Score.from_json(path)).audio)
+    assert result["bow_dynamics"][0][1] < 0 < result["bow_dynamics"][-1][1]
+    assert result["bow_colour"][0][1] > 0 > result["bow_colour"][-1][1]
+    assert result["bow_tilt"] == 0.
+    for x in [target*0, target[:100], target*np.nan, target[None], np.r_[target[:5000], t*0]]:
+        with pytest.raises(ValueError):
+            fit_bow_contour(x, preview, sr, 1.5)
 
 
 @pytest.mark.parametrize('cls', [Violin, Cello])
