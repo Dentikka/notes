@@ -124,6 +124,7 @@ class SteelGuitar(Instrument):
     open_stiffness: tuple[float, ...] = ()
     fret_losses: tuple[tuple[float, ...], ...] = ()
     strum_softness: float = 0.
+    fret_balance: tuple[tuple[float, ...], ...] = ()
 
     @classmethod
     def concert(cls, **overrides):
@@ -142,6 +143,8 @@ class SteelGuitar(Instrument):
         strum_softness (0..1) reduces the initial scrape on brush strokes.
         fret_losses rows hold (string, fret, H1 ... H10) extra dB/s.
         Only measured positions change, from 140 ms through 1.33 s.
+        fret_balance rows hold (string, fret, H1 ... H10) in dB. The
+        readout retains the combined modal power at the anchor time.
         """
         return cls.responsive(**{'body_model': 'concert', **overrides})
 
@@ -168,6 +171,18 @@ class SteelGuitar(Instrument):
         if losses and self.body_model != 'concert':
             raise ValueError('fret_losses requires concert body')
         object.__setattr__(self, 'fret_losses', tuple(losses.values()))
+        if not isinstance(self.fret_balance, (list, tuple)):
+            raise ValueError('fret_balance must be a sequence')
+        balances = {}
+        for row in self.fret_balance:
+            if not isinstance(row, (list, tuple)) or len(row) != 12:
+                raise ValueError('fret_balance needs string, fret and ten offsets')
+            wire, fret, *values = row
+            if (type(wire) is not int or not 1 <= wire <= 6 or type(fret) is not int
+                    or not 0 <= fret <= 20 or (wire, fret) in balances or self.body_model != 'concert'):
+                raise ValueError('fret_balance requires distinct concert guitar positions')
+            balances[wire, fret] = (wire, fret, *(_check('fret_balance', x, -12., 12.) for x in values))
+        object.__setattr__(self, 'fret_balance', tuple(balances.values()))
         object.__setattr__(self, 'strum_softness', _check('strum_softness', self.strum_softness, 0., 1.))
         if not isinstance(self.open_stiffness, (list, tuple)) or len(self.open_stiffness) not in (0, 6):
             raise ValueError('open_stiffness requires six coefficients')
@@ -213,6 +228,8 @@ class SteelGuitar(Instrument):
             spec.pop('open_stiffness')
         if not self.fret_losses:
             spec.pop('fret_losses')
+        if not self.fret_balance:
+            spec.pop('fret_balance')
         if not self.strum_softness:
             spec.pop('strum_softness')
         if not self.stereo_width:
@@ -341,6 +358,13 @@ class SteelGuitar(Instrument):
         if losses:
             duration = np.clip(t-.14, 0., 1.19)/self.sustain
         gain = np.copysign(10.**(db/20.), comb)
+        if self.fret_balance:
+            offsets = next((row[2:] for row in self.fret_balance if row[:2] == (string, position)), ())
+            if offsets and any(offsets):
+                group = gain[:len(offsets)]
+                norm = np.linalg.norm(group)
+                group *= 10.**(np.array(offsets[:len(group)])/20.)
+                group *= norm/max(np.linalg.norm(group), 1.e-15)
         coupled = any(self.body_coupling) and v.freq < 310.
         if coupled:
             prompt_rate, slow_rate = body_losses(freq, self.body_coupling)

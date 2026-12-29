@@ -7,6 +7,45 @@ from notes.engine.instruments.strings import _STANDARD_TUNING
 _TIMES = np.array([.14, .39, .69, 1., 1.33])
 
 
+def fit_fret_balance(notes, sr):
+    """Estimate relative early partial gains for SteelGuitar.concert.
+
+    Supply (string, fret, recorded, synthesized) pairs of aligned mono
+    plucks with at least 200 ms after onset. Repeat a position with
+    different synthetic seeds to average over the pick and polarization.
+    """
+    if type(sr) is not int or sr < 24000:
+        raise ValueError('need sample rate >= 24000 Hz')
+    size = 1 << (round(.2*sr)-1).bit_length()
+    freq = np.fft.rfftfreq(size, 1/sr)
+
+    def levels(x, hz):
+        x = np.asarray(x, dtype=float)
+        if x.ndim != 1 or len(x) < round(.2*sr) or not np.isfinite(x).all():
+            raise ValueError('expected 200 ms of finite mono signal')
+        values = []
+        for start, end in ((.025, .10), (.10, .20)):
+            y = x[round(start*sr):round(end*sr)]
+            p = abs(np.fft.rfft(y*np.hanning(len(y)), size))**2
+            bands = np.array([p[abs(freq-hz*k) < .30*hz].sum() for k in range(1, 11)])
+            if bands.sum() < 1.e-14:
+                raise ValueError('silent pluck')
+            values.append(10*np.log10(np.maximum(1.e-4, bands/bands.sum())))
+        return np.mean(values, axis=0)
+
+    positions = {}
+    for wire, fret, ref, syn in notes:
+        if type(wire) is not int or not 1 <= wire <= 6 or type(fret) is not int or not 0 <= fret <= 20:
+            raise ValueError('expected string 1..6 and fret 0..20')
+        hz = 440.*2**((_STANDARD_TUNING[6-wire]+fret-69)/12.)
+        delta = levels(ref, hz)-levels(syn, hz)
+        positions.setdefault((wire, fret), []).append(delta)
+    if not positions:
+        raise ValueError('no plucks')
+    return tuple((w, f, *np.clip(.75*np.median(takes, axis=0), -9., 9.).tolist())
+                 for (w, f), takes in sorted(positions.items()))
+
+
 def _levels(x, sr, hz):
     x = np.asarray(x, dtype=float)
     if x.ndim != 1 or len(x) < round(1.4*sr) or not np.isfinite(x).all():
