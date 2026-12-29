@@ -1,8 +1,40 @@
 import numpy as np
 import pytest
 from notes import Piano
-from notes.ears import KeyBalance, fit_grand_balance, key_balance
+from notes.ears import KeyBalance, fit_grand_balance, fit_grand_chords, grand_chord, key_balance
 from notes.engine import build_instrument
+
+
+def test_relative_chord_fit_is_invariant_to_recording_level_and_pitch_order():
+    sr = 24000
+    t = np.arange(sr)/sr
+    keys = [60, 64, 67, 70]
+    tones = np.sin(2*np.pi*440*np.exp2((np.array(keys)[:, None]-69)/12.)*t)
+    desired = np.array([4., -3., -2., 1.])
+    takes = []
+    for selection in ([0, 1, 2], [1, 2, 3], [3, 0, 1]):
+        ref = 10.**(desired[selection]/20.)@tones[selection]
+        syn = tones[selection].sum(0)
+        pitches = [keys[i] for i in selection]
+        take = grand_chord(ref, syn, sr, pitches, [.5]*3)
+        np.testing.assert_allclose(take.corrections, desired[selection]-desired[selection].mean(), atol=.03)
+        quieter = grand_chord(.015*ref, syn, sr, pitches, [.5]*3)
+        np.testing.assert_allclose(take.corrections, quieter.corrections, atol=1e-8)
+        takes.append(take)
+    tuned = fit_grand_chords(Piano.grand(), takes)
+    assert build_instrument(tuned.to_spec()) == tuned
+    actual = []
+    for key in keys:
+        gain, curve = tuned.correction(key, .5)
+        actual.append(gain+20*np.log10(curve[-1][1]))
+    np.testing.assert_allclose(actual, desired, atol=.6)
+    for pitches in ([60, 62], [60, 72], [60, 60]):
+        with pytest.raises(ValueError, match="distinct"):
+            grand_chord(ref, syn, sr, pitches, [.5]*2)
+    with pytest.raises(ValueError, match="silent"):
+        grand_chord(ref*0, syn, sr, [60, 65], [.5]*2)
+    with pytest.raises(ValueError, match="three"):
+        fit_grand_chords(Piano.grand(), takes[:2])
 
 
 def test_key_balance_separates_harmonic_and_overall_gain():
