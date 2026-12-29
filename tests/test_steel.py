@@ -4,8 +4,34 @@ import numpy as np
 import pytest
 from notes import Score, Song, SteelGuitar, Track, strum
 from notes.ears.steel_dispersion import fit_steel_dispersion, steel_stiffness
+from notes.ears.steel_ring import fit_fret_losses
 from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.steel import STIFFNESS, modes
+
+
+def test_fret_losses_from_paired_decay():
+    t = np.arange(36000)/24000
+    wave = np.sin(2*np.pi*440*t)
+    ref = wave*10**(-9*t/20.)
+    syn = wave*10**(-3*t/20.)
+    table = fit_fret_losses([(1, 5, ref, syn)], 24000)
+    assert table[0][:2] == (1, 5)
+    assert table[0][2] == pytest.approx(5., abs=.12)
+    assert not any(table[0][3:])
+    for bad in ([], [(1, 5, ref[:20], syn)], [(1, 5, wave*0, syn)], [(7, 5, ref, syn)]):
+        with pytest.raises(ValueError):
+            fit_fret_losses(bad, 24000)
+    base = SteelGuitar.concert()
+    assert "fret_losses" not in base.to_spec()
+    tuned = build_instrument(SteelGuitar.concert(fret_losses=table).to_spec())
+    for key in (69, 70):
+        voice = Voice(440*2**((key-69)/12), key, 1.6, .7, dict(string=1))
+        a, b = [m.voice(voice, RenderContext(24000, 90), np.random.default_rng(411)) for m in (base, tuned)]
+        np.testing.assert_array_equal(a[:3360], b[:3360])
+        assert np.array_equal(a, b) == (key == 70)
+    for invalid in (table*2, [(7, 0, *([0.]*10))], [(1, 5, *([np.nan]*10))], [(1, 5)]):
+        with pytest.raises(ValueError, match="fret_losses"):
+            SteelGuitar.concert(fret_losses=invalid)
 
 
 def test_steel_stiffness_from_detuned_upper_modes_without_fundamental():
