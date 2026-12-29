@@ -772,6 +772,9 @@ class BowedString(Instrument):
     around the requested rate without changing the depth envelope.
     shift_vibrato (0..1) eases vibrato depth around finger changes in
     a slur. Repeated pitches and known string crossings are unaffected.
+    open_vibrato scales finger vibrato on an open string (0..1, default 1).
+    Select Violin.concert or an explicit/auto cello string to resolve it.
+    Neutral cello fingerings leave the depth unchanged.
     vibrato_colour (0..1) lets partial levels follow the finger motion
     through frequency-dependent body resonances, also per note.
     A tuple instead gives signed dB slopes per ten cents for H1 onward.
@@ -812,6 +815,7 @@ class BowedString(Instrument):
 
     bow_fluctuation: float = field(default=0., kw_only=True)
     shift_vibrato: float = field(default=0., kw_only=True)
+    open_vibrato: float = field(default=1., kw_only=True)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, 'body_eq', _body_eq_bands(self.body_eq))
@@ -819,6 +823,7 @@ class BowedString(Instrument):
         self._validate_noise_seed(self.bow_noise_seed)
         object.__setattr__(self, 'bow_fluctuation', bow_sensitivity('bow_fluctuation', self.bow_fluctuation))
         object.__setattr__(self, 'shift_vibrato', bow_sensitivity('shift_vibrato', self.shift_vibrato))
+        object.__setattr__(self, 'open_vibrato', bow_sensitivity('open_vibrato', self.open_vibrato))
         object.__setattr__(self, 'bow_response', bow_response(self.bow_response))
         object.__setattr__(self, 'bow_dynamics', bow_dynamics_points(self.bow_dynamics))
         for key in ('bow_tilt', 'bow_noise_response', 'bow_texture', 'vibrato_wander'):
@@ -844,6 +849,8 @@ class BowedString(Instrument):
             spec.pop('bow_fluctuation')
         if not self.shift_vibrato:
             spec.pop('shift_vibrato')
+        if self.open_vibrato == 1.:
+            spec.pop('open_vibrato')
         if not self.vibrato_colour:
             spec.pop('vibrato_colour')
         return spec
@@ -911,6 +918,7 @@ class BowedString(Instrument):
         wander = bow_sensitivity('vibrato_wander', v.params.get('vibrato_wander', self.vibrato_wander))
         shift = bow_sensitivity('shift_vibrato', v.params.get('shift_vibrato', self.shift_vibrato))
         ease = shift and 'bow_points' in v.params
+        open_depth = bow_sensitivity('open_vibrato', v.params.get('open_vibrato', self.open_vibrato))
         colour = colour_control(v.params.get('vibrato_colour', self.vibrato_colour))
         colour_count = len(colour) if isinstance(colour, tuple) else 27
         motion = None
@@ -921,7 +929,7 @@ class BowedString(Instrument):
             motion = bowed_vibrato(profile, t, v.dur, depth, float(params['vibrato_rate']),
                                     float(params.get('vibrato_delay', 0. if profile else .2)), wander=wander, rng=rng)
             curve = motion if curve is None else curve+motion
-        elif colour or ease:
+        elif colour or ease or open_depth != 1.:
             motion = pitch_curve({key: params[key] for key in ('vibrato', 'vibrato_rate', 'vibrato_delay')
                                   if key in params}, n, ctx.sr)
         moving = 'bow_points' in v.params
@@ -935,15 +943,30 @@ class BowedString(Instrument):
         touch = v.vel
         if moving:
             offsets, touch = bow_curves(v.params['bow_points'], t)
-            if ease and motion is not None:
-                strings = None
-                if isinstance(self, Violin) and self.violin_model == 'concert':
-                    strings = violin_bridge.string_path(v, self.violin_string)
-                elif isinstance(self, Cello):
-                    strings = cello_contact.string_path(v, self.cello_string)
-                weights = shift_envelope(t, v.params['bow_points'], shift, strings)
-                curve = curve + motion*(weights-1.)
-                motion = motion*weights
+        if (ease or open_depth != 1.) and motion is not None:
+            strings = None
+            if isinstance(self, Violin) and self.violin_model == 'concert':
+                strings = violin_bridge.string_path(v, self.violin_string)
+                opens = [violin_bridge.OPEN[i] for i in strings]
+            elif isinstance(self, Cello):
+                strings = cello_contact.string_path(v, self.cello_string)
+                opens = [cello_contact.OPEN_PITCH.get(name) for name in strings]
+            weights = 1.
+            depths = None
+            if open_depth != 1. and strings is not None:
+                # Interpolate at written knots, independently of pitch drift.
+                if moving:
+                    flags = [(at, open_depth if v.pitch+step == key else 1., vel)
+                             for (at, step, vel), key in zip(v.params['bow_points'], opens, strict=True)]
+                    depths = [row[1] for row in flags]
+                    weights = bow_curves(flags, t)[0]
+                elif v.pitch == opens[0]:
+                    weights = open_depth
+            if ease:
+                weights = weights*shift_envelope(t, v.params['bow_points'], shift, strings, depths)
+            curve = curve + motion*(weights-1.)
+            motion = motion*weights
+        if moving:
             curve = offsets if curve is None else curve+offsets
         freq = np.full(n, v.freq) if curve is None else v.freq * 2 ** (curve / 12)
         coloured = colour and motion is not None and np.any(motion)

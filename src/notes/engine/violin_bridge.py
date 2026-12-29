@@ -36,7 +36,9 @@ def _index(name, key):
 
 def string_path(voice, default):
     """Resolve the string at each written knot of a connected phrase."""
-    path = voice.params["bow_points"]
+    path = voice.params.get("bow_points")
+    if not path:
+        return [_index(voice.params.get("violin_string", default), voice.pitch)]
     choices = voice.params.get("_violin_strings", (voice.params.get("violin_string"),) * len(path))
     return [
         _index(default if name is None else name, voice.pitch + point[1])
