@@ -2,6 +2,20 @@
 import numpy as np
 
 
+def fit_bow_treble(reference, preview, sr, duration, *, knots=6, repeats=()):
+    """Fit residual high-band motion after applying the broad bow contour.
+
+    Supply the same reference and previews rendered with fit_bow_contour's
+    controls, without bow_edge or bow_air. Use mono audio at 24 kHz or above.
+    """
+    if type(sr) is not int or sr < 24000:
+        raise ValueError("bow treble needs at least 24 kHz")
+    positions, curves = _motion(reference, preview, sr, duration, knots, repeats,
+                                ((3500, 7000), (7000, 10500)))
+    return {key: tuple(zip(positions, np.clip(curve, -6., 6.).tolist(), strict=True))
+            for key, curve in zip(("bow_edge", "bow_air"), curves[1:], strict=True)}
+
+
 def fit_bow_contour(reference, preview, sr, duration, *, knots=6, repeats=()):
     """Return keyword arguments for Note.param or a bowed instrument.
 
@@ -11,6 +25,16 @@ def fit_bow_contour(reference, preview, sr, duration, *, knots=6, repeats=()):
     least that much audio after the first clear attack in both recordings.
     Fits relative changes only, preserving the existing mean timbre.
     """
+    positions, curves = _motion(reference, preview, sr, duration, knots, repeats, ((1800, 6000),))
+
+    def points(values, limit):
+        return tuple(zip(positions, np.clip(values, -limit, limit).tolist(), strict=True))
+
+    return dict(bow_dynamics=points(curves[0], 6.), bow_colour=points(curves[1]/3., 2.5),
+                bow_tilt=0., bow_noise_response=0.)
+
+
+def _motion(reference, preview, sr, duration, knots, repeats, bands):
     if type(sr) is not int or not 16000 <= sr <= 192000:
         raise ValueError("invalid sample rate")
     if type(knots) is not int or not 3 <= knots <= 12:
@@ -39,10 +63,11 @@ def fit_bow_contour(reference, preview, sr, duration, *, knots=6, repeats=()):
         total = levels.sum(axis=1)
         if np.min(total) < .001*np.max(total):
             raise ValueError("expected continuous bow")
-        upper = levels[:, (freq >= 1800) & (freq < 6000)].sum(axis=1)
-        levels_db = 10*np.log10(total)
-        ratio_db = 10*np.log10(np.maximum(upper/total, 1.e-6))
-        return np.stack((levels_db, ratio_db))
+        traces = [10*np.log10(total)]
+        for lo, hi in bands:
+            upper = levels[:, (freq >= lo) & (freq < hi)].sum(axis=1)
+            traces.append(10*np.log10(np.maximum(upper/total, 1.e-8 if lo >= 3500 else 1.e-6)))
+        return np.stack(traces)
 
     previews = [trace(preview)]
     previews.extend(trace(x) for x in repeats)
@@ -53,8 +78,4 @@ def fit_bow_contour(reference, preview, sr, duration, *, knots=6, repeats=()):
     curves = delta @ (weight/weight.sum(axis=1, keepdims=True)).T
     curves -= curves.mean(axis=1, keepdims=True)
 
-    def points(values, limit):
-        return tuple(zip((positions/duration).tolist(), np.clip(values, -limit, limit).tolist(), strict=True))
-
-    return dict(bow_dynamics=points(curves[0], 6.), bow_colour=points(curves[1]/3., 2.5),
-                bow_tilt=0., bow_noise_response=0.)
+    return (positions/duration).tolist(), curves
