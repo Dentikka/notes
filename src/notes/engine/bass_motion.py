@@ -3,7 +3,7 @@
 import numpy as np
 
 from notes.engine import bass_response as model
-from notes.engine.bass import OPEN, STYLES
+from notes.engine.bass import OPEN, STIFFNESS_SCALE, STYLES
 from notes.engine.bass_contact import CONTACTS, impact, launch, palm_limit, palm_loss
 from notes.engine.dsp import filt
 from notes.engine.hammer import _block_mode
@@ -77,7 +77,10 @@ def motion(n, sr, rng, bass, v, mode, ratio, stiffness, pickup, contact, losses,
     w = string - 1 if string is not None else next((i for i, k in enumerate(OPEN) if v.pitch >= k), 3)
     m = tuple(STYLES).index(mode)
     if "stiffness" not in v.params:
-        stiffness *= (0.42, 0.80, 1.56, 2.16)[w]
+        if bass.open_stiffness:
+            stiffness = bass.open_stiffness[w] / ratio**2
+        else:
+            stiffness *= STIFFNESS_SCALE[w]
     h = np.arange(1.0, 61.0)
     f = v.freq * h * np.sqrt((1.0 + stiffness * h * h) / (1.0 + stiffness))
     keep = f < min(0.44 * sr, 7500.0)

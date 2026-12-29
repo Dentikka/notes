@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from notes import BassGuitar, Note, Song, Track, cat
+from notes.ears.steel_dispersion import bass_stiffness, fit_bass_dispersion
 from notes.engine import RenderContext, Voice, render_score
 from notes.engine.bass import STYLES, length_ratio
 from notes.engine.mixer import _render_voices
@@ -12,6 +13,42 @@ from notes.engine.string_model import _shape_excitation
 from notes.ir import Score
 
 BASS = BassGuitar.articulated()
+
+
+def test_bass_dispersion_fit_and_fallback():
+    sr = 24000
+    t = np.arange(sr)/sr
+    notes = []
+    for fret in (0, 5, 10):
+        hz = 440.*2**((28+fret-69-.1)/12.)
+        b = .00013*2**(fret/6.)
+        x = sum(np.cos(2*np.pi*t*hz*h*np.sqrt(1.+b*h*h))/h for h in range(2, 13))
+        notes.append((4, fret, x))
+        assert bass_stiffness(x, sr, 4, fret) == pytest.approx(.00013, abs=1.e-6)
+    fit = fit_bass_dispersion(notes, sr)
+    assert fit.frets_used == (0, 0, 0, 3)
+    assert fit.open_stiffness == pytest.approx((21.e-6, 40.e-6, 78.e-6, .00013), abs=1.e-6)
+    with pytest.raises(ValueError, match="string"):
+        bass_stiffness(x, sr, 5, 0)
+
+
+def test_bass_dispersion_is_per_wire_with_note_override():
+    base = BassGuitar.studio()
+    tuned = replace(base, open_stiffness=(3.e-5, 6.e-5, 8.e-5, .00013))
+    assert "open_stiffness" not in base.to_spec()
+    for bad in ([.0001], [True]*4, [np.nan]*4, [.1]*4):
+        with pytest.raises(ValueError, match="open_stiffness"):
+            replace(base, open_stiffness=bad)
+    with pytest.raises(ValueError, match="open_stiffness"):
+        replace(BASS, open_stiffness=tuned.open_stiffness)
+    def play(g, **params):
+        v = Voice(110., 45, .45, .72, dict(string=2, **params))
+        return g.voice(v, RenderContext(24000, 60), np.random.default_rng(42))
+    assert not np.array_equal(play(base), play(tuned))
+    np.testing.assert_array_equal(play(base, stiffness=.0001), play(tuned, stiffness=.0001))
+    np.testing.assert_allclose(play(tuned), play(base, stiffness=6.e-5/length_ratio(45, 2)**2), atol=1e-8)
+    score = Song(Track("bass", tuned)(Note(45, .4).param(string=2)), sample_rate=24000).compile()
+    np.testing.assert_array_equal(render_score(score).audio, render_score(Score.from_json(score.to_json())).audio)
 
 
 def voice(inst=BASS, sr=22050, pitch=33, duration=.65, **params):

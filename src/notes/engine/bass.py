@@ -9,6 +9,7 @@ from notes.engine.dsp import filt
 
 # DSL string numbers are counted from the highest string, like the guitars.
 OPEN = (43, 38, 33, 28)
+STIFFNESS_SCALE = (.42, .80, 1.56, 2.16)
 
 
 @dataclass(frozen=True)
