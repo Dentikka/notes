@@ -98,6 +98,8 @@ class SteelGuitar(Instrument):
     before the tension multiplier. It needs a positive tension setting.
     With linked_stops=True consecutive events on the same numbered string
     pass their modal phases to a legato destination across gaps up to 25 ms.
+    open_stiffness optionally specifies six dimensionless inharmonicity
+    coefficients at fret zero, ordered high E through low E.
     """
     program: int | None = 25
     pick_position: float = .185
@@ -119,6 +121,7 @@ class SteelGuitar(Instrument):
     body_coupling: float | tuple[float, float, float] = 0.
     pick_edge: float | tuple[float, float] = 0.
     stereo_width: float = 0.
+    open_stiffness: tuple[float, ...] = ()
 
     @classmethod
     def concert(cls, **overrides):
@@ -146,6 +149,10 @@ class SteelGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
+        if not isinstance(self.open_stiffness, (list, tuple)) or len(self.open_stiffness) not in (0, 6):
+            raise ValueError('open_stiffness requires six coefficients')
+        object.__setattr__(self, 'open_stiffness',
+                           tuple(_check('open_stiffness', b, 0., .001) for b in self.open_stiffness))
         object.__setattr__(self, 'stereo_width', _check('stereo_width', self.stereo_width, -3., 3.))
         object.__setattr__(self, 'pick_edge', _edge_controls(self.pick_edge, self.attack, self.body_model))
         amounts = self.body_coupling
@@ -182,6 +189,8 @@ class SteelGuitar(Instrument):
 
     def to_spec(self):
         spec = super().to_spec()
+        if not self.open_stiffness:
+            spec.pop('open_stiffness')
         if not self.stereo_width:
             spec.pop('stereo_width')
         if not any(self.pick_edge):
@@ -268,7 +277,7 @@ class SteelGuitar(Instrument):
             if not np.isfinite(ratio).all() or np.any(ratio <= 0):
                 raise ValueError('invalid pitch curve')
             clock = (np.cumsum(ratio)-ratio)/sr
-        h, freq, db, rate, lift = modes(string-1, fret, v.freq, v.vel, sr)
+        h, freq, db, rate, lift = modes(string-1, fret, v.freq, v.vel, sr, open_stiffness=self.open_stiffness)
         # A finite-width stroke rounds the comb zeros. Small differences
         # of angle and mode coupling keep repeated plucks distinct.
         if self.pluck_model == 'finite':

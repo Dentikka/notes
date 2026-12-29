@@ -68,9 +68,9 @@ for _table in (STIFFNESS, PRESSURE, RATE, FRONT):
     _table.flags.writeable = False
 
 
-def modes(index, fret, f0, velocity, sr):
+def modes(index, fret, f0, velocity, sr, *, open_stiffness=()):
     """Stiff-string partials and pressure at 55 ms, slow and fast decay."""
-    b = STIFFNESS[index]*2.**(fret/6.)
+    b = (open_stiffness[index] if open_stiffness else STIFFNESS[index])*2.**(fret/6.)
     h = np.arange(1., 81.)
     hz = h*f0*np.sqrt((1+b*h*h)/(1+b))
     keep = hz < min(.47*sr, 14500.)

@@ -153,7 +153,10 @@ class OpenStrings:
             f = self.ctx.a4 * 2.0 ** ((midi - 69) / 12.0)
             if self.contacts is None:
                 hits = self.hit
-                modes = [(f*h, decay*life, 10.0**(db/20.), weight) for h, weight, life in MODES]
+                stiffness = getattr(self.model, "open_stiffness", ())
+                b = stiffness[wire] if stiffness else 0.
+                modes = [(f*h*np.sqrt((1.+b*h*h)/(1.+b)), decay*life, 10.0**(db/20.), weight)
+                         for h, weight, life in MODES]
             else:
                 wide = self.model.voicing == "wide"
                 hits = electric_bridge.excitation(self.contacts, wire, len(drive), wide)
