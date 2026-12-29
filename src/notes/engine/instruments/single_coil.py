@@ -171,6 +171,7 @@ class SingleCoilGuitar(Instrument):
     bridge_only: bool = False
     pick_envelopes: tuple = ()
     bridge_attack: float = 0.
+    bridge_profile: str = "standard"
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -195,6 +196,8 @@ class SingleCoilGuitar(Instrument):
         "humbucker". These are instrument and pick voicings, not coil wiring.
         bridge_only=True selects a single bridge humbucker on the same
         free-string path. It cannot be combined with neck_only.
+        bridge_profile="warm" models the darker sustained upper partials
+        of the EG-IPT bridge on strings 1 and 2. The default is "standard".
         bridge_attack (0..1) fills the high E pick envelope for this
         pickup, softening its initial upper harmonics. Leave the first
         table empty if supplying separate envelopes for the other strings.
@@ -275,6 +278,10 @@ class SingleCoilGuitar(Instrument):
         object.__setattr__(self, 'bridge_attack', _control('bridge_attack', self.bridge_attack, 0., 1.))
         if self.bridge_attack and not self.bridge_only:
             raise ValueError('bridge_attack requires bridge_only')
+        if self.bridge_profile not in ('standard', 'warm'):
+            raise ValueError('bridge_profile must be standard or warm')
+        if self.bridge_profile != 'standard' and not self.bridge_only:
+            raise ValueError('bridge_profile requires bridge_only')
         if self.bridge_attack and self.pick_envelopes and self.pick_envelopes[0]:
             raise ValueError('bridge_attack conflicts with an explicit high E pick envelope')
         if self.wire_response and self.pick_model != 'flex':
@@ -390,6 +397,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('wire_response')
         if not self.bridge_attack:
             spec.pop('bridge_attack')
+        if self.bridge_profile == 'standard':
+            spec.pop('bridge_profile')
         if not self.pick_envelopes:
             spec.pop('pick_envelopes')
         for key in ('pick_softness', 'pick_focus', 'length_loss', 'wire_dispersion', 'wound_loss', 'b_string_loss'):
@@ -562,7 +571,7 @@ class SingleCoilGuitar(Instrument):
             if self.pick_model == 'dual':
                 gain, slope, lift, tau = dual_pickup.modes(
                     i, h, 1./scale, v.freq, self.pickup_position, pick, touch, neck_only=self.neck_only,
-                    neck_profile=self.neck_profile, bridge_only=self.bridge_only
+                    neck_profile=self.neck_profile, bridge_only=self.bridge_only, bridge_profile=self.bridge_profile
                 )
             elif self.layout is None:
                 gain, slope, lift, tau = model(i, h, 1./scale, v.freq, self.pickup_position, pick, touch)
