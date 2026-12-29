@@ -6,6 +6,26 @@ import numpy as np
 from notes.engine.coil import OPEN
 
 
+def fit_fret_level(audio, sr, change):
+    """Return a linked note's fret_level_db from an isolated DI transition.
+
+    Measure 40 ms on each side, skipping the initial finger transient.
+    This sets a target at the string, before pickup loading and effects.
+    """
+    x = np.asarray(audio, dtype=float)
+    if (type(sr) is not int or sr < 8000 or x.ndim != 1 or not np.isfinite(x).all()
+            or isinstance(change, bool) or not isinstance(change, (float, int))
+            or not .05 <= change <= len(x)/sr-.055):
+        raise ValueError("expected finite mono DI with 50 ms before and 55 ms after the change")
+    i = round(sr*change)
+    n = round(.04*sr)
+    a, b = i-round(.01*sr), i+round(.015*sr)
+    levels = np.array([np.linalg.norm(x[a-n:a]), np.linalg.norm(x[b:b+n])])
+    if levels.min() < 1.e-10:
+        raise ValueError("silent flank at fret change")
+    return float(np.clip(20.*np.log10(levels[1]/levels[0]), -24., 6.))
+
+
 def _levels(audio, sr, hz):
     x = np.asarray(audio, dtype=float)
     if x.ndim != 1 or len(x) < round(.33*sr) or not np.isfinite(x).all():

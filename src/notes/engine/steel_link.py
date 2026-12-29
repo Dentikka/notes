@@ -31,13 +31,17 @@ class Stop:
         self.rms = float(np.sqrt(np.mean(sound[max(0, start - round(0.04 * sr)) : start] ** 2)))
         sound[start : start + self.length] *= 1.0 - self.rise()
 
-    def arrive(self, sound, sr, velocity, target=.92):
+    def arrive(self, sound, sr, velocity, target=.92, *, level_db=None):
         # Keep the new attack close to the pressure present just before
         # the stop, but allow a left-hand accent or a soft pull-off.
         segment = sound[: round(0.04 * sr)]
         level = np.sqrt(np.mean(segment**2))
         relative = np.clip(velocity / self.previous_velocity, 0.4, 1.8)
         gain = np.clip(target * self.rms * relative / max(level, 1.0e-12), 0.44, 1.75)
+        if level_db is not None:
+            # A measured arrival replaces both the generic target and the
+            # relative touch. Limit boost on a nearly silent destination.
+            gain = min(4., 10.**(level_db/20.) * self.rms / max(level, 1.0e-12))
         sound *= gain
         sound[: self.length] *= self.rise()
 
