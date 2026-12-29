@@ -1,0 +1,56 @@
+import numpy as np
+import pytest
+from notes import ElectricGuitar, Note, Piano, Score, Song, Track, cat, place, revoice_rock_guitars, rock_guitar
+from notes.engine import render_score
+
+
+def song(track):
+    return Song(track(cat(Note(69, .5), Note(71, .5), Note(72, 1.5))), bpm=120, sample_rate=24000,
+                loudness=None, seed=852)
+
+
+def test_lead_compiles_to_portable_score(tmp_path):
+    s = song(rock_guitar("lead")).compile()
+    assert [e.param("legato") for e in s.events] == [False, True, True]
+    assert len({e.param("string") for e in s.events}) == 1
+    assert s.events[-1].param("expression_points")[-1][1] == .46
+    assert s.events[-1].param("vibrato") > s.events[0].param("vibrato")
+    assert song(rock_guitar("lead", style="ballad")).compile().events[-1].param("expression_points") is None
+    path = tmp_path / "solo.json"
+    s.to_json(path)
+    y = render_score(s).audio
+    np.testing.assert_array_equal(y, render_score(Score.from_json(path)).audio)
+    trimmed = render_score(song(rock_guitar("lead", output_db=-6.)).compile()).audio
+    n = min(y.shape[1], trimmed.shape[1])-1200
+    np.testing.assert_allclose(trimmed[:, :n], y[:, :n]*10**(-6./20.), atol=1.e-6)
+
+
+def test_upgrading_leaves_non_guitar_parts_alone():
+    piano = Track("keys", instrument=Piano())
+    guitar = Track("solo", ElectricGuitar(), pan=-.25)
+    line = place([(0, Note(69, .45).param(hold=False)), (.5, Note(71, 2).param(vibrato=.05))])
+    s = Song(piano(Note(60, 2)) | guitar(line), bpm=120).compile()
+    result = revoice_rock_guitars(s, {"solo": "lead"})
+    assert result.track("keys") == s.track("keys")
+    assert result.events_of("keys") == s.events_of("keys")
+    assert result.track("solo").pan == -.25
+    assert result.events_of("solo")[0].dur == s.events_of("solo")[0].dur
+    assert result.events_of("solo")[1].param("vibrato") == .05
+    assert s.track("solo").instrument["type"] == "electric_guitar"
+    reset = revoice_rock_guitars(s, {"solo": "lead"}, reset_touch=True)
+    assert reset.events_of("solo")[1].param("vibrato") == .175
+    with pytest.raises(ValueError):
+        revoice_rock_guitars(s, {"keys": "lead"})
+
+
+def test_power_chords_and_muting():
+    phrase = place([(0, Note(40, .9)), (.025, Note(47, .83)), (1, Note(40, .2).param(palm_mute=True))])
+    s = Song(rock_guitar("L", "left")(phrase) | rock_guitar("R", "right")(phrase)).compile()
+    assert s.track("L").pan < 0 < s.track("R").pan
+    for name in ("L", "R"):
+        assert [e.param("string") for e in s.events_of(name)] == [6, 5, 6]
+        assert s.events_of(name)[-1].param("palm_mute")
+    with pytest.raises(ValueError, match="overlapping"):
+        Song(rock_guitar("lead")(phrase)).compile()
+    with pytest.raises(ValueError):
+        rock_guitar("bad", "unknown")

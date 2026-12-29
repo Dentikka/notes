@@ -1,0 +1,131 @@
+"""Playable rock guitar strips. The complete performance is baked into the IR."""
+from dataclasses import dataclass, replace
+
+from notes.engine import Cabinet, Delay, Fader, Filter, Room, SingleCoilGuitar, TwoStageDrive
+from notes.engine.instruments.strings import _STANDARD_TUNING
+from notes.lang.guitar import guitar_legato
+from notes.lang.song import Track
+
+_ROLES = {"lead": (14., .035), "harmony": (6.2, .41), "left": (-3.4, -.8), "right": (-3., .8)}
+
+
+def _rhythm(events, right):
+    previous = None
+    wire = 6
+    used = set()
+    for note in events:
+        if previous is None or float(note.time-previous.time) > .08:
+            wire = 6 if note.pitch < 45 else 5
+            used.clear()
+        else:
+            wire -= 1
+        possible = [s for s in range(1, 7) if s not in used and 0 <= note.pitch-_STANDARD_TUNING[6-s] <= 20]
+        if not possible:
+            raise ValueError("unplayable rhythm chord")
+        wire = note.param("string", min(possible, key=lambda s: abs(s-wire)))
+        if type(wire) is not int or wire not in possible:
+            raise ValueError("invalid or duplicate string in rhythm chord")
+        used.add(wire)
+        params = dict(note.params, string=wire)
+        params.setdefault("pick_hardness", .46 if right else .39)
+        yield replace(note, params=tuple(sorted(params.items())))
+        previous = note
+
+
+def _lead(events, tempo, ballad, reset):
+    line = guitar_legato(events, tempo, gap=.28 if ballad else .15, reach=5, group_size=4)
+    for i, note in enumerate(line):
+        params = dict(note.params)
+        duration = tempo.seconds(note.end)-tempo.seconds(note.time)
+        if params["legato"] and (duration < .007 or tempo.seconds(note.time)-tempo.seconds(line[i-1].time) < .007):
+            params["legato"] = False
+        if params["legato"]:
+            params.pop("slide", None)
+            params.pop("slide_time", None)
+            params.setdefault("fret_level_db", .9 if note.pitch > line[i-1].pitch else -.45)
+        elif reset and params.get("slide"):
+            params["slide"] *= .64
+            params["slide_time"] = min(duration*.24, .105)
+        depths = (.14, .068, .012) if ballad else (.175, .107, .04)
+        touch = dict(pick_hardness=.43, vibrato=depths[0 if duration > .65 else 1 if duration > .34 else 2],
+                     vibrato_rate=4.75+.13*(i % 6), vibrato_delay=min(.26, .46*duration) if ballad else
+                     min(.20, .24*duration))
+        if not ballad and duration > .65:
+            touch["expression_points"] = ((0., 1.), (.16, 1.), (.58*duration, .79), (duration, .46))
+        for key, value in touch.items():
+            if reset or key not in params:
+                params[key] = value
+        yield replace(note, params=tuple(sorted(params.items())))
+
+
+@dataclass(frozen=True, kw_only=True)
+class _RockTrack(Track):
+    role: str
+    ballad: bool
+
+    def phrase(self, events, tempo, *, reset=False):
+        if self.role in ("left", "right"):
+            return tuple(_rhythm(events, self.role == "right"))
+        return tuple(_lead(events, tempo, self.ballad, reset))
+
+
+def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0.):
+    """Make a lead, harmony, left or right guitar track for Song.
+
+    The rock style lets long notes decay. The ballad style sustains them.
+    Use output_db to ride volume without altering pedal drive. Melody
+    tracks expect one voice. Mark accents with pick_again=True and rests
+    with hold=False on the preceding note. Rhythm tracks accept ascending
+    power chords and palm_mute. Give double tracks distinct names.
+    """
+    if not isinstance(role, str) or role not in _ROLES or style not in ("rock", "ballad"):
+        raise ValueError("expected lead/harmony/left/right and rock/ballad")
+    if isinstance(output_db, bool) or not isinstance(output_db, (int, float)) or not -120 <= output_db <= 24:
+        raise ValueError("output_db must be in [-120,24]")
+    lead = role in ("lead", "harmony")
+    ballad, right = style == "ballad", role == "right"
+    gain, default_pan = _ROLES[role]
+    guitar = SingleCoilGuitar.dual_pick(
+        amplified=False, linked_stops=True, fret_response=1., pick_softness=1.,
+        pick_focus=1., length_loss=1., wire_dispersion=1., wound_loss=1., b_string_loss=1.,
+        upper_balance=.38 if lead else 0., pick_return=.26, pull_off_level=.2 if lead else 0.,
+        pick_position=.17 if right else None, sustain=(1.36 if ballad else 1.05) if lead else 1.,
+        pick_noise=.21 if lead else .24)
+    if lead:
+        trim = -24.9 if role == "harmony" else -24.25 if ballad else -23.75
+        fx = (TwoStageDrive.rodent(input_db=-25.5 if ballad else -28.5, trim_db=trim),
+              Cabinet(model="stack_mic", tone=.16, room=0.),
+              Filter(cutoff=3850.), Filter(kind="peak", cutoff=2300., gain_db=-6., q=.92),
+              Filter(kind="highpass", cutoff=124.),
+              Delay(time=.75, feedback=.20, mix=.135, tone=2350.), Room(decay=1.45, mix=.122))
+    else:
+        fx = (TwoStageDrive.rodent(input_db=-19.5 if right else -18.5, trim_db=-23.75),
+              Cabinet(model="stack_mic", tone=.34 if right else .31, room=0.),
+              Filter(kind="highpass", cutoff=118.), Filter(cutoff=3390.),
+              Filter(kind="peak", cutoff=225., gain_db=-5., q=.74),
+              Filter(kind="peak", cutoff=2230., gain_db=-5., q=.86), Room(decay=.72, mix=.067))
+    if output_db:
+        fx += (Fader(points=((0, output_db),)),)
+    return _RockTrack(name, guitar, fx, gain, default_pan if pan is None else pan, role=role, ballad=ballad)
+
+
+def revoice_rock_guitars(score, roles, *, style="rock", reset_touch=False):
+    """Replace named guitar strips and plan their notes, preserving the original pans.
+
+    Use reset_touch=True to replace older vibrato and expression settings.
+    New chains replace the selected tracks' inserts, including ambience.
+    """
+    tracks = []
+    events = score.events
+    for name in roles:
+        score.track(name)
+    for track in score.tracks:
+        if track.name not in roles:
+            tracks.append(track)
+            continue
+        if track.instrument["type"] not in ("electric_guitar", "single_coil_guitar"):
+            raise ValueError("expected an electric guitar track")
+        strip = rock_guitar(track.name, roles[track.name], style=style, pan=track.pan)
+        tracks.append(strip.spec())
+        events = strip.phrase_events(events, score.tempo_map(), reset=reset_touch)
+    return replace(score, tracks=tuple(tracks), events=events)
