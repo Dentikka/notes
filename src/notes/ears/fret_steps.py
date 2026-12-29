@@ -91,13 +91,32 @@ def fit_hammer_response(pairs):
     return tuple(rows)
 
 
-def fret_steps(audio, sr, *, step=1, open_pitch=64):
+def _odd_partial(y, index, key):
+    """Require a resolved odd partial before lowering a suspected octave error."""
+    segment = y[index*24+240:index*24+1440]
+    spectrum = abs(np.fft.rfft(segment*np.hanning(len(segment)), 4096))
+    hz = 440.*2**((key-69)/12.)
+    f = np.fft.rfftfreq(4096, 1/12000)
+    for order in (1, 3, 5):
+        distance = abs(f-hz*order)
+        peak = spectrum[distance < .12*hz].max()
+        floor = np.median(spectrum[(distance > .24*hz) & (distance < .46*hz)])
+        if peak > max(.025*spectrum.max(), 4.*floor):
+            return True
+    return False
+
+
+def fret_steps(audio, sr, *, step=1, open_pitch=64, recover=False):
     """Estimate destination time, MIDI pitch and relative level in a one-string drill.
 
     Supply a signed interval and tuning. A match needs stable pitches on
     either side and at least 260 ms between exercises. Times are on a
     2 ms grid. Pitch changes alone cannot identify the playing technique.
+    recover accepts a slower pitch settling on bass strings and checks
+    odd harmonics when a strong octave masks the destination fundamental.
     """
+    if type(recover) is not bool:
+        raise ValueError("recover must be boolean")
     if type(sr) is not int or not 12000 <= sr <= 192000:
         raise ValueError("invalid sample rate")
     if type(step) is not int or not 1 <= abs(step) <= 5:
@@ -116,15 +135,29 @@ def fret_steps(audio, sr, *, step=1, open_pitch=64):
     for i in np.flatnonzero(np.isfinite(keys)):
         if i < 36 or i+80 >= len(keys) or i-last < 130:
             continue
-        key = round(float(keys[i]))
-        if (abs(keys[i]-key) > .32 or not open_pitch <= key <= open_pitch+20
-                or not open_pitch <= key-step <= open_pitch+20):
+        observed = round(float(keys[i]))
+        tol = .48 if recover and open_pitch <= 45 else .35
+        if abs(keys[i]-observed) > (.48 if tol > .35 else .32):
             continue
         before = keys[i-30:i-6]
         after = keys[i+7:i+56]
-        if np.mean(abs(before-key+step) < .35) < .75 or np.mean(abs(after-key) < .35) < .8:
-            continue
-        change = float(track.t[i])
-        result.append(FretStep(change, key, fit_fret_level(y, 12000, change), step))
-        last = i
+        candidates = (observed, observed-12) if recover else (observed,)
+        for key in candidates:
+            if not (open_pitch <= key <= open_pitch+20 and open_pitch <= key-step <= open_pitch+20):
+                continue
+            if np.mean(abs(before-key+step) < tol) < .75:
+                continue
+            matched = abs(after-key) < tol
+            if recover:
+                octave = abs(after-key-12) < tol
+                if (key != observed or matched.mean() < .8) and octave.any() and _odd_partial(y, i, key):
+                    matched |= octave
+                elif key != observed:
+                    continue
+            if matched.mean() < .8:
+                continue
+            change = float(track.t[i])
+            result.append(FretStep(change, key, fit_fret_level(y, 12000, change), step))
+            last = i
+            break
     return tuple(result)

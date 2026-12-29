@@ -20,6 +20,20 @@ def test_drill(rate, step):
     assert not fret_steps(x, rate, step=-step)
 
 
+def test_recover_octave_needs_actual_odd_partial():
+    t = np.arange(12000)/12000
+    before = np.sin(2*np.pi*440*2**((55-69)/12)*t)
+    phase = 2*np.pi*440*2**((56-69)/12)*t
+    octave = np.sin(2*phase)
+    weak = np.where(t < .3, before, octave+.09*np.sin(3*phase))
+    assert not fret_steps(weak, 12000, open_pitch=50)
+    hit, = fret_steps(weak, 12000, open_pitch=50, recover=True)
+    assert hit.pitch == 56 and hit.change == pytest.approx(.3, abs=.015)
+    assert not fret_steps(np.where(t < .3, before, octave), 12000, open_pitch=50, recover=True)
+    with pytest.raises(ValueError):
+        fret_steps(weak, 12000, recover=1)
+
+
 def test_pool_frets():
     data = [FretStep(.1, 65, -2.), FretStep(.5, 66, -4.)] + [FretStep(.8, 67, -8.)]*6
     assert fit_hammer_level(data) == -4.
