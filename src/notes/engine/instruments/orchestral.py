@@ -18,6 +18,7 @@ from notes.engine.bow_phrase import (
     bowed_vibrato,
     colour_control,
     response_gains,
+    shift_envelope,
     soften_changes,
     vibrato_colour,
     vibrato_profile,
@@ -769,6 +770,8 @@ class BowedString(Instrument):
     changes the sound without a dynamics curve.
     vibrato_wander (0..1, also per note) varies cycle length smoothly
     around the requested rate without changing the depth envelope.
+    shift_vibrato (0..1) eases vibrato depth around finger changes in
+    a slur. Repeated pitches and known string crossings are unaffected.
     vibrato_colour (0..1) lets partial levels follow the finger motion
     through frequency-dependent body resonances, also per note.
     A tuple instead gives signed dB slopes per ten cents for H1 onward.
@@ -808,12 +811,14 @@ class BowedString(Instrument):
     partial_gain_points: tuple[tuple[float, ...], ...] = ()
 
     bow_fluctuation: float = field(default=0., kw_only=True)
+    shift_vibrato: float = field(default=0., kw_only=True)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, 'body_eq', _body_eq_bands(self.body_eq))
         object.__setattr__(self, 'partial_gain_points', _partial_gain_points(self.partial_gain_points))
         self._validate_noise_seed(self.bow_noise_seed)
         object.__setattr__(self, 'bow_fluctuation', bow_sensitivity('bow_fluctuation', self.bow_fluctuation))
+        object.__setattr__(self, 'shift_vibrato', bow_sensitivity('shift_vibrato', self.shift_vibrato))
         object.__setattr__(self, 'bow_response', bow_response(self.bow_response))
         object.__setattr__(self, 'bow_dynamics', bow_dynamics_points(self.bow_dynamics))
         for key in ('bow_tilt', 'bow_noise_response', 'bow_texture', 'vibrato_wander'):
@@ -837,6 +842,8 @@ class BowedString(Instrument):
             spec.pop('vibrato_wander')
         if not self.bow_fluctuation:
             spec.pop('bow_fluctuation')
+        if not self.shift_vibrato:
+            spec.pop('shift_vibrato')
         if not self.vibrato_colour:
             spec.pop('vibrato_colour')
         return spec
@@ -902,6 +909,8 @@ class BowedString(Instrument):
         profile = (vibrato_profile(v.params['vibrato_profile']) if 'vibrato_profile' in v.params
                    else self.vibrato_profile)
         wander = bow_sensitivity('vibrato_wander', v.params.get('vibrato_wander', self.vibrato_wander))
+        shift = bow_sensitivity('shift_vibrato', v.params.get('shift_vibrato', self.shift_vibrato))
+        ease = shift and 'bow_points' in v.params
         colour = colour_control(v.params.get('vibrato_colour', self.vibrato_colour))
         colour_count = len(colour) if isinstance(colour, tuple) else 27
         motion = None
@@ -912,7 +921,7 @@ class BowedString(Instrument):
             motion = bowed_vibrato(profile, t, v.dur, depth, float(params['vibrato_rate']),
                                     float(params.get('vibrato_delay', 0. if profile else .2)), wander=wander, rng=rng)
             curve = motion if curve is None else curve+motion
-        elif colour:
+        elif colour or ease:
             motion = pitch_curve({key: params[key] for key in ('vibrato', 'vibrato_rate', 'vibrato_delay')
                                   if key in params}, n, ctx.sr)
         moving = 'bow_points' in v.params
@@ -926,6 +935,15 @@ class BowedString(Instrument):
         touch = v.vel
         if moving:
             offsets, touch = bow_curves(v.params['bow_points'], t)
+            if ease and motion is not None:
+                strings = None
+                if isinstance(self, Violin) and self.violin_model == 'concert':
+                    strings = violin_bridge.string_path(v, self.violin_string)
+                elif isinstance(self, Cello):
+                    strings = cello_contact.string_path(v, self.cello_string)
+                weights = shift_envelope(t, v.params['bow_points'], shift, strings)
+                curve = curve + motion*(weights-1.)
+                motion = motion*weights
             curve = offsets if curve is None else curve+offsets
         freq = np.full(n, v.freq) if curve is None else v.freq * 2 ** (curve / 12)
         coloured = colour and motion is not None and np.any(motion)

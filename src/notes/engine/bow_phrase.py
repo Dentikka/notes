@@ -82,6 +82,21 @@ def bowed_vibrato(points, t, duration, depth, rate, delay, *, wander=0., rng=Non
     return amp*np.sin(phase)
 
 
+def shift_envelope(t, points, amount, strings=None):
+    """Reduce excursion without resetting phase or compounding adjacent shifts."""
+    envelope = np.ones_like(t, dtype=float)
+    for i, (left, right) in enumerate(zip(points[:-1], points[1:], strict=True)):
+        if left[1] == right[1] or (strings is not None and strings[i] != strings[i+1]):
+            continue
+        start, end = left[0], right[0]
+        lo, hi = np.searchsorted(t, (start-.62, end+.72))
+        segment = t[lo:hi]
+        u = np.clip(np.maximum((start-segment)/.62, (segment-end)/.72), 0., 1.)
+        loss = .50*amount*(1.-u*u*(3.-2.*u))
+        envelope[lo:hi] = np.minimum(envelope[lo:hi], 1.-loss)
+    return envelope
+
+
 def bow_fluctuations(t, count, amount, rng):
     """Residual partial levels in the 3–9 Hz band after pitch-linked colour.
 
