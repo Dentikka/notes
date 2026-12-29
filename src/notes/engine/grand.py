@@ -132,6 +132,18 @@ def touch_gain(key, velocity, h, amount):
     return 10. ** (-amount * soft * depth / 20.)
 
 
+COLOUR_KEYS = tuple(range(21, 76, 6))
+COLOUR_TOUCH = (.12, .45, .85)
+
+
+def colour_offsets(profile, key, velocity):
+    """Interpolate three octave-band corrections and fade out before the treble."""
+    table = np.asarray(profile).reshape(len(COLOUR_KEYS), len(COLOUR_TOUCH), 3)
+    row = np.array([np.interp(velocity, COLOUR_TOUCH, col) for col in table.transpose(0, 2, 1).reshape(-1, 3)])
+    fade = np.clip((75.-key)/3., 0., 1.)
+    return tuple(float(fade*np.interp(key, COLOUR_KEYS, col)) for col in row.reshape(-1, 3).T)
+
+
 def felt_colour_gain(key, velocity, h, hz, amount):
     """Velocity-dependent upper-mode radiation, estimated on Salamander strikes.
 

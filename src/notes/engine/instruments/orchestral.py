@@ -255,6 +255,7 @@ class Piano(Instrument):
     resonance_only: bool = False
     touch_voicing: float = 0.
     felt_colour: float = field(default=0., kw_only=True)
+    colour_profile: tuple[tuple[float, ...], ...] = field(default=(), kw_only=True)
     fundamental_loss: tuple[float, float] = (0., 0.)
     treble_board: float = 0.
     stereo_width: float = 0.
@@ -287,6 +288,9 @@ class Piano(Instrument):
         keeps the full response. This changes radiation only.
         felt_colour (0..1) varies upper-mode brightness with velocity
         below MIDI 75. It does not change hammer contact or decay rates.
+        colour_profile applies three octave-band corrections per key and
+        velocity anchor from fit_grand_colour. Keep felt_colour at the
+        same setting used when measuring the synthesized notes.
         ring_balance adjusts the whole string sound in dB/s at MIDI
         24, 36, ..., 108. It leaves the first 160 ms and key noise alone
         and stops accumulating after one second of correction.
@@ -333,6 +337,8 @@ class Piano(Instrument):
             spec.pop('touch_voicing')
         if not self.felt_colour:
             spec.pop('felt_colour')
+        if not self.colour_profile:
+            spec.pop('colour_profile')
         if not any(self.fundamental_loss):
             spec.pop('fundamental_loss')
         if not self.ring_balance:
@@ -382,6 +388,12 @@ class Piano(Instrument):
         if any(rates) and self.register_model not in ('grand', 'balanced'):
             raise ValueError('fundamental_loss requires grand or balanced')
         object.__setattr__(self, 'fundamental_loss', tuple(map(float, rates)))
+        colour = np.asarray(self.colour_profile)
+        if colour.shape != (0,) and (self.register_model not in ('grand', 'balanced') or colour.shape != (30, 3)
+                                     or colour.dtype.kind not in 'iuf'
+                                     or not np.all(np.abs(colour.astype(float)) <= 10)):
+            raise ValueError('colour_profile needs a grand and 30 triples in [-10,10] dB')
+        object.__setattr__(self, 'colour_profile', tuple(tuple(map(float, row)) for row in colour))
         balance = self.ring_balance
         if (not isinstance(balance, (tuple, list)) or len(balance) not in (0, 8) or
                 any(isinstance(x, bool) or not isinstance(x, (int, float)) or not -6 <= x <= 6 for x in balance)):
@@ -673,6 +685,10 @@ class Piano(Instrument):
                 readout_options['unison_motion'] = self.unison_motion
                 readout_options['touch_voicing'] = self.touch_voicing
                 readout_options['felt_colour'] = self.felt_colour
+                if self.colour_profile and v.pitch < 75:
+                    from notes.engine.grand import colour_offsets
+
+                    readout_options['colour_db'] = colour_offsets(self.colour_profile, v.pitch, v.vel)
                 if any(self.fundamental_loss):
                     from notes.engine.grand import fundamental_loss
 
