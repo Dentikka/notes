@@ -7,6 +7,7 @@ from notes.ears.bow_separation import bow_pause
 from notes.ears.bow_texture import BowTexture, measure_bow_texture
 from notes.ears.cello_body import CelloBodyMatch, CelloReference, compare_cello_bodies
 from notes.ears.chord_balance import ChordBalance, chord_balance
+from notes.ears.chord_colour import fit_flatwound_bloom
 from notes.ears.clap import CLAP_SAMPLE_RATE, DEFAULT_MODEL, Ear, Tag, cosine, format_report, to_clap_rate, windows
 from notes.ears.compare import ANALYSIS_RATE, Comparison, compare, format_comparison, listening, load
 from notes.ears.drive_response import DriveResponse, drive_response
@@ -139,6 +140,7 @@ __all__ = [
     "TemplateTrack",
     "compare",
     "chord_balance",
+    "fit_flatwound_bloom",
     "band_peak_trajectory",
     "bow_pause",
     "BowReversal",
