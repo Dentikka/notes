@@ -564,10 +564,15 @@ class BassGuitar(Instrument):
     bass_profile: tuple[tuple[float, ...], ...] = ()
     strike_model: str = 'fixed'
     palm_response: float = 0.
+    open_stiffness: tuple[float, ...] = ()
 
     @classmethod
     def studio(cls, **overrides):
-        """A dual-pickup bass with two vibration planes and per-technique losses."""
+        """A dual-pickup bass with two vibration planes and per-technique losses.
+
+        open_stiffness specifies four open-length coefficients in G, D, A, E
+        order. Per-note stiffness still sets the vibrating-length value.
+        """
         return cls.articulated(**{'bass_model': 'studio', 'drive': 0., 'pitch_attack': 7., **overrides})
 
     @classmethod
@@ -599,6 +604,12 @@ class BassGuitar(Instrument):
         if self.palm_response and self.bass_model != 'studio':
             raise ValueError('palm_response requires the studio bass')
         object.__setattr__(self, 'palm_response', float(self.palm_response))
+        if not isinstance(self.open_stiffness, (list, tuple)) or len(self.open_stiffness) not in (0, 4):
+            raise ValueError('open_stiffness requires four coefficients')
+        if self.open_stiffness and self.bass_model == 'waveguide':
+            raise ValueError('open_stiffness requires studio or roundwound bass')
+        values = tuple(_bounded_control('open_stiffness', b, .001) for b in self.open_stiffness)
+        object.__setattr__(self, 'open_stiffness', values)
         object.__setattr__(self, 'bass_profile', validate_profile(self.bass_profile))
         if self.bass_profile and self.bass_model != 'studio':
             raise ValueError('bass_profile requires bass_model=studio')
@@ -628,6 +639,8 @@ class BassGuitar(Instrument):
             spec.pop('strike_model')
         if not self.palm_response:
             spec.pop('palm_response')
+        if not self.open_stiffness:
+            spec.pop('open_stiffness')
         if not self.sympathetic:
             spec.pop('sympathetic')
         return spec
