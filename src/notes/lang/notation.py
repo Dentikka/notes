@@ -25,7 +25,8 @@ __all__ = ["chord", "chords", "euclid", "hit", "melody", "parse_hits", "steps", 
 
 
 def strum(frets: Sequence[int | None], dur: BeatsLike = 1, *, vel: float = .75,
-          spread: BeatsLike | None = None, direction: str = 'down', stroke: str = 'even') -> Music:
+          spread: BeatsLike | None = None, direction: str = 'down', stroke: str = 'even',
+          accent_db: float = 0.) -> Music:
     """Sweep a standard guitar shape in low-to-high string notation.
 
     strum((None, 3, 2, 0, 1, 0)) plays an open C downstroke. None skips
@@ -33,12 +34,15 @@ def strum(frets: Sequence[int | None], dur: BeatsLike = 1, *, vel: float = .75,
     sounded strings. Internal skips still take time. All notes end at dur.
     'even' retains equal spacing and defaults to 1/16 beat. 'brush' and
     'quick' vary contact spacing and string pressure with direction. An
-    explicit spread overrides the width but keeps the trajectory.
+    explicit spread overrides the width but keeps the trajectory. accent_db
+    adds a linear level tilt in stroke order, last string minus first.
     """
     if len(frets) != 6 or any(f is not None and (type(f) is not int or not 0 <= f <= 24) for f in frets):
         raise ValueError('frets must contain six integers 0..24 or None')
     if direction not in ('down', 'up'):
         raise ValueError('direction must be down or up')
+    if isinstance(accent_db, bool) or not isinstance(accent_db, (int, float)) or not -18 <= accent_db <= 18:
+        raise ValueError('accent_db must be between -18 and 18')
     if stroke not in ('even', 'brush', 'quick'):
         raise ValueError('stroke must be even, brush or quick')
     gesture = None if stroke == 'even' else STROKES[f'{stroke}_{direction}']
@@ -55,13 +59,17 @@ def strum(frets: Sequence[int | None], dur: BeatsLike = 1, *, vel: float = .75,
         indices.reverse()
     span = max(1, abs(indices[-1]-indices[0]))
     center = sum(gesture.pressure_db[i] for i in indices)/len(indices) if gesture else 0.
+    mean_position = sum(abs(i-indices[0]) for i in indices)/(span*len(indices))
     notes = []
     for i in indices:
         x = Fraction(abs(i-indices[0]), span)
         start = width*(gesture.offset(x) if gesture else x)
         note = Note(tuning[i]+frets[i], length-start, vel).param(string=6-i)
-        if gesture and len(indices) > 1:
-            note = note.param(source_gain_db=gesture.pressure_db[i]-center, strum_touch=f'{stroke}_{direction}')
+        if len(indices) > 1 and (gesture or accent_db):
+            gain = gesture.pressure_db[i]-center if gesture else 0.
+            note = note.param(source_gain_db=gain+accent_db*(float(x)-mean_position))
+            if gesture:
+                note = note.param(strum_touch=f'{stroke}_{direction}')
         notes.append((start, note))
     return place(notes, length=length)
 
