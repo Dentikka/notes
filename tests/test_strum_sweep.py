@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from notes import Song, SteelGuitar, Track, strum
+from notes.ears.strum import fit_strum
 from notes.engine import RenderContext, Voice, render_score
 from notes.engine.steel_sweep import response
 from notes.ir import Score
@@ -26,6 +27,34 @@ def test_default_strum_preserves_timing_and_params():
     assert a.to_json() == b.to_json()
     assert [e.time * 64 for e in line(a)] == [0, 1, 3, 4]
     assert all(dict(e.params) == dict(string=s) for e, s in zip(line(a), (5, 4, 2, 1), strict=True))
+
+
+@pytest.mark.parametrize("direction", ["up", "down"])
+def test_stroke_pressure_is_centered_in_travel_order(direction):
+    a = line(chord(stroke="brush", direction=direction))
+    b = line(chord(stroke="brush", direction=direction, accent_db=6.))
+    delta = [y.param("source_gain_db")-x.param("source_gain_db") for x, y in zip(a, b, strict=True)]
+    assert sum(delta) == pytest.approx(0.)
+    assert delta[-1]-delta[0] == pytest.approx(6.)
+    assert [x.time for x in a] == [x.time for x in b]
+    for bad in (True, 19, np.nan):
+        with pytest.raises(ValueError, match="accent_db"):
+            chord(accent_db=bad)
+
+
+def test_sweep_fit_and_absolute_width():
+    sr = 24000
+    phrase = strum(SHAPE, 2, stroke="brush", spread=Fraction(3, 8), accent_db=5., vel=.63)
+    song = Song(Track("ref", SteelGuitar.concert())(phrase), bpm=100, sample_rate=sr, loudness=None)
+    signal = song.render().audio[0]
+    fit = fit_strum(signal, sr, SHAPE)
+    assert fit.error_db < fit.baseline_db
+    assert fit.spread_ms >= 100
+    assert fit.spread(80)*60/80 == fit.spread(120)*60/120
+    with pytest.raises(ValueError, match="silent"):
+        fit_strum(signal*0., sr, SHAPE)
+    with pytest.raises(ValueError):
+        fit_strum(signal, sr, (None, None, None, None, None, 0))
 
 
 @pytest.mark.parametrize("stroke", ["brush", "quick"])
