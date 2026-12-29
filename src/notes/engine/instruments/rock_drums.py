@@ -226,6 +226,8 @@ class RockKit(Instrument):
     An empty per-note list restores the kit's regular snare mode selection.
     ``wire_brightness`` (0..2, default 0) adds direct high-passed wire noise.
     ``wire_tau`` (.005.. .2 seconds at decay=1) controls its amplitude decay.
+    ``stick_pulse`` (0..1) adjusts the first milliseconds of snare contact
+    with position, rim, pressure and strike velocity.
     ``snare_settle`` (0..1) shapes the early crack, delayed wire buzz
     and hand damping on studio and club snares. Also available per hit.
     Both can be set per snare note. The legacy snare is peak normalized.
@@ -314,6 +316,7 @@ class RockKit(Instrument):
     floor_contact: float = 0.
     floor_strike: float = 0.
     snare_settle: float = 0.
+    stick_pulse: float = 0.
 
     @classmethod
     def acoustic(cls, **overrides):
@@ -326,6 +329,9 @@ class RockKit(Instrument):
         if self.snare_model not in ('legacy', 'studio', 'club'):
             raise ValueError('snare_model must be legacy, studio or club')
         object.__setattr__(self, 'snare_settle', unit(self.snare_settle, 'snare_settle'))
+        object.__setattr__(self, 'stick_pulse', unit(self.stick_pulse, 'stick_pulse'))
+        if self.stick_pulse and self.snare_model == 'legacy':
+            raise ValueError('stick_pulse requires a studio or club snare')
         if self.snare_settle and self.snare_model == 'legacy':
             raise ValueError('snare_settle requires a studio or club snare')
         if self.snare_model != 'legacy':
@@ -386,7 +392,7 @@ class RockKit(Instrument):
         if self.shell_model == 'legacy':
             spec.pop('shell_model')
         for key in ('shell_overheads', 'shell_ambience', 'kick_rebound', 'floor_contact',
-                    'floor_strike', 'snare_settle'):
+                    'floor_strike', 'snare_settle', 'stick_pulse'):
             if not getattr(self, key):
                 spec.pop(key)
         return spec
@@ -503,7 +509,8 @@ class RockKit(Instrument):
             for key in ('wires', 'rimshot'):
                 if key in v.params:
                     controls[key] = unit(v.params[key], key)
-        for key in ('damped_snare', 'resonant_snare', 'wire_brightness', 'wire_tau', 'snare_modes', 'snare_settle'):
+        for key in ('damped_snare', 'resonant_snare', 'wire_brightness', 'wire_tau', 'snare_modes',
+                    'snare_settle', 'stick_pulse'):
             if key in v.params:
                 if name != 'snare':
                     raise ValueError(f'{key} requires a snare sound')
