@@ -186,7 +186,13 @@ def _tom(kit, name, sr, rng, v, k, d, position):
         if name == "tom_hi" and freq >= 341.0:
             gain *= 0.58
         gain *= 1.0 + (0.5 + 0.48 * np.cos(j * 2.36)) * (position - 0.35)
-        y[:m] += gain * np.sin(phase) * np.exp(-(damp / life) * u[:m])
+        partial = gain * np.sin(phase) * np.exp(-(damp / life) * u[:m])
+        if bottom and kit.floor_rebound and freq in (143., 257.):
+            # The first few cycles radiate more strongly than the steady
+            # shell ring. Retain the same pitch glide and long decay.
+            boost = 2.1-.95*x if freq == 143. else 2.7
+            partial *= 1. + kit.floor_rebound*boost*np.exp(-u[:m]/.055)
+        y[:m] += partial
     # Short higher resonances become denser as the requested mode count grows.
     count = 20 + kit.tom_modes - 7
     amount = (0.6 + position) * (0.57 + 0.6 * v) * np.sqrt(20.0 / count)
@@ -194,6 +200,8 @@ def _tom(kit, name, sr, rng, v, k, d, position):
     # fundamental, pitch glide and long shell resonances independent.
     strike_gain = 10. ** (.2 * kit.floor_strike) if bottom else 1.
     amount *= strike_gain
+    if bottom:
+        amount *= 1. + .115*kit.floor_rebound
     for _ in range(count):
         hz = rng.uniform(490.0, 1610.0) * k
         life = 0.081 * (700 * k / hz) ** (0.62 * kit.tom_damping)
@@ -213,14 +221,36 @@ def _tom(kit, name, sr, rng, v, k, d, position):
     m = min(len(t), max(1, round(0.04 * sr * d)))
     life = .0049 + .003 * contact
     pulse = -np.sin(2.0 * np.pi * strike * t[:m]) * np.exp(-u[:m] / life)
+    if bottom and kit.floor_rebound:
+        # A second pressure maximum follows the tip impact in the close mic.
+        echo = np.interp(u[:m], (0., .003, .006, .012, .018, .028), (0., 0., 4., 4., 1., 0.))
+        pulse *= 10.**(kit.floor_rebound*echo/20.)
     y[:m] += push * pulse * _alias(strike, sr)
     hardness = (0.84 + 0.48 * position) * (1.22 if bottom else 1.0)
     hardness *= strike_gain
     _add(y, _attack(t, sr, rng, 545.0, 0.021 * d, 0.23 * (0.65 + 0.55 * v) * strike_gain))
     if name != "tom_hi":
         _add(y, _attack(t, sr, rng, 740.0, 0.005 * d, 0.36 * (0.63 + 0.53 * v) * strike_gain))
-    _add(y, _attack(t, sr, rng, 1920.0, 0.022 * d, 0.127 * (0.44 + 0.82 * v) * hardness))
-    _add(y, _attack(t, sr, rng, 5100.0, 0.007 * d, 0.31 * (0.18 + 0.92 * v) * hardness))
+    middle = _attack(t, sr, rng, 1920.0, 0.022 * d, 0.127 * (0.44 + 0.82 * v) * hardness)
+    top = _attack(t, sr, rng, 5100.0, 0.007 * d, 0.31 * (0.18 + 0.92 * v) * hardness)
+    if bottom and kit.floor_rebound:
+        # A bright first contact, a short dip as the stick lifts and a
+        # weaker, longer high band. Keep the two head oscillators independent.
+        depth = kit.floor_rebound
+        times = (0., .003, .006, .012, .023, .04, .075, .12, .17, .205)
+        tilt = np.interp(u[:len(middle)], times, (4., 4., -2., -2., -2., 1., 7., 10., 4., 0.))
+        middle *= 10.**(depth*tilt/20.)
+        edge = np.interp(u[:len(top)], times[:6], (1., 1., -6., -6., -1., 0.))
+        top *= 10.**(depth*edge/20.)
+        air = _attack(t, sr, rng, 6500., .034*d, .032*hardness*depth*(.55+.6*v))
+        air *= -np.expm1(-u[:len(air)]/.025)
+        _add(y, air)
+        # The close-hit normalization below includes the extra impact
+        # energy. Recover the relative ring gradually after its 100 ms gate.
+        recovery = np.clip((u-.1)/.32, 0., 1.)
+        y *= 10.**(.95*depth*recovery**2*(3.-2.*recovery)/20.)
+    _add(y, middle)
+    _add(y, top)
     y = filt(y, "highpass", 34.0 * k, sr, 0.64)
     return y
 
