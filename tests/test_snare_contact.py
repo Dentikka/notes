@@ -17,6 +17,35 @@ def play(kit, rate=22050, vel=0.71, key=38, seed=59, **params):
     return kit.voice(v, RenderContext(rate, 100.0), np.random.default_rng(seed))
 
 
+@pytest.mark.parametrize("model", ["studio", "club"])
+def test_wire_rebound_is_optional_and_respects_bare_heads(model):
+    base = RockKit.acoustic(snare_model=model)
+    kit = replace(base, snare_settle=1.)
+    assert "snare_settle" not in base.to_spec()
+    for bad in (-1., True, np.nan, 1.01):
+        with pytest.raises(ValueError, match="snare_settle"):
+            replace(base, snare_settle=bad)
+    with pytest.raises(ValueError, match="snare_settle"):
+        RockKit(snare_settle=.5)
+    for params in (dict(wires=0.), dict(rimshot=1.), dict(key=36)):
+        np.testing.assert_array_equal(play(base, **params), play(kit, **params))
+    for rate in (8000, 22050, 44100, 96000):
+        a = play(base, rate)
+        b = play(kit, rate)
+        assert np.isfinite(b).all()
+        np.testing.assert_array_equal(play(kit, rate, snare_settle=0.), a)
+        np.testing.assert_array_equal(play(base, rate, snare_settle=1.), b)
+        if rate >= 22050:
+            assert not np.array_equal(a, b)
+            n = round(.025*rate)
+            assert np.linalg.norm(b[:n]) == pytest.approx(np.linalg.norm(a[:n]))
+    if model == "club":
+        before, after = [play(g, snare_mute=1.) for g in (base, kit)]
+        assert np.linalg.norm(after[800:]) < np.linalg.norm(before[800:])
+    score = Song(Track("kit", kit)(hit("snare", .1, .6)), sample_rate=22050).compile()
+    np.testing.assert_array_equal(render_score(score).audio, render_score(Score.from_json(score.to_json())).audio)
+
+
 @pytest.mark.parametrize("rate", [8000, 16000, 22050, 44100, 48000, 96000])
 @pytest.mark.parametrize("model", ["studio", "club"])
 def test_finite_repeatable_continuous_strikes(rate, model):
