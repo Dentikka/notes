@@ -24,7 +24,7 @@ LINES = [
 ]
 
 
-def build(mic, filter_position=.5, envelopes=()):
+def build(mic, filter_position=.5, envelopes=(), bridge_attack=0.):
     events = []
     for i, bar in enumerate(LINES):
         tick = 0
@@ -48,6 +48,7 @@ def build(mic, filter_position=.5, envelopes=()):
         assert tick == 16
     g = SingleCoilGuitar.dual_pick(
         bridge_only=True,
+        bridge_attack=bridge_attack,
         pick_envelopes=envelopes,
         amplified=False,
         linked_stops=True,
@@ -80,4 +81,5 @@ def build(mic, filter_position=.5, envelopes=()):
 
 path = os.getenv("NOTES_PICK_ENVELOPES")
 song = build(os.getenv("NOTES_MIC", "stack_ribbon"), float(os.getenv("NOTES_RODENT_FILTER", ".5")),
-             json.loads(Path(path).read_text(encoding="utf-8")) if path else ())
+             json.loads(Path(path).read_text(encoding="utf-8")) if path else (),
+             float(os.getenv("NOTES_BRIDGE_ATTACK", "0")))
