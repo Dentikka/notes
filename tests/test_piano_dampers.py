@@ -33,6 +33,39 @@ def test_felt_return_accounts_for_damper_travel_without_restarting_decay():
         np.testing.assert_array_equal(y, 1.)
 
 
+def test_pedal_contact_preserves_dry_keys_and_late_damping():
+    def curves(points, amount, key=58):
+        return graded_curves(points, key, SR, 1.4, .18, felt_return=1., pedal_contact=amount)
+    for points in ((), ((0., 1.),)):
+        np.testing.assert_array_equal(curves(points, 0.), curves(points, 1.))
+    for key in range(24, 89):
+        for depth in (.5, 1.):
+            points = ((0., depth), (.2, 0.), (.25, 1.), (.34, 0.))
+            for old, new in zip(curves(points, 0., key), curves(points, 1., key), strict=True):
+                assert np.all(np.diff(new) <= 1.e-12)
+                assert np.all(new <= old+1.e-12)
+                assert np.ptp(new[round(.25*SR):round(.34*SR)]) == 0.
+                np.testing.assert_array_equal(old[round(.4*SR):], new[round(.4*SR):])
+    assert curves(((0., 1.), (.2, 0.)), 1.)[0][round(.24*SR)] < curves(((0., 1.), (.2, 0.)), 0.)[0][round(.24*SR)]
+
+
+def test_pedal_contact_roundtrip():
+    base = Piano.grand(damper_model='graded', felt_return=1.)
+    assert 'pedal_contact' not in base.to_spec()
+    model = replace(base, pedal_contact=1.)
+    assert build_instrument(model.to_spec()) == model
+    with pytest.raises(ValueError, match='pedal_contact'):
+        replace(model, felt_return=0.)
+    for bad in (True, -1., 1.1, np.nan):
+        with pytest.raises(ValueError, match='pedal_contact'):
+            replace(base, pedal_contact=bad)
+    marks = [(0, 1.), (.5, 0.)]
+    a, b = [stem(score(marks, g)) for g in (base, model)]
+    np.testing.assert_array_equal(a[:SR//2], b[:SR//2])
+    assert np.linalg.norm(a-b) > 1e-5
+    np.testing.assert_array_equal(b, stem(Score.from_json(score(marks, model).to_json())))
+
+
 def test_felt_return_score_and_validation():
     source = Piano.grand(damper_model='graded')
     assert 'felt_return' not in source.to_spec()

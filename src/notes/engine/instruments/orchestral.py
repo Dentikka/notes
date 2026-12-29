@@ -143,6 +143,8 @@ class Piano(Instrument):
     In hammer models, damper_model="graded" uses separate fundamental and
     overtone losses. felt_return (0..1) adjusts contact lag under the
     pedal and residual decay in the damped register.
+    pedal_contact (0..1) adds progressive contact before the returning
+    pedal damper seats. It requires felt_return and leaves dry notes alone.
     With repeat_lift=True, a later press on the same key
     lifts the damper on its residual vibration, including with no pedal.
     key_return (0..3, also per note) adds a separate mechanical return
@@ -254,6 +256,7 @@ class Piano(Instrument):
     keyboard_spread: float = 1.
     escapement: float = 0.
     felt_return: float = 0.
+    pedal_contact: float = 0.
 
     @classmethod
     def grand(cls, **overrides):
@@ -329,6 +332,8 @@ class Piano(Instrument):
             spec.pop('escapement')
         if not self.felt_return:
             spec.pop('felt_return')
+        if not self.pedal_contact:
+            spec.pop('pedal_contact')
         if not self.key_return:
             spec.pop('key_return')
         return spec
@@ -401,6 +406,9 @@ class Piano(Instrument):
         object.__setattr__(self, 'felt_return', restrike_strength(self.felt_return, 'felt_return'))
         if self.felt_return and self.damper_model != 'graded':
             raise ValueError('felt_return requires graded dampers')
+        object.__setattr__(self, 'pedal_contact', restrike_strength(self.pedal_contact, 'pedal_contact'))
+        if self.pedal_contact and not self.felt_return:
+            raise ValueError('pedal_contact requires felt_return')
         if self.escapement and not self.rapid_touch:
             raise ValueError('escapement requires rapid_touch')
         object.__setattr__(self, 'repetition_damping', restrike_strength(self.repetition_damping, 'repetition_damping'))
@@ -519,7 +527,7 @@ class Piano(Instrument):
                 v = replace(v, damper_motion=((0., 1.),))
             if self.damper_model == 'graded':
                 return render_graded(self._render_key, v, ctx, rng, limit=self.release_time(), release=self.release,
-                                     felt_return=self.felt_return)
+                                     felt_return=self.felt_return, pedal_contact=self.pedal_contact)
             if v.damper_motion or self.damper_model == 'felt':
                 return render_release(self._render_key, v, ctx, rng, limit=self.release_time(),
                                       release=self.release, felt=self.damper_model == 'felt')
