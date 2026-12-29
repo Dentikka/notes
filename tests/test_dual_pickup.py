@@ -3,10 +3,38 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from notes import Note, Score, SingleCoilGuitar, Song, Track, place
-from notes.ears.pick_envelopes import fit_pick_envelopes, fit_pick_treble
+from notes.ears.pick_envelopes import fit_electric_losses, fit_pick_envelopes, fit_pick_treble
 from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.coil import OPEN
 from notes.engine.dual_pickup import modes
+
+
+def test_sustained_electric_fret_loss_and_position_isolation():
+    sr = 24000
+    t = np.arange(round(2.2*sr))/sr
+    tone = np.sin(2*np.pi*440*t)
+    ref = tone*10**(-9*t/20.)
+    syn = tone*10**(-3*t/20.)
+    table = fit_electric_losses([(1, 5, ref, syn)], sr)
+    assert table[0][:2] == (1, 5)
+    assert table[0][2] == pytest.approx(5.7, abs=.05)
+    assert not any(table[0][3:])
+    for bad in ([], [(1, 5, ref[:20], syn)], [(1, 5, ref*0, syn)], [(0, 5, ref, syn)]):
+        with pytest.raises(ValueError):
+            fit_electric_losses(bad, sr)
+    base = SingleCoilGuitar.dual_pick(length_loss=1., amplified=False)
+    assert "fret_losses" not in base.to_spec()
+    tuned = build_instrument(replace(base, fret_losses=table).to_spec())
+    with pytest.raises(ValueError, match="fret_losses"):
+        replace(tuned, length_loss=0.)
+    for bad in (table*2, [(7, 0, *([0.]*6))], [(1, 5, *([np.nan]*6))], [(1, 5)]):
+        with pytest.raises(ValueError, match="fret_losses"):
+            replace(base, fret_losses=bad)
+    for wire in (1, 2):
+        v = Voice(440., 69, 1.5, .75, dict(string=wire))
+        a, b = [m.voice(v, RenderContext(sr, 90), np.random.default_rng(411)) for m in (base, tuned)]
+        np.testing.assert_array_equal(a[:4800], b[:4800])
+        assert np.array_equal(a, b) == (wire == 2)
 
 
 def test_pick_treble_respects_frets_and_shape():

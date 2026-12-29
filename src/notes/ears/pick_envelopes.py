@@ -6,6 +6,58 @@ import numpy as np
 from notes.engine.coil import OPEN
 
 
+def _sustain_levels(audio, sr, hz):
+    x = np.asarray(audio, dtype=float)
+    if x.ndim != 1 or len(x) < round(2.2*sr) or not np.isfinite(x).all():
+        raise ValueError("need 2.2 s of aligned, finite mono DI")
+    half = round(.1*sr)
+    nfft = 1 << (round(.3*sr)-1).bit_length()
+    bins = np.fft.rfftfreq(nfft, 1./sr)
+    window = np.hanning(2*half)
+    rows = []
+    for t in (.2, .5, .9, 1.3, 1.7, 2.1):
+        i = round(t*sr)
+        p = abs(np.fft.rfft(x[i-half:i+half]*window, nfft))**2
+        if p.sum() < 1.e-12:
+            raise ValueError("silent analysis frame")
+        energy = [p[abs(bins-j*hz) < min(.4*hz, 14+.015*j*hz)].sum() for j in range(1, 7)]
+        rows.append([*energy, p.sum()])
+    return 10*np.log10(1.e-12+np.array(rows)[:, :6]/rows[0][-1])
+
+
+def fit_electric_losses(notes, sr):
+    """Estimate extra losses for dual_pick from paired sustained DI.
+
+    Use (string, fret, reference, synthetic) rows at matching pickup, pitch
+    and velocity. Ignore unsupported partials and late noise-floor frames.
+    Take the median across repeats for each position independently.
+    """
+    if type(sr) is not int or sr < 24000:
+        raise ValueError("expected sample rate of at least 24000 Hz")
+    groups = {}
+    elapsed = np.array([.3, .7, 1.1, 1.5, 1.9])
+    for wire, fret, ref, syn in notes:
+        if type(wire) is not int or not 1 <= wire <= 6 or type(fret) is not int or not 0 <= fret <= 24:
+            raise ValueError("expected string 1..6 and fret 0..24")
+        hz = 440.*2**((OPEN[wire-1]+fret-69)/12.)
+        a, b = (_sustain_levels(x, sr, hz) for x in (ref, syn))
+        keep = (np.minimum(a[0], b[0]) > -35.) & (np.minimum(a[1:], b[1:]) > -54.)
+        residual = (b[1:]-b[0])-(a[1:]-a[0])
+        parts = groups.setdefault((wire, fret), [[] for _ in range(6)])
+        for k in range(6):
+            valid = keep[:, k]
+            if valid.sum() >= 2:
+                dt = elapsed[valid]
+                parts[k].append(dt @ residual[valid, k]/(dt @ dt + .4))
+    if not groups:
+        raise ValueError("no notes")
+    rows = []
+    for (wire, fret), parts in sorted(groups.items()):
+        rates = [np.median(part) if part else 0. for part in parts]
+        rows.append((wire, fret, *map(float, np.clip(rates, -8., 14.).round(3))))
+    return tuple(rows)
+
+
 def fit_fret_level(audio, sr, change):
     """Return a linked note's fret_level_db from an isolated DI transition.
 

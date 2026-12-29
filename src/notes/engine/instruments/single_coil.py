@@ -175,6 +175,7 @@ class SingleCoilGuitar(Instrument):
     fret_excitation: float = 0.
     pull_off_level: float = 0.
     pick_treble: tuple = ()
+    fret_losses: tuple[tuple[float, ...], ...] = ()
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -207,6 +208,8 @@ class SingleCoilGuitar(Instrument):
 
         For a direct signal use amplified=False. The integrated layout
         supersedes the optional layout and wire_response of flex_pick.
+        fret_losses rows give string, fret and extra dB/s for H1 to H6
+        on a held note. Use the same position map across pickup switches.
         pick_treble accepts six rows of four dB offsets at 50, 140, 295
         and 405 ms for upper modes. Empty rows leave a string unchanged.
         pick_envelopes accepts six tables of (seconds, H1 gain, H2 gain, ...)
@@ -301,6 +304,20 @@ class SingleCoilGuitar(Instrument):
         if rows and self.pick_model != 'dual':
             raise ValueError('pick_treble requires dual_pick')
         object.__setattr__(self, 'pick_treble', tuple(tuple(map(float, r)) for r in rows) if any(rows) else ())
+        if not isinstance(self.fret_losses, (list, tuple)):
+            raise ValueError('fret_losses must be a sequence')
+        losses = {}
+        for row in self.fret_losses:
+            if not isinstance(row, (tuple, list)) or len(row) != 8:
+                raise ValueError('fret_losses needs string, fret and six loss rates')
+            wire, fret, *values = row
+            if (type(wire) is not int or not 1 <= wire <= 6 or type(fret) is not int
+                    or not 0 <= fret <= 24 or (wire, fret) in losses):
+                raise ValueError('fret_losses needs distinct positions on strings 1..6 and frets 0..24')
+            losses[wire, fret] = (wire, fret, *(_control('fret_losses', x, -8., 14.) for x in values))
+        if losses and (self.pick_model != 'dual' or not self.length_loss):
+            raise ValueError('fret_losses requires dual_pick with length_loss')
+        object.__setattr__(self, 'fret_losses', tuple(losses.values()))
         if self.bridge_profile not in ('standard', 'warm'):
             raise ValueError('bridge_profile must be standard or warm')
         if self.bridge_profile != 'standard' and not self.bridge_only:
@@ -436,6 +453,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('pick_envelopes')
         if not self.pick_treble:
             spec.pop('pick_treble')
+        if not self.fret_losses:
+            spec.pop('fret_losses')
         for key in ('pick_softness', 'pick_focus', 'length_loss', 'wire_dispersion', 'wound_loss', 'b_string_loss'):
             if not getattr(self, key):
                 spec.pop(key)
@@ -647,6 +666,8 @@ class SingleCoilGuitar(Instrument):
         edge_time = np.exp(-17.*t)
         lift *= self.attack_colour*(.23 if legato else 1.)
         slow = slope/self.sustain
+        position = (i+1, v.pitch-OPEN[i])
+        losses = next((r[2:] for r in self.fret_losses if r[:2] == position), ())
         plain = self.b_string_loss if i == 1 else 0.
         if self.length_loss:
             late_rate = dual_pickup.settled_loss(i, h, 1./scale, wound_loss=self.wound_loss)
@@ -656,6 +677,14 @@ class SingleCoilGuitar(Instrument):
                 settled = slope + self.length_loss * (late_rate - slope)
                 extra = dual_pickup.b_string_loss(mode*v.freq, 1./scale, slope, settled)
                 clock = dual_pickup.b_string_clock(t) * (plain/self.sustain)
+            if losses:
+                # Bound the correction at both ends of the loss transition.
+                floor = np.minimum(slow, slow+change_rate)
+                if plain:
+                    floor = floor + extra*(plain/self.sustain)
+                nloss = min(len(h), len(losses))
+                local = np.maximum(np.asarray(losses[:nloss])/self.sustain, -.8*floor[:nloss])
+                held = np.clip(t-.2, 0., 2.6)
         onset = np.exp(-t/tau)
         flex = self.pick_model == 'flex'
         softness = self.pick_softness if not legato else 0.
@@ -735,6 +764,8 @@ class SingleCoilGuitar(Instrument):
                     decay_db += change_rate[k]*elapsed
                     if plain:
                         decay_db += extra[k]*clock
+                    if losses and k < nloss:
+                        decay_db += local[k]*held
                 envelope = np.exp((np.log(10.)/20.)*(lift[k]*onset-decay_db))
                 if softness:
                     change = held_db[k] + (attack_db[k]-held_db[k])*contact_decay
