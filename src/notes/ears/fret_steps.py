@@ -6,6 +6,7 @@ from scipy.signal import resample_poly
 
 from notes.ears.pick_envelopes import fit_fret_level
 from notes.ears.transcribe import pitch_track
+from notes.engine.instruments.strings import _STANDARD_TUNING
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,64 @@ def fit_hammer_level(steps):
     if len(groups) < 3:
         raise ValueError("expected at least three destination pitches")
     return float(np.median([np.median(group) for group in groups.values()]))
+
+
+def hammer_bands(audio, sr, step):
+    """Relative H1–H5 levels (dB) in two 40 ms windows after a left-hand stop."""
+    if type(sr) is not int or not 12000 <= sr <= 192000 or not isinstance(step, FretStep):
+        raise ValueError("expected a fret step and sample rate in 12000..192000")
+    x = np.asarray(audio, dtype=float)
+    if (x.ndim != 1 or not np.isfinite(x).all() or not 0 <= step.change <= len(x)/sr-.11
+            or not 41 <= step.pitch <= 84):
+        raise ValueError("expected finite mono audio through 110 ms after the change")
+    hz = 440.*2**((step.pitch-69)/12.)
+    size = 1 << int(.16*sr).bit_length()
+    freq = np.fft.rfftfreq(size, 1/sr)
+    result = []
+    for offset in (.015, .070):
+        first = round((step.change+offset)*sr)
+        u = x[first:round((step.change+offset+.04)*sr)]
+        p = abs(np.fft.rfft(u*np.hanning(len(u)), size))**2
+        if p.sum() < 1.e-14:
+            raise ValueError("silent hammer-on")
+        bands = [p[abs(freq-hz*i) < .22*hz].sum()/p.sum() for i in range(1, 6)]
+        result.append(10*np.log10(1.e-6+np.array(bands)))
+    return np.array(result)
+
+
+def fit_hammer_response(pairs):
+    """Fit bounded dB corrections per string, interval and destination fret.
+
+    Pass (string, FretStep, recorded bands, synthesized bands) rows.
+    Take medians over repeated strokes, then smooth over nearby frets.
+    Never transfer a response between intervals or across strings.
+    """
+    groups = {}
+    for wire, step, ref, syn in pairs:
+        if type(wire) is not int or not 1 <= wire <= 6 or not isinstance(step, FretStep):
+            raise ValueError("expected string number and fret step")
+        fret = step.pitch-_STANDARD_TUNING[6-wire]
+        if type(step.interval) is not int or type(fret) is not int or not 1 <= step.interval <= fret <= 20:
+            raise ValueError("expected a playable ascending interval")
+        a, b = np.asarray(ref, float), np.asarray(syn, float)
+        if a.shape != (2, 5) or b.shape != a.shape or not np.isfinite([a, b]).all():
+            raise ValueError("expected two finite 2 by 5 matrices")
+        delta = np.maximum(a, -40.)-np.maximum(b, -40.)
+        groups.setdefault((wire, step.interval), {}).setdefault(fret, []).extend(delta)
+    if not groups:
+        raise ValueError("no hammer-ons")
+    rows = []
+    for (wire, interval), notes in sorted(groups.items()):
+        keys = np.array(sorted(notes))
+        medians = np.stack([np.median(notes[k], axis=0) for k in keys])
+        for fret in range(max(interval, min(notes)-1), min(20, max(notes)+1)+1):
+            distance = abs(keys-fret)
+            if distance.min() > 1:
+                continue
+            weights = np.exp(-.5*(distance/2.5)**2)
+            change = np.average(medians, axis=0, weights=weights)
+            rows.append((wire, interval, fret, *np.clip(.75*change, -8., 8.).tolist()))
+    return tuple(rows)
 
 
 def fret_steps(audio, sr, *, step=1, open_pitch=64):
