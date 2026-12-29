@@ -60,12 +60,18 @@ def limit(x: np.ndarray, sr: int, ceiling_db: float = -1.0, window: float = 0.00
     guarantees the smoothed gain never exceeds what any sample needs: every value averaged
     at sample n is a minimum over a window that contains n.
     """
+    gain, reduction = limiter_gain(x, sr, ceiling_db, window)
+    return (x if gain is None else x * gain), reduction
+
+
+def limiter_gain(x: np.ndarray, sr: int, ceiling_db: float = -1.0, window: float = .005):
+    """Return one linked gain curve for the mix and its stems, or None for unity."""
     ceiling = db_to_gain(ceiling_db)
     peaks = np.max(np.abs(np.atleast_2d(x)), axis=0)
     need = np.minimum(1.0, ceiling / np.maximum(peaks, 1e-12))
     if need.min() >= 1.0:
-        return x, 0.0
+        return None, 0.0
     size = 2 * max(1, int(window * sr)) + 1
     gain = uniform_filter1d(minimum_filter1d(need, size=size, mode="nearest"), size=size, mode="nearest")
     gain = np.minimum(gain, need)
-    return x * gain, -gain_to_db(float(gain.min()))
+    return gain, -gain_to_db(float(gain.min()))

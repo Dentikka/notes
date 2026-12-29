@@ -162,15 +162,18 @@ class Song:
             master={"loudness": self.loudness, "ceiling": self.ceiling},
         )
 
-    def render(self, path: str | Path | None = None, *, bits: int = 16, workers: int = 1) -> RenderResult:
+    def render(self, path: str | Path | None = None, *, bits: int = 16, workers: int = 1,
+               keep_stems: bool = False) -> RenderResult:
         """Render to audio; also writes a WAV file when `path` is given.
 
         `workers` > 1 renders tracks in parallel processes (same output); scripts that use it
         must guard their top level with ``if __name__ == "__main__":``.
+        keep_stems=True retains aligned stereo tracks with the same master
+        gain and limiting as the mix. Each takes one additional mix buffer.
         """
         from notes.engine.mixer import render_score
 
-        result = render_score(self.compile(), workers=workers)
+        result = render_score(self.compile(), workers=workers, keep_stems=keep_stems)
         if path is not None:
             result.write(path, bits=bits)
         return result
