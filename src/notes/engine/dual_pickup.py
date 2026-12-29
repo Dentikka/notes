@@ -214,6 +214,26 @@ def high_e_attack(amount, hz):
     return tuple((step[0], *row.tolist()) for step, row in zip(steps, 10.**(amount*db/20.), strict=True))
 
 
+def fret_excitation(gain, wire, h, interval, amount, ratio):
+    """Relative mode energy at a left-hand stop on the warm bridge.
+
+    Hammering the lower strings feeds several low modes. The finger
+    releasing a treble string gives a narrower pulse around H5–H6.
+    Preserve the signs and total modal power of the incoming note.
+    """
+    if interval > 0 and wire >= 3:
+        strength = (5., 6., 7.)[wire-3]
+        db = strength*np.interp(h, (1., 2., 4., 6., 10., 14.), (0., .72, 1., 1., .42, 0.))
+    elif interval < 0 and wire < 2:
+        # Near the nut a fixed boost overstates the finger release.
+        weight = np.interp(12.*np.log2(ratio), (4., 10.), (0., 1.))
+        db = weight*np.interp(h, (1., 3., 4., 5., 6., 8.), (0., 0., 2., 5., 4., 0.))
+    else:
+        return gain
+    shaped = gain * 10.**(amount * db / 20.)
+    return shaped * (np.linalg.norm(gain) / max(np.linalg.norm(shaped), 1.e-12))
+
+
 def bridge_response(wire, h, hz):
     """Settled level and short-lived excess for the bridge humbucker.
 

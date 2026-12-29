@@ -65,6 +65,37 @@ def test_fret_response_only_changes_linked_notes():
     np.testing.assert_array_equal(stem(score(base, picked)), stem(score(model, picked)))
 
 
+def test_fret_excitation_is_specific_to_gesture_and_string():
+    base = SingleCoilGuitar.dual_pick(amplified=False, bridge_only=True, linked_stops=True,
+                                     bridge_profile="warm", fret_response=1.)
+    assert "fret_excitation" not in base.to_spec()
+    model = replace(base, fret_excitation=1.)
+    assert build_instrument(model.to_spec()) == model
+    for opts in (dict(linked_stops=False), dict(bridge_profile="standard"), dict(fret_excitation=np.nan)):
+        with pytest.raises(ValueError, match="fret_excitation"):
+            replace(model, **opts)
+    for wire, a, b, active in ((1, 76, 74, True), (1, 67, 65, False), (2, 70, 72, False),
+                               (3, 60, 62, False), (4, 57, 59, True), (6, 48, 46, False)):
+        notes = [(0, Note(a, .25, .75).param(string=wire)),
+                 (.25, Note(b, .23, .75).param(string=wire, legato=True))]
+        plain, changed = [stem(score(g, notes)) for g in (base, model)]
+        np.testing.assert_array_equal(plain[:, :5900], changed[:, :5900])
+        assert np.array_equal(plain, changed) != active
+    np.testing.assert_array_equal(stem(score(model, notes)), stem(Score.from_json(score(model, notes).to_json())))
+
+
+def test_finger_energy_and_polarity():
+    from notes.engine.dual_pickup import fret_excitation
+
+    h = np.arange(1., 40.)
+    g = (-1.)**h/h
+    for wire, interval in ((0, -2.), (5, 2.)):
+        y = fret_excitation(g, wire, h, interval, 1., 2.)
+        np.testing.assert_array_equal(np.sign(y), np.sign(g))
+        assert np.linalg.norm(y) == pytest.approx(np.linalg.norm(g))
+        assert abs(y[4]/y[0]) > abs(g[4]/g[0])
+
+
 def test_fret_gain_preserves_polarity_and_norm():
     from notes.engine.dual_pickup import fret_gains
 
