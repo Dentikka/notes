@@ -354,6 +354,31 @@ def _fit(args: argparse.Namespace) -> int:
     return 0
 
 
+def _guitar_chord(args: argparse.Namespace) -> int:
+    """Report one isolated sweep without loading a transcription model."""
+    from notes.ears import load
+    from notes.ears.guitar_voicing import GuitarVoicingModel
+    from notes.ears.string_onsets import detect_strum
+
+    model = GuitarVoicingModel()
+    if args.profile:
+        model = model.from_dict(json.loads(Path(args.profile).read_text(encoding="utf-8")))
+    audio = load(args.audio, sr=48000).mean(axis=0)
+    chord = model.detect(audio, 48000)
+    if chord is None:
+        print(json.dumps({"frets": None, "reason": "no playable voicing"}))
+        return 1
+    result = dict(pitches=chord.pitches, frets=chord.frets, alternatives=chord.shapes[1:3])
+    try:
+        onset = detect_strum(audio, 48000, chord.frets)
+    except ValueError as exc:
+        result.update(direction=None, reason=str(exc))
+    else:
+        result.update(direction=onset.direction, contacts_ms=onset.contacts_ms, margin=onset.margin)
+    print(json.dumps(result, allow_nan=False))
+    return 0
+
+
 def _transcribe(args: argparse.Namespace) -> int:
     import numpy as np
 
@@ -553,6 +578,10 @@ def main(argv: list[str] | None = None) -> int:
                        help="spectral band in Hz for --texture-window")
     audit.add_argument("-o", "--out", required=True, help="JSON diagnostic report")
     audit.set_defaults(func=_audit_note)
+    chord = sub.add_parser("guitar-chord", help="estimate notes, frets and direction of one isolated guitar stroke")
+    chord.add_argument("audio", help="clean chord with at least 970 ms of sustain")
+    chord.add_argument("--profile", help="optional harmonic calibration JSON for this guitar and pickup")
+    chord.set_defaults(func=_guitar_chord)
     trans = sub.add_parser("transcribe", help="extract notes from an isolated stem and render a reconstruction")
     trans.add_argument("reference")
     trans.add_argument("-o", "--out", required=True)
