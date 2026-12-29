@@ -18,7 +18,8 @@ def stroke(name, *, kit=STUDIO, sr=24000, vel=0.7, seed=423, **params):
     return kit.voice(v, RenderContext(sr, 105.0), np.random.default_rng(seed))
 
 
-CONTACTS = [("kick", "kick_rebound"), ("tom_floor", "floor_contact"), ("tom_floor", "floor_strike")]
+CONTACTS = [("kick", "kick_rebound"), ("tom_floor", "floor_contact"), ("tom_floor", "floor_strike"),
+            ("tom_floor", "floor_rebound")]
 
 
 @pytest.mark.parametrize("rate", [8000, 24000, 44100, 96000])
