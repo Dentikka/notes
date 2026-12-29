@@ -10,6 +10,7 @@ from scipy.signal import butter, fftconvolve, find_peaks, sosfiltfilt
 from notes.ears.transcribe import pitch_track
 from notes.engine.base import RenderContext, Voice
 from notes.engine.bow_phrase import bow_response
+from notes.engine.finger import FingerStyle
 from notes.engine.instruments.orchestral import Cello, Violin
 
 
@@ -254,6 +255,32 @@ def fit_finger_pulses(audio, sr, pitch):
             continue
         result.append((float(track.t[left]), float(track.t[peak]), float(track.t[right]), float(y[peak])))
     return tuple(result)
+
+
+def fit_finger_style(notes, sr):
+    """Pool isolated (MIDI pitch, audio) notes of one vibrato style.
+
+    Fit timing and depth without retaining a pitch contour. Each note
+    contributes once regardless of duration. Single pushes contribute
+    their attack and depth but do not determine the repetition period.
+    """
+    takes = []
+    periods = []
+    for pitch, audio in notes:
+        rows = np.asarray(fit_finger_pulses(audio, sr, pitch))
+        if not len(rows):
+            continue
+        start, top, end, depth = rows.T
+        width = end-start
+        if len(rows) > 1:
+            periods.append(float(np.median(np.diff(top))))
+        takes.append([start[0], np.median(width), np.median((top-start)/width),
+                      np.median(depth[1:] if len(rows) > 1 else depth), depth[0]])
+    if len(takes) < 3 or not periods:
+        raise ValueError("need three voiced notes including at least one repeated push")
+    period = float(np.median(periods))
+    delay, width, crest, depth, first = np.median(takes, axis=0).tolist()
+    return FingerStyle(delay, period, float(np.clip(width/period, .2, 1.)), crest, depth, first)
 
 
 def bow_spread(audio, sr, pitch, *, count=3):

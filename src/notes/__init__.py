@@ -61,6 +61,7 @@ from notes.engine import (
     VoicedPiano,
     render_score,
 )
+from notes.engine.finger import FingerStyle
 from notes.ir import Score
 from notes.lang import (
     E,
@@ -165,6 +166,7 @@ __all__ = [
     "T",
     "Track",
     "rock_guitar",
+    "FingerStyle",
     "revoice_rock_guitars",
     "W",
     "bars",

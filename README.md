@@ -40,6 +40,13 @@ to the attack. When the result is nonempty, use
 `note.param(vibrato_pulses=result)`. Each row contains start, crest and
 end in seconds, followed by peak upward excursion in semitones.
 
+To transfer a player's vibrato to new pitches, use
+`style = notes.ears.fit_finger_style(takes, sr)` on at least three
+isolated, onset-trimmed `(midi_pitch, mono_audio)` pairs with the same
+technique. At least one take must contain multiple pushes. Pass
+`finger=style` to `rock_guitar`. Only six numeric controls are retained
+in the style. Compiled scores store the generated gestures per note.
+
 For an existing electric guitar score, `revoice_rock_guitars(score,
 {"solo": "lead", "west": "left", "east": "right"})` returns a new score
 with those instruments and effect chains replaced. Pass `reset_touch=True`
