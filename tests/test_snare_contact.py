@@ -17,6 +17,31 @@ def play(kit, rate=22050, vel=0.71, key=38, seed=59, **params):
     return kit.voice(v, RenderContext(rate, 100.0), np.random.default_rng(seed))
 
 
+def test_rim_response_tracks_velocity_without_altering_other_strokes():
+    base = RockKit.acoustic(snare_model="club")
+    kit = replace(base, rim_response=1.)
+    assert "rim_response" not in base.to_spec()
+    for bad in (-1., True, np.nan, 1.01):
+        with pytest.raises(ValueError, match="rim_response"):
+            replace(base, rim_response=bad)
+    with pytest.raises(ValueError, match="rim_response"):
+        RockKit.acoustic(rim_response=1.)
+    for opts in ({}, dict(rimshot=1., wires=0.), dict(snare_mute=.5, rimshot=1.),
+                 dict(key=36), dict(snare_model="studio"), dict(snare_model="legacy")):
+        np.testing.assert_array_equal(play(base, **opts), play(kit, **opts))
+    for sr in (8000, 44100, 96000):
+        def strike(v, sr=sr):
+            return play(kit, sr, vel=v, rimshot=1.)
+        strong = strike(.9)
+        old = play(base, sr, vel=.9, rimshot=1.)
+        np.testing.assert_array_equal(strong, play(base, sr, vel=.9, rimshot=1., rim_response=1.))
+        n = round(.025*sr)
+        assert np.linalg.norm(strong[:n]) == pytest.approx(np.linalg.norm(old[:n]))
+        def tail_ratio(x, sr=sr):
+            return np.linalg.norm(x[sr//6:])/np.linalg.norm(x)
+        assert tail_ratio(strong) < .6*tail_ratio(strike(.3))
+
+
 @pytest.mark.parametrize("model", ["studio", "club"])
 def test_stick_pulse_preserves_strike_energy_and_tail(model):
     base = RockKit.acoustic(snare_model=model, snare_settle=1.)
