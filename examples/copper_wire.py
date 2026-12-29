@@ -34,7 +34,7 @@ BARS = [
 END = 4 * len(BARS)
 
 
-def build(amount, *, neck_only=False):
+def build(amount, *, neck_only=False, warm=False, excitation=0.):
     lead, bass, kit = [], [], []
     for i, (root, bar) in enumerate(BARS):
         tick = 0
@@ -77,6 +77,10 @@ def build(amount, *, neck_only=False):
         amplified=False,
         linked_stops=True,
         neck_only=neck_only,
+        bridge_only=warm,
+        bridge_profile="warm" if warm else "standard",
+        bridge_attack=float(warm),
+        fret_excitation=excitation,
         fret_response=amount,
         pick_softness=1.0,
         pick_focus=1.0,
@@ -109,5 +113,7 @@ def build(amount, *, neck_only=False):
 
 song = build(
     {"before": 0.0, "hammer": (1.0, 0.0), "after": 1.0}[os.getenv("NOTES_COPPER", "after")],
-    neck_only={"both": False, "neck": True}[os.getenv("NOTES_COPPER_PICKUP", "both")],
+    neck_only={"both": False, "neck": True, "warm": False}[os.getenv("NOTES_COPPER_PICKUP", "both")],
+    warm=os.getenv("NOTES_COPPER_PICKUP") == "warm",
+    excitation=float(os.getenv("NOTES_COPPER_EXCITATION", "0")),
 )

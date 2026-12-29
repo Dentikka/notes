@@ -172,6 +172,7 @@ class SingleCoilGuitar(Instrument):
     pick_envelopes: tuple = ()
     bridge_attack: float = 0.
     bridge_profile: str = "standard"
+    fret_excitation: float = 0.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -221,6 +222,8 @@ class SingleCoilGuitar(Instrument):
         With linked_stops=True, fret_response=1 changes the excitation
         of linked hammer-ons and pull-offs according to the interval.
         A pair (hammer-on, pull-off) controls the two techniques separately.
+        For the warm bridge, fret_excitation (0..1) adds finger-driven
+        upper modes at a linked stop, independently of the pick attack.
         """
         options = dict(pick_model='dual', pick_lead=electric_launch.MAX_LEAD, polarization=.12)
         return cls.wide_pick(**{**options, **overrides})
@@ -282,6 +285,9 @@ class SingleCoilGuitar(Instrument):
             raise ValueError('bridge_profile must be standard or warm')
         if self.bridge_profile != 'standard' and not self.bridge_only:
             raise ValueError('bridge_profile requires bridge_only')
+        object.__setattr__(self, 'fret_excitation', _control('fret_excitation', self.fret_excitation, 0., 1.))
+        if self.fret_excitation and not (self.linked_stops and self.bridge_profile == 'warm'):
+            raise ValueError('fret_excitation requires linked_stops and warm bridge_profile')
         if self.bridge_attack and self.pick_envelopes and self.pick_envelopes[0]:
             raise ValueError('bridge_attack conflicts with an explicit high E pick envelope')
         if self.wire_response and self.pick_model != 'flex':
@@ -399,6 +405,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('bridge_attack')
         if self.bridge_profile == 'standard':
             spec.pop('bridge_profile')
+        if not self.fret_excitation:
+            spec.pop('fret_excitation')
         if not self.pick_envelopes:
             spec.pop('pick_envelopes')
         for key in ('pick_softness', 'pick_focus', 'length_loss', 'wire_dispersion', 'wound_loss', 'b_string_loss'):
@@ -601,6 +609,9 @@ class SingleCoilGuitar(Instrument):
             if strength:
                 gain = dual_pickup.fret_gains(gain, h, 1./scale, interval, strength, pick,
                                               neck_profile=self.neck_profile, bridge_only=self.bridge_only)
+        if incoming is not None and self.fret_excitation:
+            gain = dual_pickup.fret_excitation(gain, i, h, v.pitch-incoming.previous_pitch,
+                                               self.fret_excitation, 1./scale)
         edge_time = np.exp(-17.*t)
         lift *= self.attack_colour*(.23 if legato else 1.)
         slow = slope/self.sustain
