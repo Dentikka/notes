@@ -17,6 +17,27 @@ def play(kit, rate=22050, vel=0.71, key=38, seed=59, **params):
     return kit.voice(v, RenderContext(rate, 100.0), np.random.default_rng(seed))
 
 
+def test_studio_low_mode_changes_energy_distribution_only():
+    base = RockKit.acoustic(stick_pulse=1., snare_settle=1.)
+    kit = replace(base, snare_low_mode=1.)
+    assert "snare_low_mode" not in base.to_spec()
+    for bad in (True, np.nan, -.1, 1.1):
+        with pytest.raises(ValueError, match="snare_low_mode"):
+            replace(base, snare_low_mode=bad)
+    with pytest.raises(ValueError, match="snare_low_mode"):
+        RockKit.acoustic(snare_model="club", snare_low_mode=.5)
+    for opts in (dict(key=36), dict(rimshot=1.), dict(snare_mute=1.), dict(snare_model="club")):
+        np.testing.assert_array_equal(play(base, **opts), play(kit, **opts))
+    for rate in (8000, 24000, 44100, 96000):
+        a, b = [play(model, rate) for model in (base, kit)]
+        np.testing.assert_array_equal(play(base, rate, snare_low_mode=1.), b)
+        n = round(.025*rate)
+        assert np.linalg.norm(a[:n]) == pytest.approx(np.linalg.norm(b[:n]))
+        window = np.hanning(round(.08*rate))
+        p, q = [abs(np.fft.rfft(x[:len(window)]*window, rate)) for x in (a, b)]
+        assert np.linalg.norm(q[95:135]) > np.linalg.norm(p[95:135])
+
+
 def test_rim_response_tracks_velocity_without_altering_other_strokes():
     base = RockKit.acoustic(snare_model="club")
     kit = replace(base, rim_response=1.)

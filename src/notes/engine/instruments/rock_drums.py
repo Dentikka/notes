@@ -226,6 +226,8 @@ class RockKit(Instrument):
     An empty per-note list restores the kit's regular snare mode selection.
     ``wire_brightness`` (0..2, default 0) adds direct high-passed wire noise.
     ``wire_tau`` (.005.. .2 seconds at decay=1) controls its amplitude decay.
+    ``snare_low_mode`` (0..1) adds a short low resonance to the studio
+    close pair. Its relative level falls on stronger hits.
     ``rim_response`` (0..1) varies the ringing modes of club rimshots
     with velocity. Bare heads and strokes muted by at least half bypass it.
     ``stick_pulse`` (0..1) adjusts the first milliseconds of snare contact
@@ -320,6 +322,7 @@ class RockKit(Instrument):
     snare_settle: float = 0.
     stick_pulse: float = 0.
     rim_response: float = 0.
+    snare_low_mode: float = 0.
 
     @classmethod
     def acoustic(cls, **overrides):
@@ -334,6 +337,9 @@ class RockKit(Instrument):
         object.__setattr__(self, 'snare_settle', unit(self.snare_settle, 'snare_settle'))
         object.__setattr__(self, 'stick_pulse', unit(self.stick_pulse, 'stick_pulse'))
         object.__setattr__(self, 'rim_response', unit(self.rim_response, 'rim_response'))
+        object.__setattr__(self, 'snare_low_mode', unit(self.snare_low_mode, 'snare_low_mode'))
+        if self.snare_low_mode and self.snare_model != 'studio':
+            raise ValueError('snare_low_mode requires a studio snare')
         if self.rim_response and self.snare_model != 'club':
             raise ValueError('rim_response requires a club snare')
         if self.stick_pulse and self.snare_model == 'legacy':
@@ -398,7 +404,7 @@ class RockKit(Instrument):
         if self.shell_model == 'legacy':
             spec.pop('shell_model')
         for key in ('shell_overheads', 'shell_ambience', 'kick_rebound', 'floor_contact',
-                    'floor_strike', 'snare_settle', 'stick_pulse', 'rim_response'):
+                    'floor_strike', 'snare_settle', 'stick_pulse', 'rim_response', 'snare_low_mode'):
             if not getattr(self, key):
                 spec.pop(key)
         return spec
@@ -513,12 +519,14 @@ class RockKit(Instrument):
             controls['snare_model'] = snare
             if snare != 'club':
                 controls['rim_response'] = 0.
+            if snare != 'studio':
+                controls['snare_low_mode'] = 0.
         if active:
             for key in ('wires', 'rimshot'):
                 if key in v.params:
                     controls[key] = unit(v.params[key], key)
         for key in ('damped_snare', 'resonant_snare', 'wire_brightness', 'wire_tau', 'snare_modes',
-                    'snare_settle', 'stick_pulse', 'rim_response'):
+                    'snare_settle', 'stick_pulse', 'rim_response', 'snare_low_mode'):
             if key in v.params:
                 if name != 'snare':
                     raise ValueError(f'{key} requires a snare sound')

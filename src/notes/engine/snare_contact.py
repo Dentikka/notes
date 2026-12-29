@@ -272,6 +272,13 @@ def strike(kit, sr, rng, velocity, position, mute):
             pulse *= np.sqrt((1.-weight)+weight*factor*(power.sum()/total))
     level = force(model, v, point, wires, rim, pressure)
     start = signal[: max(1, round(0.025 * sr * kit.decay))]
+    if kit.snare_low_mode:
+        # 116 Hz component observed on the studio close pair. Preserve
+        # the 25 ms level anchor, without consuming another noise draw.
+        amount = kit.snare_low_mode * (1.-mute) * (1.-rim) * (.135-.05*v)
+        amplitude = amount * np.sqrt(np.mean(start*start))
+        low = -np.expm1(-u/.005) * np.exp(-u/.020)
+        signal += amplitude * low * np.sin(2*np.pi*116.*t)
     anchor = max(np.sqrt(np.mean(start * start)), 1.0e-7)
     signal *= 10.0 ** (level / 20.0) * min(1.0, v / 0.05) / anchor
     return kit.level * fade(signal, sr, fade_out=min(0.025 * kit.decay, 0.03))
