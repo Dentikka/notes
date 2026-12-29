@@ -141,7 +141,9 @@ class Piano(Instrument):
     Per-note undamped=True also free-rings without a pedal event; it models the
     absence of a key damper, not sympathetic resonance or a universal key range.
     In hammer models, damper_model="graded" uses separate fundamental and
-    overtone losses. With repeat_lift=True, a later press on the same key
+    overtone losses. felt_return (0..1) adjusts contact lag under the
+    pedal and residual decay in the damped register.
+    With repeat_lift=True, a later press on the same key
     lifts the damper on its residual vibration, including with no pedal.
     key_return (0..3, also per note) adds a separate mechanical return
     at physical key-up, including under pedal and on undamped treble keys.
@@ -251,6 +253,7 @@ class Piano(Instrument):
     stereo_width: float = 0.
     keyboard_spread: float = 1.
     escapement: float = 0.
+    felt_return: float = 0.
 
     @classmethod
     def grand(cls, **overrides):
@@ -324,6 +327,8 @@ class Piano(Instrument):
             spec.pop('rapid_touch')
         if not self.escapement:
             spec.pop('escapement')
+        if not self.felt_return:
+            spec.pop('felt_return')
         if not self.key_return:
             spec.pop('key_return')
         return spec
@@ -393,6 +398,9 @@ class Piano(Instrument):
         if self.rapid_touch and self.damper_model != 'graded':
             raise ValueError('rapid_touch requires graded dampers')
         object.__setattr__(self, 'escapement', restrike_strength(self.escapement, 'escapement'))
+        object.__setattr__(self, 'felt_return', restrike_strength(self.felt_return, 'felt_return'))
+        if self.felt_return and self.damper_model != 'graded':
+            raise ValueError('felt_return requires graded dampers')
         if self.escapement and not self.rapid_touch:
             raise ValueError('escapement requires rapid_touch')
         object.__setattr__(self, 'repetition_damping', restrike_strength(self.repetition_damping, 'repetition_damping'))
@@ -510,7 +518,8 @@ class Piano(Instrument):
             if self.undamped_from is not None and v.pitch >= self.undamped_from and 'undamped' not in v.params:
                 v = replace(v, damper_motion=((0., 1.),))
             if self.damper_model == 'graded':
-                return render_graded(self._render_key, v, ctx, rng, limit=self.release_time(), release=self.release)
+                return render_graded(self._render_key, v, ctx, rng, limit=self.release_time(), release=self.release,
+                                     felt_return=self.felt_return)
             if v.damper_motion or self.damper_model == 'felt':
                 return render_release(self._render_key, v, ctx, rng, limit=self.release_time(),
                                       release=self.release, felt=self.damper_model == 'felt')

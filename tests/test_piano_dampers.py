@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from notes import CoupledPiano, Note, Piano, Song, Track, Violin, VoicedPiano
 from notes.engine import RenderContext, Voice, build_instrument, render_score
-from notes.engine.dampers import damper_motions, release_curve
+from notes.engine.dampers import damper_motions, graded_curves, release_curve
 from notes.engine.hammer import struck_string
 from notes.engine.mixer import _render_track
 from notes.export.midi import write_midi
@@ -15,6 +15,40 @@ from notes.performance import read_midi_performance
 
 SR = 16000
 PIANO = Piano(model='hammer_damped')
+
+
+def test_felt_return_accounts_for_damper_travel_without_restarting_decay():
+    def curves(points, amount=1.):
+        return graded_curves(points, 55, SR, 2., .18, felt_return=amount)
+    held = ((0., 1.), (.2, 0.), (.3, 1.), (.5, 0.))
+    for dry, old, wet in zip(curves(()), curves((), 0.), curves(held), strict=True):
+        assert dry[round(.05*SR)] < old[round(.05*SR)]
+        assert dry[round(.6*SR)] > old[round(.6*SR)]
+        np.testing.assert_array_equal(wet[:round(.21*SR)], 1.)
+        assert wet[round(.27*SR)] < 1.
+        assert np.ptp(wet[round(.30*SR):round(.50*SR)]) == 0.
+        assert np.all(np.diff(wet) <= 1.e-12)
+        assert np.all((wet >= 0.) & (wet <= 1.))
+    for y in curves(((0., 1.),)):
+        np.testing.assert_array_equal(y, 1.)
+
+
+def test_felt_return_score_and_validation():
+    source = Piano.grand(damper_model='graded')
+    assert 'felt_return' not in source.to_spec()
+    model = replace(source, felt_return=1.)
+    assert build_instrument(model.to_spec()) == model
+    for bad in (True, -1., 1.1, np.nan):
+        with pytest.raises(ValueError, match='felt_return'):
+            replace(source, felt_return=bad)
+    with pytest.raises(ValueError, match='felt_return'):
+        replace(model, damper_model='felt')
+    marks = [(0, 1.), (.5, 0.)]
+    original, changed = [stem(score(marks, g)) for g in (source, model)]
+    up = round(.5*SR)
+    np.testing.assert_allclose(original[:up], changed[:up], atol=1e-8)
+    assert np.linalg.norm(original[up:up+2000]-changed[up:up+2000]) > 1e-6
+    np.testing.assert_array_equal(stem(Score.from_json(score(marks, model).to_json())), changed)
 
 
 def score(points, source=PIANO, phrase=None):
