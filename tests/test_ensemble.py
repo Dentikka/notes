@@ -37,6 +37,18 @@ def test_defaults_and_invalid_profile():
         studio_ensemble(piano=Piano().to_spec())
 
 
+def test_ensemble_motion_and_post_drive_gain():
+    tracks = studio_ensemble(string_motion=.85, cello_tuning=(1., 2., 3., 4.),
+                             electric_treble=((), (), (), (), (), (-1., -2., -3., -4.)),
+                             drive=dict(input_db=-22., bias_tracking=-1.5), electric_fader=[(0, -4.)])
+    assert tracks["cello"].instrument.open_vibrato == .15
+    assert tracks["violin"].instrument.finger_drift == .85
+    assert tracks["electric"].instrument.pick_treble[-1][0] == -1.
+    assert tracks["electric"].fx[0].input_db == -22.
+    assert tracks["electric"].fx[-1].points == (("0", -4.),)
+    assert studio_ensemble()["electric"].fx[0].input_db == -35.
+
+
 @pytest.mark.parametrize("workers,ceiling", [(1, 0.), (2, -22.)])
 def test_synchronized_stems_reconstruct_master(workers, ceiling):
     a = Track('first', Bell(), pan=-.5)(Note(64, .4, .75))
