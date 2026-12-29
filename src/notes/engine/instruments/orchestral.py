@@ -255,6 +255,7 @@ class Piano(Instrument):
     treble_board: float = 0.
     stereo_width: float = 0.
     keyboard_spread: float = 1.
+    pair_profile: tuple[tuple[float, ...], ...] = field(default=(), kw_only=True)
     escapement: float = 0.
     felt_return: float = 0.
     pedal_contact: float = 0.
@@ -281,6 +282,8 @@ class Piano(Instrument):
         fundamental_loss adds dB/s to the ringing fundamental at nominal
         sustain. The first value covers MIDI 60-88 and the second 92 and
         up, with linear transitions and no effect at or below MIDI 57.
+        pair_profile optionally sets (key, position, early width, late width)
+        for a measured microphone pair. Use stereo_width=1 for its full width.
         stereo_width from -1 to 1 enables a virtual pair in the track
         mixer. Positive places the bass on the left, negative mirrors
         the pair. Zero keeps mono. keyboard_spread (0..1) scales only
@@ -307,6 +310,8 @@ class Piano(Instrument):
             spec.pop('treble_board')
         if not self.stereo_width:
             spec.pop('stereo_width')
+        if not self.pair_profile:
+            spec.pop('pair_profile')
         if self.keyboard_spread == 1.:
             spec.pop('keyboard_spread')
         if not self.stretch_tuning:
@@ -376,6 +381,9 @@ class Piano(Instrument):
         if (isinstance(self.treble_board, bool) or not isinstance(self.treble_board, (int, float))
                 or not 0 <= self.treble_board <= 1 or (self.treble_board and not self.grand_body)):
             raise ValueError('treble_board must be in [0,1] and needs grand_body')
+        from notes.engine.grand_stereo import pair_profile
+
+        object.__setattr__(self, 'pair_profile', pair_profile(self.pair_profile))
         if (isinstance(self.stereo_width, bool) or not isinstance(self.stereo_width, (int, float))
                 or not -1 <= self.stereo_width <= 1
                 or (self.stereo_width and self.register_model not in ('grand', 'balanced'))):

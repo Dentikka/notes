@@ -211,7 +211,8 @@ def _render_voices(
         if end > start:
             out[start:end] += wave[: end - start]
             if piano_side is not None:
-                piano_side[start:end] += keyboard_side(wave[:end-start], ctx.sr, e.pitch, instrument.keyboard_spread)
+                piano_side[start:end] += keyboard_side(wave[:end-start], ctx.sr, e.pitch, instrument.keyboard_spread,
+                                                       instrument.pair_profile)
             if bank is not None:
                 bank.excite(start, round(e.pitch), wave[:end-start], seed)
             if idle is not None:
