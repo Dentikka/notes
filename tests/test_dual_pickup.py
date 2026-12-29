@@ -9,6 +9,15 @@ from notes.engine.coil import OPEN
 from notes.engine.dual_pickup import modes
 
 
+def test_bridge_attack_tracks_harmonic_frequency_at_high_frets():
+    from notes.engine.dual_pickup import high_e_attack
+
+    low, high = (high_e_attack(1., hz) for hz in (440., 784.))
+    assert low[0][4] > 1. > high[0][4]
+    assert high[0][5] == low[0][5] == high[0][4]
+    assert low[-1] == high[-1] == (.6, *([1.]*10))
+
+
 def test_bridge_attack_is_a_composable_high_e_preset():
     factory = SingleCoilGuitar.dual_pick
     with pytest.raises(ValueError, match="bridge_attack"):
@@ -22,7 +31,7 @@ def test_bridge_attack_is_a_composable_high_e_preset():
     assert build_instrument(active.to_spec()) == active
     assert active.pick_envelopes[1:] == plain.pick_envelopes[1:]
     with pytest.raises(ValueError, match="conflicts"):
-        factory(bridge_only=True, pick_envelopes=active.pick_envelopes, bridge_attack=.4)
+        factory(bridge_only=True, pick_envelopes=[tables[1], *tables[1:]], bridge_attack=.4)
     ctx = RenderContext(24000, 90)
     def play(g, **params):
         voice = Voice(440., 69, .85, .75, params)

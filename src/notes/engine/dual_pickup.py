@@ -193,7 +193,7 @@ def fret_gains(gain, h, ratio, interval, amount, pick=None, *, neck_profile="sta
     return shaped * (np.linalg.norm(gain) / max(np.linalg.norm(shaped), 1.e-12))
 
 
-def high_e_attack(amount):
+def high_e_attack(amount, hz):
     """High E bridge humbucker, dB offsets relative to the stock picked voice.
 
     The strongest excess on IDMT-SMT-GUITAR Ibanez bridge DI is in
@@ -206,7 +206,12 @@ def high_e_attack(amount):
         (.300, (0., -1.7, 0., 1.6, 0., 0., 0., 0., 0., 0.)),
         (.600, (0.,)*10),
     )
-    return tuple((t, *(10.**(amount*np.array(row)/20.)).tolist()) for t, row in steps)
+    # At high frets H3/H4 enter the same presence band as H5/H6
+    # on lower notes. Avoid boosting that band as the register rises.
+    db = np.array([row for _, row in steps])
+    mix = np.interp(hz*np.array([3., 4.]), [2100., 2600.], [0., 1.])
+    db[:, 2:4] += (db[:, 4:5]-db[:, 2:4])*mix
+    return tuple((step[0], *row.tolist()) for step, row in zip(steps, 10.**(amount*db/20.), strict=True))
 
 
 def bridge_response(wire, h, hz):
