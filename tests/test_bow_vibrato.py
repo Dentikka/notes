@@ -10,10 +10,42 @@ from notes.ears.vibrato import (
     steady_levels,
 )
 from notes.engine import RenderContext, Voice, render_score
-from notes.engine.bow_phrase import bow_fluctuations, bowed_vibrato, finger_phase
+from notes.engine.bow_phrase import bow_fluctuations, bowed_vibrato, finger_phase, shift_envelope
 from notes.ir import Score
 
 SR = 22050
+
+
+def test_shift_depth_never_compounds_and_ignores_repeated_pitch():
+    t = np.linspace(0., 4., 4001)
+    points = ((1., 0., .6), (1.1, 2., .7), (1.2, 2., .7), (1.3, 5., .6))
+    y = shift_envelope(t, points, 1.)
+    assert y[0] == y[-1] == 1.
+    assert y[1050] == y[1250] == y.min() == .5
+    assert np.max(abs(np.diff(y))) < .002
+    np.testing.assert_array_equal(shift_envelope(t, points[1:3], 1.), np.ones_like(t))
+
+
+@pytest.mark.parametrize("cls,key", [(Cello.arco, 50), (Violin.concert, 70)])
+def test_shift_vibrato_is_local_and_keeps_score(cls, key):
+    a, b = Note(key, 1.2), Note(key+5, 1.2)
+    def play(amount, line, depth=.15):
+        source = cls(vibrato=depth, vibrato_colour=1., shift_vibrato=amount)
+        score = Song(Track("lead", source)(line), bpm=60., sample_rate=16000, loudness=None).compile()
+        return render_score(Score.from_json(score.to_json())).audio
+    assert "shift_vibrato" not in cls().to_spec()
+    with pytest.raises(ValueError, match="shift_vibrato"):
+        cls(shift_vibrato=np.nan)
+    line = (a+b).slur()
+    wire = "violin_string" if key == 70 else "cello_string"
+    first, second = ("D", "A") if key == 70 else ("G", "D")
+    crossing = (a.param(**{wire: first})+b.param(**{wire: second})).slur()
+    np.testing.assert_array_equal(play(0., crossing), play(1., crossing))
+    for music, depth in [(a, .15), (line, 0.), ((a+a).slur(), .15)]:
+        np.testing.assert_array_equal(play(0., music, depth), play(1., music, depth))
+    x, y = play(0., line), play(1., line)
+    np.testing.assert_array_equal(x[:, :8000], y[:, :8000])
+    assert np.linalg.norm(x[:, 16000:20000]-y[:, 16000:20000]) > .01
 
 
 def test_steady_relative_levels_and_pitch_guard():

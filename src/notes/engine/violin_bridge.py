@@ -34,17 +34,23 @@ def _index(name, key):
     return i
 
 
+def string_path(voice, default):
+    """Resolve the string at each written knot of a connected phrase."""
+    path = voice.params["bow_points"]
+    choices = voice.params.get("_violin_strings", (voice.params.get("violin_string"),) * len(path))
+    return [
+        _index(default if name is None else name, voice.pitch + point[1])
+        for name, point in zip(choices, path, strict=True)
+    ]
+
+
 def _weights(voice, default, axis):
     """Choose from written notes, never from vibrato crossing an open string."""
     path = voice.params.get("bow_points")
     if not path:
         idx = _index(voice.params.get("violin_string", default), voice.pitch)
         return np.broadcast_to(np.eye(4)[idx], (len(axis), 4))
-    choices = voice.params.get("_violin_strings", (voice.params.get("violin_string"),) * len(path))
-    indices = [
-        _index(default if name is None else name, voice.pitch + point[1])
-        for name, point in zip(choices, path, strict=True)
-    ]
+    indices = string_path(voice, default)
     knots = np.array([p[0] for p in path])
     k = np.clip(np.searchsorted(knots, axis), 1, len(path) - 1)
     u = np.clip((axis - knots[k - 1]) / (knots[k] - knots[k - 1]), 0.0, 1.0)

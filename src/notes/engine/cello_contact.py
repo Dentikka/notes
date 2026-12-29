@@ -112,7 +112,7 @@ def string_responses(value):
     return tuple(sorted(tables.items()))
 
 
-def _choices(voice, default):
+def string_path(voice, default):
     choice = voice.params.get("cello_string", default)
     path = voice.params.get("bow_points")
     if not path:
@@ -124,7 +124,7 @@ def _choices(voice, default):
 
 def response_path(voice, default, tables, fallback, t, pitches, velocities):
     """Blend in dB over the written transition, never switching on vibrato."""
-    names = _choices(voice, default)
+    names = string_path(voice, default)
     selected = [tables.get(name, fallback) for name in names]
     if all(rows == selected[0] for rows in selected):
         return response_gains(selected[0], pitches, velocities) if selected[0] else np.empty((len(t), 0))
@@ -155,7 +155,7 @@ def string_gains(voice, default, t, amount=0., *, relative=False, calibrated=())
     if names is None and choice == "neutral":
         return None
     if calibrated:
-        names = ["neutral" if name in calibrated else name for name in _choices(voice, default)]
+        names = ["neutral" if name in calibrated else name for name in string_path(voice, default)]
         if not path:
             choice = names[0]
     if not path:
