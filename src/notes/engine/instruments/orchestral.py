@@ -1112,8 +1112,12 @@ class BowedString(Instrument):
         if amount and n:
             clock, levels = bow_fluctuations(t, min(count, 24), amount, rng)
         rotation = 0.
+        build = 0.
         if isinstance(self, Cello):
             rotation = .25 * bow_sensitivity('bow_asymmetry', v.params.get('bow_asymmetry', self.bow_asymmetry))
+            build = bow_sensitivity('bow_build', v.params.get('bow_build', self.bow_build))
+            if build and not self.bow_onset:
+                raise ValueError('bow_build requires bow_onset')
         for k in range(1, count + 1):
             hz = (freq if moving or bridge is not None else v.freq) * k
             body = 0.35 + sum(g / (1 + ((hz - f / self.body_size) / (w / self.body_size)) ** 2)
@@ -1220,6 +1224,13 @@ class BowedString(Instrument):
                 rise = .37 * -np.expm1(-u / .019) + .63 * -np.expm1(-u / .32)
                 gate = adsr(ctx.samples(v.dur), n, ctx.sr, .001, .3, 1., release)
                 env += onset * (.88 * rise * gate - env)
+                if build:
+                    # Longer strokes can build pressure gradually. For short
+                    # notes use the same compressed, frozen clock as the bite.
+                    depth = np.interp(v.vel, (.35, .65, .90), (13., 11., 5.))
+                    time = u/.23
+                    loss = depth*np.exp(-time)*(1.-np.minimum(time/4., 1.)**6)
+                    env *= 10.**(-build*loss/20.)
             if lifting:
                 env[end:] = env[end]
         else:
@@ -1356,6 +1367,7 @@ class Cello(BowedString):
     relative_strings: bool = False
     bow_detail: float = 0.
     bow_asymmetry: float = 0.
+    bow_build: float = 0.
 
     def release_time_for(self, params):
         from notes.engine.cello_release import ending
@@ -1371,6 +1383,9 @@ class Cello(BowedString):
         bow_sensitivity('register_balance', self.register_balance)
         bow_sensitivity('bow_detail', self.bow_detail)
         bow_sensitivity('bow_asymmetry', self.bow_asymmetry)
+        bow_sensitivity('bow_build', self.bow_build)
+        if self.bow_build and not self.bow_onset:
+            raise ValueError('bow_build requires bow_onset')
         cello_contact.check_string(self.cello_string)
         object.__setattr__(self, 'string_responses', cello_contact.string_responses(self.string_responses))
         bow_sensitivity('position_colour', self.position_colour)
@@ -1391,6 +1406,8 @@ class Cello(BowedString):
             spec.pop('bow_detail')
         if not self.bow_asymmetry:
             spec.pop('bow_asymmetry')
+        if not self.bow_build:
+            spec.pop('bow_build')
         if self.cello_string == 'neutral':
             spec.pop('cello_string')
         if not self.string_responses:
@@ -1410,6 +1427,8 @@ class Cello(BowedString):
         and defaults to off. Use bow_end on notes to choose their release.
         bow_asymmetry (0..1, also per note) rotates each harmonic up to
         0.25 radians to shape peaks without changing modal frequencies.
+        bow_build (0..1, also per note) eases in pressure once per bow,
+        with a shorter rise on stronger and shorter notes.
         """
         options = dict(bow_texture=1., bow_detail=1., bow_onset=1.,
                        pressure=.49, bow_noise=.016, bow_noise_lowpass=4200.)
