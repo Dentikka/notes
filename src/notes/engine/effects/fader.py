@@ -51,6 +51,46 @@ class Fader(Effect):
             last = at
         object.__setattr__(self, "points", tuple(rows))
 
+    @classmethod
+    def restore_dynamics(cls, dry, wet, ctx: RenderContext, *, amount=.6, target_lufs=None):
+        """Recover accents after compression using aligned renders of the same part.
+
+        Compare 100 ms RMS windows on a 50 ms grid. A single stereo ride
+        preserves pan. Limit contrasts to +/-6 dB and ignore silent flanks.
+        Append the returned fader after the wet chain, at the same score offset.
+        """
+        from notes.engine.loudness import lufs
+
+        if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not 0 <= amount <= 1:
+            raise ValueError("amount must be in [0,1]")
+        a, b = (np.atleast_2d(np.asarray(x, dtype=float)) for x in (dry, wet))
+        if a.shape != b.shape or a.ndim != 2 or a.shape[0] not in (1, 2) or not a.size:
+            raise ValueError("expected aligned mono or stereo renders")
+        hop = max(1, ctx.samples(.05))
+        centres = np.arange(0, a.shape[1], hop)
+        lo = np.maximum(centres-hop, 0)
+        hi = np.minimum(centres+hop, a.shape[1])
+
+        def levels(x):
+            if not np.isfinite(x).all() or np.max(abs(x)) < 1.e-9:
+                raise ValueError("expected finite non-silent audio")
+            energy = np.r_[0., np.cumsum(np.mean(x*x, axis=0))]
+            return 10*np.log10(np.maximum((energy[hi]-energy[lo])/(hi-lo), 1.e-18))
+
+        before, after = levels(a), levels(b)
+        valid = (before > before.max()-35.) & (after > after.max()-35.)
+        if not valid.any():
+            raise ValueError("no overlapping active windows")
+        delta = before-after
+        db = np.where(valid, np.clip(amount*(delta-np.median(delta[valid])), -6., 6.), 0.)
+        db = np.convolve(np.pad(db, 1, mode="edge"), [.2, .6, .2], mode="valid")
+        tempo = TempoMap(ctx.tempo or ((0, ctx.bpm),))
+        beats = [Fraction(tempo.beat((ctx.offset+int(i))/ctx.sr)).limit_denominator(1000000) for i in centres]
+        ride = cls(points=list(zip(beats, db, strict=True)))
+        target = lufs(b, ctx.sr) if target_lufs is None else target_lufs
+        trim = target - lufs(ride.process(b, ctx), ctx.sr)
+        return cls(points=list(zip(beats, db+trim, strict=True)))
+
     def process(self, x: np.ndarray, ctx: RenderContext) -> np.ndarray:
         if not self.points or not x.size or not any(g for _, g in self.points):
             return x

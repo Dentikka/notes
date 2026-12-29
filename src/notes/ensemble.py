@@ -5,6 +5,7 @@ from notes.engine import (
     BassGuitar,
     Cabinet,
     Cello,
+    Fader,
     Filter,
     Piano,
     RockKit,
@@ -18,7 +19,8 @@ from notes.engine import (
 from notes.lang.song import Track
 
 
-def studio_ensemble(*, piano=None, violin=(), cello=(), electric=(), acoustic=(), bass=(), pedal=()):
+def studio_ensemble(*, piano=None, violin=(), cello=(), electric=(), acoustic=(), bass=(), pedal=(),
+                    string_motion=0., cello_tuning=(), electric_treble=(), drive=None, electric_fader=()):
     """Return fresh playable Track objects with relative levels, pan and effects.
 
     Optional inputs are numeric calibration outputs. Pass a graded grand
@@ -26,6 +28,11 @@ def studio_ensemble(*, piano=None, violin=(), cello=(), electric=(), acoustic=()
     response tables for cello, pick_envelopes for electric, and tuples of
     open_stiffness coefficients for acoustic and bass. No files are read.
     The compiled score includes all settings and can be replayed on its own.
+
+    string_motion enables slow finger and bow excursions. cello_tuning
+    provides open-string cent offsets. electric_treble adjusts upper modes.
+    drive holds rodent factory arguments. electric_fader points apply after
+    the room, so moving a fader does not change the clipping threshold.
     """
     if piano is None:
         grand = Piano.grand(register_model="balanced", damper_model="graded", stretch_tuning=1.,
@@ -37,21 +44,28 @@ def studio_ensemble(*, piano=None, violin=(), cello=(), electric=(), acoustic=()
         if not isinstance(grand, Piano) or grand.damper_model != "graded":
             raise ValueError("piano must be a graded piano specification")
     grand = replace(grand, felt_return=1., pedal_contact=1.)
-    bow = dict(vibrato_wander=1., bow_fluctuation=.8)
+    bow = dict(vibrato_wander=1., bow_fluctuation=.8, finger_drift=string_motion, bow_swell=string_motion)
     high = Violin.concert(bow_response=violin, bow_texture=.83, bow_capture=1., soft_entry=1.,
                           vibrato=.13, vibrato_rate=5.47, **bow)
     low = Cello.arco(string_responses=cello, cello_string="auto", relative_strings=True, position_colour=1.,
-                     register_balance=.66, vibrato=.105, vibrato_rate=5.1, **bow)
+                     register_balance=.66, vibrato=.105, vibrato_rate=5.1, open_tuning=cello_tuning,
+                     open_vibrato=.15 if cello_tuning else 1., **bow)
     steel = SteelGuitar.concert(body_coupling=(0., 1., 1.), pick_edge=(1., .6), stereo_width=1.,
                                 sympathetic=.35, open_stiffness=acoustic)
     lead = SingleCoilGuitar.dual_pick(
         amplified=False, bridge_only=True, bridge_profile="warm", bridge_attack=0. if electric and electric[0] else 1.,
         pick_envelopes=electric, length_loss=1., wire_dispersion=1., wound_loss=1., pick_softness=1., pick_focus=1.,
         linked_stops=True, fret_response=1., fret_excitation=1., pull_off_level=.6, pick_return=.31,
+        pick_treble=electric_treble,
     )
-    amp = (TwoStageDrive.rodent(input_db=-35., filter_position=.73),
+    settings = {"input_db": -35., "filter_position": .73}
+    if drive is not None:
+        settings.update(drive)
+    amp = (TwoStageDrive.rodent(**settings),
            Cabinet(model="stack_ribbon", room=0., tone=.16), Filter(cutoff=3850.),
            Filter(kind="peak", cutoff=2300., gain_db=-7.5, q=.92), Room(decay=.72, mix=.066))
+    if electric_fader:
+        amp += (Fader(points=electric_fader),)
     bottom = BassGuitar.studio(strike_model="travel", open_stiffness=bass, palm_response=1., palm_attack=1.)
     kit = RockKit.acoustic(kick_rebound=.5, floor_contact=1., shell_overheads=.45, shell_ambience=.15, snare_settle=1.)
     room = Room(decay=1.27, size=.56, damp=.56, mix=.11)

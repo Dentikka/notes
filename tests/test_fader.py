@@ -3,9 +3,28 @@ from fractions import Fraction
 
 import numpy as np
 import pytest
-
 from notes import Fader, Note, Score, SingleCoilGuitar, Song, Track
 from notes.engine import RenderContext, build_effect, render_score
+from notes.engine.loudness import lufs
+
+
+def test_restore_dynamics_across_tempo_change_with_late_entry():
+    ctx = RenderContext(16000, 120, offset=8000, tempo=((0, 120.), (3, 60.)))
+    t = np.arange(32000)/ctx.sr
+    wet = .1*np.sin(2*np.pi*220*t)[None, :]*np.array([[1.], [.4]])
+    dry = wet*np.where(t < 1., .4, 1.)
+    ride = Fader.restore_dynamics(dry, wet, ctx)
+    restored = build_effect(ride.to_spec()).process(wet, ctx)
+    assert lufs(restored, ctx.sr) == pytest.approx(lufs(wet, ctx.sr), abs=.01)
+    assert np.std(restored[:, 18000:]) > 1.5*np.std(restored[:, :14000])
+    np.testing.assert_allclose(restored[1], .4*restored[0])
+    assert Fraction(ride.points[0][0]) == 1
+    assert Fraction(ride.points[30][0]) == Fraction(7, 2)
+    match = Fader.restore_dynamics(dry, wet, ctx, target_lufs=-26.)
+    assert lufs(match.process(wet, ctx), ctx.sr) == pytest.approx(-26.)
+    for bad in (wet*0., wet[:, :20], wet*np.nan):
+        with pytest.raises(ValueError):
+            Fader.restore_dynamics(dry, bad, ctx)
 
 
 def test_gain_in_beats_across_tempo_change_and_buffer_boundaries():

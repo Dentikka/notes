@@ -224,6 +224,11 @@ class TempoMap:
     def bpm_at(self, beat: Fraction | float) -> float:
         return self._bpm[max(bisect_right(self._beats, float(beat)) - 1, 0)]
 
+    def beat(self, seconds: float) -> float:
+        """Inverse of seconds, including changes within the piece."""
+        i = max(bisect_right(self._secs, seconds) - 1, 0)
+        return self._beats[i] + (seconds - self._secs[i])*self._bpm[i]/60.
+
 
 @dataclass(frozen=True)
 class Score:
