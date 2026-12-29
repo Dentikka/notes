@@ -3,7 +3,14 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from notes import Note, Song, SteelGuitar, Track, place
-from notes.ears.fret_steps import FretStep, fit_hammer_level, fit_hammer_response, fret_steps, hammer_bands
+from notes.ears.fret_steps import (
+    FretStep,
+    fit_hammer_level,
+    fit_hammer_response,
+    fret_steps,
+    hammer_bands,
+    voice_steel_hammers,
+)
 from notes.engine import build_instrument, render_score
 
 
@@ -20,6 +27,20 @@ def test_drill(rate, step):
     assert not fret_steps(x, rate, step=-step)
 
 
+def test_recover_octave_needs_actual_odd_partial():
+    t = np.arange(12000)/12000
+    before = np.sin(2*np.pi*440*2**((55-69)/12)*t)
+    phase = 2*np.pi*440*2**((56-69)/12)*t
+    octave = np.sin(2*phase)
+    weak = np.where(t < .3, before, octave+.09*np.sin(3*phase))
+    assert not fret_steps(weak, 12000, open_pitch=50)
+    hit, = fret_steps(weak, 12000, open_pitch=50, recover=True)
+    assert hit.pitch == 56 and hit.change == pytest.approx(.3, abs=.015)
+    assert not fret_steps(np.where(t < .3, before, octave), 12000, open_pitch=50, recover=True)
+    with pytest.raises(ValueError):
+        fret_steps(weak, 12000, recover=1)
+
+
 def test_pool_frets():
     data = [FretStep(.1, 65, -2.), FretStep(.5, 66, -4.)] + [FretStep(.8, 67, -8.)]*6
     assert fit_hammer_level(data) == -4.
@@ -29,6 +50,31 @@ def test_pool_frets():
     assert not fret_steps(np.zeros(24000), 24000)
     with pytest.raises(ValueError):
         fret_steps(np.zeros(24000), 24000, step=0)
+
+
+def test_automatic_hammer_drills():
+    def drill(start, ratio):
+        x = []
+        t = np.arange(12000)/12000
+        for key in range(start, start+3):
+            f = 440*2**((np.where(t < .3, key, key+1)-69)/12)
+            x.append(np.sin(np.cumsum(f*2*np.pi/12000))*np.where(t < .3, 1., ratio))
+        return np.concatenate(x)
+
+    g = SteelGuitar.concert(hammer_on_db=-2., hammer_response=((2, 2, 5, 0., 0., 1., 1., 2.),))
+    a, b = drill(64, .5), drill(59, .8)
+    m = voice_steel_hammers(g, [(1, a, 12000), (2, b, 12000)])
+    assert m.hammer_on_db == pytest.approx((-6., -1.94, -2., -2., -2., -2.), abs=.35)
+    assert m.hammer_response[0] == g.hammer_response[0]
+    assert {row[0] for row in m.hammer_response} == {1, 2}
+    assert build_instrument(m.to_spec()) == m
+    assert voice_steel_hammers(m, [(1, a, 12000), (2, b, 12000)]) == m
+    for bad in [(), (0.,)*5, (0.,)*5+(np.nan,), (0.,)*5+(True,)]:
+        with pytest.raises(ValueError, match="hammer_on_db"):
+            replace(g, hammer_on_db=bad)
+    for bad in [[], [(0, a, 12000)], [(1, a, 12000, [])], [(1, a, 12000, [FretStep(.3, 60, 0.)])]]:
+        with pytest.raises(ValueError):
+            voice_steel_hammers(g, bad)
 
 
 def test_hammer_response_interpolation_and_limits():

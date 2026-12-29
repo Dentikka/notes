@@ -1,12 +1,15 @@
 """Locate repeated fret-change exercises on an isolated guitar string."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy.signal import resample_poly
 
 from notes.ears.pick_envelopes import fit_fret_level
 from notes.ears.transcribe import pitch_track
+from notes.engine.base import RenderContext
+from notes.engine.instruments.steel import SteelGuitar
 from notes.engine.instruments.strings import _STANDARD_TUNING
+from notes.engine.steel_link import LinkedPluck, Stop
 
 
 @dataclass(frozen=True)
@@ -91,13 +94,32 @@ def fit_hammer_response(pairs):
     return tuple(rows)
 
 
-def fret_steps(audio, sr, *, step=1, open_pitch=64):
+def _odd_partial(y, index, key):
+    """Require a resolved odd partial before lowering a suspected octave error."""
+    segment = y[index*24+240:index*24+1440]
+    spectrum = abs(np.fft.rfft(segment*np.hanning(len(segment)), 4096))
+    hz = 440.*2**((key-69)/12.)
+    f = np.fft.rfftfreq(4096, 1/12000)
+    for order in (1, 3, 5):
+        distance = abs(f-hz*order)
+        peak = spectrum[distance < .12*hz].max()
+        floor = np.median(spectrum[(distance > .24*hz) & (distance < .46*hz)])
+        if peak > max(.025*spectrum.max(), 4.*floor):
+            return True
+    return False
+
+
+def fret_steps(audio, sr, *, step=1, open_pitch=64, recover=False):
     """Estimate destination time, MIDI pitch and relative level in a one-string drill.
 
     Supply a signed interval and tuning. A match needs stable pitches on
     either side and at least 260 ms between exercises. Times are on a
     2 ms grid. Pitch changes alone cannot identify the playing technique.
+    recover accepts a slower pitch settling on bass strings and checks
+    odd harmonics when a strong octave masks the destination fundamental.
     """
+    if type(recover) is not bool:
+        raise ValueError("recover must be boolean")
     if type(sr) is not int or not 12000 <= sr <= 192000:
         raise ValueError("invalid sample rate")
     if type(step) is not int or not 1 <= abs(step) <= 5:
@@ -116,15 +138,83 @@ def fret_steps(audio, sr, *, step=1, open_pitch=64):
     for i in np.flatnonzero(np.isfinite(keys)):
         if i < 36 or i+80 >= len(keys) or i-last < 130:
             continue
-        key = round(float(keys[i]))
-        if (abs(keys[i]-key) > .32 or not open_pitch <= key <= open_pitch+20
-                or not open_pitch <= key-step <= open_pitch+20):
+        observed = round(float(keys[i]))
+        tol = .48 if recover and open_pitch <= 45 else .35
+        if abs(keys[i]-observed) > (.48 if tol > .35 else .32):
             continue
         before = keys[i-30:i-6]
         after = keys[i+7:i+56]
-        if np.mean(abs(before-key+step) < .35) < .75 or np.mean(abs(after-key) < .35) < .8:
-            continue
-        change = float(track.t[i])
-        result.append(FretStep(change, key, fit_fret_level(y, 12000, change), step))
-        last = i
+        candidates = (observed, observed-12) if recover else (observed,)
+        for key in candidates:
+            if not (open_pitch <= key <= open_pitch+20 and open_pitch <= key-step <= open_pitch+20):
+                continue
+            if np.mean(abs(before-key+step) < tol) < .75:
+                continue
+            matched = abs(after-key) < tol
+            if recover:
+                octave = abs(after-key-12) < tol
+                if (key != observed or matched.mean() < .8) and octave.any() and _odd_partial(y, i, key):
+                    matched |= octave
+                elif key != observed:
+                    continue
+            if matched.mean() < .8:
+                continue
+            change = float(track.t[i])
+            result.append(FretStep(change, key, fit_fret_level(y, 12000, change), step))
+            last = i
+            break
     return tuple(result)
+
+
+def voice_steel_hammers(source, drills, *, velocity=.66, hardness=.44, interval=1):
+    """Return a steel guitar calibrated from repeated ascending exercises.
+
+    Supply (wire, mono audio, sample rate) or add a fourth element with
+    selected FretStep events. Wire 1 is high E. At least three destination
+    pitches per supplied string are required. Replace only the measured
+    strings' levels and the response for that string and interval.
+    """
+    if not isinstance(source, SteelGuitar) or not source.linked_stops:
+        raise ValueError("expected a steel guitar with linked stops")
+    if type(interval) is not int or not 1 <= interval <= 5:
+        raise ValueError("expected an ascending interval of 1..5 frets")
+    if (type(velocity) not in (int, float) or not 0 < velocity <= 1
+            or type(hardness) not in (int, float) or not 0 <= hardness <= 1):
+        raise ValueError("invalid calibration touch")
+    groups = {}
+    for wire, audio, sr, *selection in drills:
+        if type(wire) is not int or not 1 <= wire <= 6 or len(selection) > 1:
+            raise ValueError("expected wire 1..6 with a single optional selection")
+        key = _STANDARD_TUNING[6-wire]
+        steps = selection[0] if selection else fret_steps(audio, sr, step=interval, open_pitch=key, recover=True)
+        group = groups.setdefault(wire, [])
+        for event in steps:
+            if (not isinstance(event, FretStep) or event.interval != interval or type(event.pitch) is not int
+                    or not key+interval <= event.pitch <= key+20):
+                raise ValueError("expected a playable hammer-on of the requested interval")
+            group.append((event, hammer_bands(audio, sr, event)))
+    if not groups:
+        raise ValueError("expected at least one drill")
+    old = source.hammer_on_db
+    levels = list(old) if isinstance(old, tuple) else [old]*6
+    for wire, group in groups.items():
+        levels[wire-1] = fit_hammer_level(event for event, _ in group)
+    keep = tuple(row for row in source.hammer_response if row[0] not in groups or row[1] != interval)
+    model = replace(source, hammer_on_db=tuple(levels), hammer_response=keep)
+    ctx = RenderContext(24000, 60.)
+    pairs = []
+    for wire, group in groups.items():
+        for i, (event, ref) in enumerate(group):
+            # Standardize the preparation. Carry modal phase and pre-stop
+            # energy through the same contact overlap used by the mixer.
+            rng = np.random.default_rng(117+wire*1000+i)
+            a, b = event.pitch-interval, event.pitch
+            params = dict(string=wire, pick_hardness=hardness)
+            stop = Stop(ctx.samples(.13), ctx.samples(.009), velocity, previous_pitch=a, next_pitch=b)
+            first = LinkedPluck(440.*2**((a-69)/12), a, .13, velocity, params, outgoing=stop)
+            second = LinkedPluck(440.*2**((b-69)/12), b, .16, velocity, dict(params, legato=True), incoming=stop)
+            model.voice(first, ctx, rng)
+            y = model.voice(second, ctx, rng)
+            syn = hammer_bands(y, ctx.sr, replace(event, change=0.))
+            pairs.append((wire, event, ref, syn))
+    return replace(model, hammer_response=keep+fit_hammer_response(pairs))
