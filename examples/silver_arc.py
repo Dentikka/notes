@@ -18,7 +18,7 @@ LINES = [
 ]
 
 
-def build(local):
+def build(local, shift=0.):
     events = []
     for i, (strength, phrase) in enumerate(LINES):
         notes = []
@@ -34,10 +34,10 @@ def build(local):
         arc = cat(notes).slur(f"arc-{i}", transition=.045, dip_db=2., dip_time=.115)
         events.append((i*4, arc.bow_dynamics([(0., -1.2), (.42, 1.4), (.72, .6), (1., -2.6)])))
     violin = Violin.concert(bow_texture=.83, soft_entry=1., bow_capture=1., vibrato_wander=1.,
-                            bow_fluctuation=.75, vibrato=.112, vibrato_rate=5.38)
+                            bow_fluctuation=.75, vibrato=.112, vibrato_rate=5.38, shift_vibrato=shift)
     track = Track("violin", violin, fx=(Room(decay=1.48, size=.52, damp=.55, mix=.135),))
     return Song(track(place(events, length=40)), title="Silver Arc", key="A minor", sample_rate=44100,
                 seed=106, bpm=82, tempo=[(0, 82), (8, 86), (16, 94), (24, 87), (28, 79), (36, 67)], loudness=-22.)
 
 
-song = build(os.getenv("NOTES_LOCAL_SHIFT", "1") == "1")
+song = build(os.getenv("NOTES_LOCAL_SHIFT", "1") == "1", float(os.getenv("NOTES_SHIFT_VIBRATO", "0")))
