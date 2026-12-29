@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from notes.engine.base import Effect, Instrument
-from notes.ir.score import Marker, NoteEvent, Score, TrackSpec, sustain_points
+from notes.ir.score import Marker, NoteEvent, Score, TempoMap, TrackSpec, sustain_points
 from notes.lang.music import BeatsLike, Music, beats, cat, parse_meter, stack
 from notes.lang.perform import perform
 
@@ -62,6 +62,17 @@ class Track:
             for side, sign, seed in (("L", -1.0, 1), ("R", 1.0, 2))
         ]
         return stack(*takes)
+
+    def phrase(self, events, tempo):
+        """Return one event per written note. Subclasses can plan an entire line."""
+        return events
+
+    def phrase_events(self, events, tempo, **options):
+        """Plan this part in chronological order, preserving the original event slots."""
+        indices = sorted((i for i, e in enumerate(events) if e.track == self.name), key=lambda i: events[i].time)
+        line = self.phrase([events[i] for i in indices], tempo, **options)
+        changes = dict(zip(indices, line, strict=True))
+        return tuple(changes.get(i, e) for i, e in enumerate(events))
 
     def spec(self) -> TrackSpec:
         return TrackSpec(
@@ -147,6 +158,10 @@ class Song:
             )
             for e in perf.events
         )
+        for track in tracks.values():
+            if type(track).phrase is Track.phrase:
+                continue
+            events = track.phrase_events(events, TempoMap(self.tempo))
         return Score(
             events=events,
             tracks=tuple(t.spec() for t in tracks.values()),

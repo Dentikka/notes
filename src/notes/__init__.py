@@ -99,6 +99,7 @@ from notes.lang import (
     triplet,
     voice_lead,
 )
+from notes.rock import revoice_rock_guitars, rock_guitar
 
 __all__ = [
     "EQ",
@@ -163,6 +164,8 @@ __all__ = [
     "TwoStageDrive",
     "T",
     "Track",
+    "rock_guitar",
+    "revoice_rock_guitars",
     "W",
     "bars",
     "beats",

@@ -12,7 +12,7 @@ or recorded impulse responses as sound sources. Reference audio is for evaluatio
 from notes import *
 
 drums  = Track("drums", DrumKit())
-guitar = Track("guitar", ElectricGuitar(drive=0.65, pickup="neck"), fx=[Delay(time=0.75), Reverb(mix=0.3)])
+guitar = rock_guitar("guitar", style="ballad")
 
 beat   = steps(kick="x.....x...x.....", snare="....x.......x...", hat="x.x.x.x.x.x.x.x.")
 hook   = melody("A4 C5 E5 _ D5 C5 D5 E5 | F5 _ E5 D5 C5 _ A4 _", step=E)
@@ -23,6 +23,21 @@ song   = Song(intro, chorus * 2, bpm=112, key="A minor")   # the chorus, twice
 
 song.render("song.wav")
 ```
+
+For rock arrangements, `rock_guitar("solo")` plans string changes and legato
+across a monophonic melody. Use `style="ballad"` for longer sustain,
+`role="harmony"` for a supporting line, or `role="left"` and `role="right"`
+on separate tracks for palm-muted riffs and ascending power chords.
+Use `output_db=-3` to trim the result after the drive and cabinet.
+Mark a new pick with `.param(pick_again=True)` or preserve a written rest
+with `.param(hold=False)` on its preceding note. The default lead can
+bridge gaps up to 150 ms (280 ms for ballads).
+
+For an existing electric guitar score, `revoice_rock_guitars(score,
+{"solo": "lead", "west": "left", "east": "right"})` returns a new score
+with those instruments and effect chains replaced. Pass `reset_touch=True`
+to also reset vibrato, slide approach, pick hardness and long-note expression.
+The original score and other tracks remain unchanged.
 
 ## Architecture
 
