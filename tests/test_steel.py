@@ -3,8 +3,42 @@ from fractions import Fraction
 import numpy as np
 import pytest
 from notes import Score, Song, SteelGuitar, Track, strum
+from notes.ears.steel_dispersion import fit_steel_dispersion, steel_stiffness
 from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.steel import STIFFNESS, modes
+
+
+def test_steel_stiffness_from_detuned_upper_modes_without_fundamental():
+    sr = 24000
+    t = np.arange(sr)/sr
+    notes = []
+    for fret in (0, 4, 9):
+        hz = 440.*2**((59+fret-69+.13)/12)
+        b = 51.e-6*2**(fret/6.)
+        y = sum(np.cos(2*np.pi*t*hz*h*np.sqrt(1.+b*h*h))/h for h in range(2, 11))
+        notes.append((2, fret, y))
+        assert steel_stiffness(y, sr, 2, fret) == pytest.approx(51.e-6, abs=.2e-6)
+    fit = fit_steel_dispersion([*notes, notes[0], (2, 10, np.zeros(sr))], sr)
+    assert fit.rejected == 1 and fit.frets_used == (0, 3, 0, 0, 0, 0)
+    assert fit.open_stiffness[1] == pytest.approx(51.e-6, abs=.2e-6)
+    assert fit.open_stiffness[0] == STIFFNESS[0]
+    assert fit_steel_dispersion(notes[:2], sr).open_stiffness == tuple(STIFFNESS)
+
+
+def test_custom_stiffness_changes_only_selected_wire_and_keeps_fundamental():
+    values = list(STIFFNESS)
+    values[1] *= 1.3
+    base = SteelGuitar.concert()
+    model = SteelGuitar.concert(open_stiffness=values)
+    assert 'open_stiffness' not in base.to_spec()
+    assert build_instrument(model.to_spec()) == model
+    for bad in ([1.], [np.nan]*6, [True]*6, [.01]*6):
+        with pytest.raises(ValueError, match='open_stiffness'):
+            SteelGuitar(open_stiffness=bad)
+    np.testing.assert_array_equal(play(65, inst=base, string=1), play(65, inst=model, string=1))
+    assert not np.array_equal(play(65, inst=base, string=2), play(65, inst=model, string=2))
+    hz = modes(1, 10, 440., .65, 24000, open_stiffness=model.open_stiffness)[1]
+    assert hz[0] == 440. and hz[1] > 880.
 
 
 def play(pitch=52, vel=.65, sr=24000, inst=None, **params):
