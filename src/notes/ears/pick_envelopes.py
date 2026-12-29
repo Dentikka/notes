@@ -44,6 +44,51 @@ def _levels(audio, sr, hz):
     return np.array(rows)
 
 
+def _treble(audio, sr):
+    x = np.asarray(audio, dtype=float)
+    if x.ndim != 1 or len(x) < round(.44*sr) or not np.isfinite(x).all():
+        raise ValueError("expected at least 440 ms of finite mono DI")
+    values = []
+    for start in (.015, .105, .260, .370):
+        frame = x[round(sr*start):round(sr*(start+.07))]
+        power = abs(np.fft.rfft(frame*np.hanning(len(frame))))**2
+        if power.sum() <= 1.e-16:
+            raise ValueError("silent analysis window")
+        hz = np.fft.rfftfreq(len(frame), 1./sr)
+        ratio = power[(hz >= 2400) & (hz <= 5500)].sum()/power.sum()
+        values.append(10*np.log10(max(1.e-6, ratio)))
+    return np.array(values)
+
+
+def fit_pick_treble(notes, sr):
+    """Estimate 2.4–5.5 kHz shelf motion from paired clean DI plucks.
+
+    Each item is (string, fret, aligned reference, aligned synthesis).
+    Calibrate after setting pickup and harmonic envelopes, before drive.
+    """
+    if type(sr) is not int or sr < 24000:
+        raise ValueError("expected sample rate of at least 24000 Hz")
+    wires = [{} for _ in OPEN]
+    for wire, fret, ref, syn in notes:
+        if type(wire) is not int or not 1 <= wire <= 6 or type(fret) is not int or not 0 <= fret <= 24:
+            raise ValueError("expected string 1..6 and fret 0..24")
+        wires[wire-1].setdefault(fret, []).append(_treble(ref, sr)-_treble(syn, sr))
+    if not any(wires):
+        raise ValueError("no picked notes")
+    result = []
+    for wire in wires:
+        if not wire:
+            result.append(())
+            continue
+        if len(wire) < 3:
+            raise ValueError("need three distinct frets per calibrated string")
+        residual = np.array([np.median(takes, axis=0) for takes in wire.values()])
+        agreement = abs(np.mean(np.sign(residual), axis=0))
+        db = np.clip(.85*agreement*np.median(residual, axis=0), -12., 6.)
+        result.append(tuple(map(float, db.round(3))))
+    return tuple(result)
+
+
 def fit_pick_envelopes(notes, sr):
     """Return six dual_pick tables from (string, fret, reference, synthetic) pairs.
 
