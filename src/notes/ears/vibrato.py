@@ -361,13 +361,40 @@ def bow_spread(audio, sr, pitch, *, count=3):
     return db.std(axis=1)
 
 
-def fit_bow_body(keys, recorded, rendered):
-    """Estimate a body_curve from paired harmonic levels in dB, fundamental first.
+def fit_bow_rolloff(keys, recorded, rendered, *, corner_hz=3000.):
+    """Fit a cut-only body_curve for overly bright high bow harmonics.
 
-    Render the calibration notes without a body_curve. A separate unknown
-    loudness per note absorbs the difference in recording gain. The residual
-    response is shared across partial orders and pitches at 1/4 octave spacing.
+    Inputs are paired note-by-harmonic dB levels, fundamental first. Use
+    low modes as an energy reference, then estimate the loss per octave
+    above the corner. Pool takes within each pitch before pooling pitches.
+    No correction is returned without support from three distinct keys.
     """
+    if type(corner_hz) not in (int, float) or not 1000 <= corner_hz <= 8000:
+        raise ValueError("corner_hz must be between 1000 and 8000")
+    keys, ref, dry = _bow_levels(keys, recorded, rendered)
+    modes = 440.*np.exp2((keys[:, None].astype(float)-69.)/12.)*np.arange(1, ref.shape[1]+1)
+    low = modes <= corner_hz
+    scale = np.log(10.)/10.
+    distance = np.clip(np.log2(modes/corner_hz), 0., 1.)
+    slopes = []
+    for pitch in np.unique(keys):
+        takes = []
+        for i in np.flatnonzero(keys == pitch):
+            if not low[i].any():
+                continue
+            a, b = [row - np.logaddexp.reduce(row[low[i]]*scale)/scale for row in (ref[i], dry[i])]
+            valid = (distance[i] >= .25) & (np.minimum(a, b) > -55.)
+            if valid.sum() >= 2:
+                takes.append(np.median((a[valid]-b[valid])/distance[i, valid]))
+        if takes:
+            slopes.append(np.median(takes))
+    if len(slopes) < 3 or np.median(slopes) >= -1.:
+        return ()
+    loss = float(max(-12., np.median(slopes)))
+    return ((float(corner_hz), 0.), (2.*corner_hz, loss), (20000., loss), (24000., 0.))
+
+
+def _bow_levels(keys, recorded, rendered):
     keys = np.asarray(keys)
     ref, dry = (np.asarray(x, dtype=float) for x in (recorded, rendered))
     if (keys.ndim != 1 or keys.dtype.kind not in 'iu' or np.any((keys < 0) | (keys > 127))
@@ -375,6 +402,17 @@ def fit_bow_body(keys, recorded, rendered):
             or not 4 <= ref.shape[1] <= 27 or not np.isfinite(ref).all() or not np.isfinite(dry).all()
             or len(np.unique(keys)) < 3):
         raise ValueError("expected paired levels of 4..27 harmonics across at least three MIDI pitches")
+    return keys, ref, dry
+
+
+def fit_bow_body(keys, recorded, rendered):
+    """Estimate a body_curve from paired harmonic levels in dB, fundamental first.
+
+    Render the calibration notes without a body_curve. A separate unknown
+    loudness per note absorbs the difference in recording gain. The residual
+    response is shared across partial orders and pitches at 1/4 octave spacing.
+    """
+    keys, ref, dry = _bow_levels(keys, recorded, rendered)
     semitones = keys.astype(float)[:, None] - 69. + 12.*np.log2(np.arange(1, ref.shape[1]+1))
     grid = np.arange(-72., 94., 3.)
     basis = np.maximum(0., 1.-np.abs(semitones[..., None]-grid)/3.)
