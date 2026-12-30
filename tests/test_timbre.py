@@ -3,8 +3,25 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from notes import BassGuitar, Note, Rest, RockKit, Song, Track, hit
-from notes.ears import TimbreProbe, rank_instruments
+from notes.ears import TimbreProbe, rank_instruments, timbre_onset
 from notes.engine import render_score
+
+
+def test_dc_offset_does_not_move_the_detected_attack():
+    sr = 24000
+    note = np.sin(2*np.pi*330*np.arange(sr)/sr)
+    stereo = np.pad(np.stack([note, -note]), ((0, 0), (2400, 0)))
+    shifted = stereo + np.array([[.15], [-.23]])
+    assert timbre_onset(shifted, sr) == 0
+    assert timbre_onset(shifted, sr, remove_dc=True) == timbre_onset(stereo, sr) == 2400
+    with pytest.raises(ValueError, match="silent"):
+        timbre_onset(np.full(sr, .123), sr, remove_dc=True)
+    with pytest.raises(ValueError, match="boolean"):
+        timbre_onset(stereo, sr, remove_dc=1)
+    candidate = {"bass": BassGuitar()}
+    case = TimbreProbe(Note(40, .65), stereo, sr, .5, remove_dc=True)
+    a, b = [rank_instruments(candidate, {"note": replace(case, audio=x)}) for x in (stereo, shifted)]
+    assert a.means["bass"].loss == pytest.approx(b.means["bass"].loss)
 
 
 def example(source, note):

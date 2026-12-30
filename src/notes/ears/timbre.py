@@ -20,13 +20,15 @@ class TimbreProbe:
 
     Supply mono or channels-first floating-point audio including the attack.
     Keep leading silence under 200 ms. The recording must cover the selected
-    span after onset. No audio or measured phase enters the renderer.
+    span after onset. With remove_dc, center each channel before onset
+    detection. No audio or measured phase enters the renderer.
     """
 
     note: Music
     audio: np.ndarray
     rate: int
     span: float = 1.0
+    remove_dc: bool = False
 
 
 @dataclass(frozen=True)
@@ -73,11 +75,24 @@ def _attack_rms(x, rate):
     return rms, step
 
 
-def timbre_onset(audio, rate, *, fraction=.05):
+def _center(x, remove_dc):
+    if type(remove_dc) is not bool:
+        raise ValueError("remove_dc must be boolean")
+    if not remove_dc:
+        return x
+    if not x.size or not np.isfinite(x).all():
+        raise ValueError("silent or invalid attack")
+    # Subtract a sample first so a constant channel becomes exactly silent.
+    shifted = x.astype(float, copy=False) - x[:, :1]
+    return shifted - shifted.mean(axis=1, keepdims=True)
+
+
+def timbre_onset(audio, rate, *, fraction=.05, remove_dc=False):
     """First 2 ms block reaching a fraction of peak RMS over the initial 300 ms.
 
     For a noisy effects chain, pass the clean recording here and reuse the
     returned sample index on the time-aligned processed signal.
+    Set remove_dc for a constant recording offset on isolated notes.
     """
     x = np.atleast_2d(audio)
     if (not isinstance(rate, (int, np.integer)) or not 22050 <= rate <= 96000 or
@@ -85,11 +100,12 @@ def timbre_onset(audio, rate, *, fraction=.05):
         raise ValueError("invalid onset rate or threshold")
     if x.ndim != 2 or len(x) not in (1, 2) or x.dtype.kind != 'f':
         raise ValueError("expected mono or stereo floating point audio")
-    rms, step = _attack_rms(x.astype(float), rate)
+    rms, step = _attack_rms(_center(x.astype(float), remove_dc), rate)
     return int(np.argmax(rms >= fraction*rms.max()))*step
 
 
-def _aligned(x, rate, span, *, reference, onset_sample=None):
+def _aligned(x, rate, span, *, reference, onset_sample=None, remove_dc=False):
+    x = _center(x, remove_dc)
     if onset_sample is not None:
         if (isinstance(onset_sample, (bool, np.bool_)) or not isinstance(onset_sample, (int, np.integer))
                 or not 0 <= onset_sample < x.shape[1]):
@@ -161,9 +177,9 @@ def rank_instruments(
             raise TypeError(f"{key}: expected one note or hit")
         # Compare over the common bandwidth even if the recording is upsampled.
         cutoff = min(12000.0, 0.46 * min(rate, int(case.rate)))
-        ref = _describe(
-            resample_poly(x.astype(float), rate, int(case.rate), axis=1), rate, case.span, cutoff, reference=True
-        )
+        centered = _center(x.astype(float), case.remove_dc)
+        ref = _describe(resample_poly(centered, rate, int(case.rate), axis=1),
+                        rate, case.span, cutoff, reference=True)
         cases[key] = {}
         for name, instrument in candidates.items():
             track = Track("probe", instrument, gain=-24.0)
@@ -174,7 +190,7 @@ def rank_instruments(
             result = render_score(score)
             if result.stats["limiter_db"]:
                 raise ValueError(f"{name}/{key}: master limiting would bias the comparison")
-            candidate = _describe(result.audio, rate, case.span, cutoff, reference=False)
+            candidate = _describe(_center(result.audio, case.remove_dc), rate, case.span, cutoff, reference=False)
             cases[key][name] = _error(ref, candidate)
     means = {
         name: TimbreError(
