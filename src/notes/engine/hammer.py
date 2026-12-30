@@ -146,6 +146,7 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
                   felt_colour: float = 0.,
                   colour_db: tuple = (),
                   fundamental_db: float = 0.,
+                  _treble_pair: tuple[float, float] | None = None,
                   _damping: tuple[int, np.ndarray, np.ndarray] | None = None,
                   _strike=None,
                   _modal_state: dict | None = None,
@@ -244,9 +245,14 @@ def struck_string(freq: float, n: int, sr: int, velocity: float, *,
     partners = None
     if unison_motion and strings is None:
         partners = unison_response(grand_key, k, detune, unison_motion)
-        if partners is not None and (not np.all(np.isfinite(partners[1]))
-                                     or np.any(frequencies*partners[1] >= .45*sr)):
-            raise ValueError('unison frequencies must remain below .45 of the sample rate')
+    if _treble_pair is not None and strings is None and len(k):
+        cents, share = _treble_pair
+        partners = (np.full(len(k), .23), np.full(len(k), 2.**(detune/1200.)))
+        partners[0][0] = share
+        partners[1][0] = 2.**(cents/1200.)
+    if partners is not None and (not np.all(np.isfinite(partners[1]))
+                                 or np.any(frequencies*partners[1] >= .45*sr)):
+        raise ValueError('unison frequencies must remain below .45 of the sample rate')
     coupling = np.sin(np.pi * k * 0.135)
     bridge = np.sin(np.pi * k * 0.965)
     # The old near-bridge velocity tap boosts overtones relative to the fundamental.

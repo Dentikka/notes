@@ -3,11 +3,49 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-
 from notes import Note, Piano, Song, Track
+from notes.ears.treble_ring import fit_treble_unisons
 from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.hammer import struck_string
 from notes.ir import Score
+
+
+def test_treble_fit_recovers_frequency_separation_and_ignores_noise_floor():
+    sr = 24000
+    t = np.arange(2*sr)/sr
+    key, hz = 93, 1760.
+
+    def tone(cents, share, loss):
+        blend = share*(1.-np.exp(-t/.06))
+        main = np.sin(2*np.pi*hz*t)
+        partner = np.sin(2*np.pi*hz*2**(cents/1200.)*t)
+        return (main+blend*(partner-main))*10**(-loss*t/20.)
+
+    a = tone(3., .36, 16.)
+    b = tone(1.4, .23, 12.)
+    rows = fit_treble_unisons([(key, a*.5, b), (96, 0*a, b)], sr, stretch=0.)
+    assert len(rows) == 1
+    np.testing.assert_allclose(rows[0][:3], (key, 3., .36), atol=.05)
+    assert rows[0][3] == pytest.approx(4., abs=.3)
+
+
+def test_individual_treble_unisons_match_direct_and_leave_other_notes_alone():
+    base = Piano.grand()
+    tuned = replace(base, treble_unisons=[[93, 3., .35, 4.]])
+    assert 'treble_unisons' not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    for row in [(88, 2., .2, 0.), (90, 2., .51, 0.), (95, np.nan, .1, 0.), (92, 3., .18, 9.)]:
+        with pytest.raises(ValueError, match='treble_unisons'):
+            replace(base, treble_unisons=[row])
+
+    def play(g, key=93, **params):
+        v = Voice(440*2**((key-69)/12), key, .5, .65, dict(undamped=False, **params))
+        return g.voice(v, RenderContext(24000, 100.), np.random.default_rng(42))
+
+    assert not np.array_equal(play(base), play(tuned))
+    np.testing.assert_allclose(play(tuned), play(replace(tuned, ring_method='direct')), atol=1e-8)
+    np.testing.assert_array_equal(play(base, 94), play(tuned, 94))
+    np.testing.assert_array_equal(play(base, unison_strings=1), play(tuned, unison_strings=1))
 
 
 @pytest.mark.parametrize('count', [1, 2, 3])
