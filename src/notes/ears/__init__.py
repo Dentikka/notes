@@ -39,7 +39,7 @@ from notes.ears.inharmonicity import (
 from notes.ears.keyboard_energy import KeyboardEnergy, keyboard_energy
 from notes.ears.mert import MertEar
 from notes.ears.modal_pluck_fit import ModalPluckGeometryFit, ModalPluckObservation, ModalPluckTrial, fit_modal_pluck
-from notes.ears.note_onset import OnsetCheck, check_note_onset, pluck_onset
+from notes.ears.note_onset import OnsetCheck, check_note_onset, key_onset, pluck_onset
 from notes.ears.note_profile import PartialDecay, harmonic_shape_distance, infer_expression_points, partial_decays
 from notes.ears.nylon_touch import NylonTouch, nylon_touch
 from notes.ears.partial_envelopes import PartialEnvelopes, PartialGainFit, fit_partial_gains, partial_envelopes
@@ -195,6 +195,7 @@ __all__ = [
     "measure_bow_texture",
     "compare_peak_trajectories",
     "check_note_onset",
+    "key_onset",
     "pluck_onset",
     "cosine",
     "fit_loss",

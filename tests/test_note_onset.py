@@ -1,7 +1,20 @@
 import numpy as np
 import pytest
-from notes.ears import check_note_onset, pluck_onset
+from notes.ears import check_note_onset, key_onset, pluck_onset
 from notes.ears.steel_dispersion import fit_bass_dispersion, fit_steel_dispersion
+
+
+@pytest.mark.parametrize("rate", [16000, 44100, 96000])
+def test_key_onset_ignores_rumble_and_channel_cancellation(rate):
+    t = np.arange(rate)/rate
+    rumble = .025*np.sin(2*np.pi*52*t)
+    key = .004*np.sin(2*np.pi*880*t)*((t >= .523) & (t < .57))
+    for x in (rumble+key, np.stack([rumble+key, rumble-key])):
+        assert abs(key_onset(x, rate, 880., .5)/rate-.523) < .008
+    assert key_onset(rumble, rate, 880., .5) is None
+    assert key_onset(key, rate, 880., .25) is None
+    with pytest.raises(ValueError):
+        key_onset(key, rate, 880., .02)
 
 
 def hit(sr, start, frequency):

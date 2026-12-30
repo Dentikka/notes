@@ -7,6 +7,39 @@ import numpy as np
 from scipy.signal import butter, sosfiltfilt
 
 
+def key_onset(audio, sr, expected_hz, onset):
+    """Return a sample index near an isolated key strike, or None without support.
+
+    The MIDI onset is in seconds. Use a short coherent measurement at the
+    expected fundamental, pooling channel powers to avoid stereo cancellation.
+    Require 180 ms of pre-roll and 140 ms after note-on. This is for attacks
+    with a clear fundamental, not a polyphonic or continuous signal.
+    """
+    x = np.atleast_2d(audio)
+    if (x.ndim != 2 or len(x) not in (1, 2) or x.dtype.kind != 'f' or not np.isfinite(x).all()
+            or not isinstance(sr, (int, np.integer)) or not 16000 <= sr <= 192000):
+        raise ValueError('expected finite mono or stereo floating point audio at 16–192 kHz')
+    if (not np.isfinite([expected_hz, onset]).all() or not 150 <= expected_hz <= 4500
+            or onset < .18 or onset+.14 > x.shape[-1]/sr):
+        raise ValueError('expected key frequency 150..4500 Hz and adequate pre-roll and post-roll')
+    width = round(sr*max(.012, 4./expected_hz))
+    step = round(sr*.002)
+    start = round((onset-.18)*sr)
+    segment = x[:, start:round((onset+.14)*sr)].astype(float)
+    frames = np.lib.stride_tricks.sliding_window_view(segment, width, axis=-1)[:, ::step]
+    kernel = np.hanning(width)*np.exp(-2j*np.pi*expected_hz*np.arange(width)/sr)
+    power = np.mean(abs(frames @ kernel)**2, axis=0)
+    centers = start + np.arange(len(power))*step + width//2
+    t = centers/sr-onset
+    noise = np.median(power[t < -.075])
+    peak = np.max(power[(t >= -.04) & (t <= .11)])
+    if peak <= max(1.e-16, 25.*noise):
+        return None
+    active = (power >= max(6.*noise, .015*peak)) & (t >= -.055) & (t <= .08)
+    hits = np.flatnonzero(active[:-2] & active[1:-1] & active[2:])
+    return int(centers[hits[0]]-step) if len(hits) else None
+
+
 def pluck_onset(audio, sr, expected_hz):
     """Sample offset of a sustained, isolated pluck, or None without support.
 
