@@ -14,6 +14,36 @@ from notes.engine.bow_phrase import bow_fluctuations, bowed_vibrato, finger_phas
 from notes.ir import Score
 
 
+def test_quiet_finger_delay_bounds_and_seed_isolation():
+    rng = np.random.default_rng(42)
+    t = np.arange(72000)/24000
+    motion = bowed_vibrato((), t, 3., .06, 5., .3, quiet=1., rng=rng)
+    prefix = bowed_vibrato((), t[:30000], 3., .06, 5., .3, quiet=1., rng=rng)
+    np.testing.assert_array_equal(prefix, motion[:30000])
+    assert not motion[:7200].any()
+    assert .009 < motion.std() < .035 and abs(motion).max() < .069
+    assert rng.random() == np.random.default_rng(42).random()
+
+
+@pytest.mark.parametrize("model", [Cello.arco, Violin.chamber])
+def test_quiet_finger_override(model):
+    base = model(vibrato=.058)
+    assert "quiet_finger" not in base.to_spec()
+    quiet = model(vibrato=.058, quiet_finger=1.)
+    assert build_instrument(quiet.to_spec()) == quiet
+    with pytest.raises(ValueError):
+        model(quiet_finger=1.1)
+
+    def signal(g, **params):
+        v = Voice(440., 69, .7, .6, params)
+        return g.voice(v, RenderContext(24000, 60), np.random.default_rng(7))
+
+    np.testing.assert_array_equal(signal(base), signal(quiet, quiet_finger=0.))
+    np.testing.assert_array_equal(signal(base, vibrato=0.), signal(quiet, vibrato=0.))
+    np.testing.assert_array_equal(signal(quiet), signal(base, quiet_finger=1.))
+    assert not np.array_equal(signal(base), signal(quiet))
+
+
 def test_finger_centre_delay_bounds_and_seed_isolation():
     rng = np.random.default_rng(42)
     t = np.arange(72000)/24000
