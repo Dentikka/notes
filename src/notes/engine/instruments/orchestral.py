@@ -18,12 +18,14 @@ from notes.engine.bow_phrase import (
     bow_variation,
     bowed_vibrato,
     colour_control,
+    layered_variation,
     response_gains,
     shift_envelope,
     slow_excursion,
     soften_changes,
     string_response_path,
     string_responses,
+    variation_layers,
     variation_scale,
     vibrato_colour,
     vibrato_profile,
@@ -856,6 +858,8 @@ class BowedString(Instrument):
     level variation to the first 24 partials independently of pitch.
     bow_variation rows (MIDI pitch, H1, H2, ...) scale the random
     level motion of each partial in dB, leaving pitch and bow speed alone.
+    Alternatively bow_variation_layers accepts (velocity, table) pairs,
+    blending those pitch tables as the written velocity changes in a slur.
     bow_texture from 0 to 1 adds irregular pressure, intonation and
     partial motion. The controls run continuously across connected notes.
     Optional body_eq is a tuple of (frequency_Hz, Q, gain_dB) peaking filters,
@@ -890,6 +894,7 @@ class BowedString(Instrument):
 
     bow_fluctuation: float = field(default=0., kw_only=True)
     bow_variation: tuple[tuple[float, ...], ...] = field(default=(), kw_only=True)
+    bow_variation_layers: tuple = field(default=(), kw_only=True)
     finger_drift: float = field(default=0., kw_only=True)
     bow_swell: float = field(default=0., kw_only=True)
     bow_colour: tuple[tuple[float, float], ...] = field(default=(), kw_only=True)
@@ -915,6 +920,9 @@ class BowedString(Instrument):
         object.__setattr__(self, 'open_tuning', tuple(map(float, self.open_tuning)) if any(self.open_tuning) else ())
         object.__setattr__(self, 'bow_response', bow_response(self.bow_response))
         object.__setattr__(self, 'bow_variation', bow_variation(self.bow_variation))
+        object.__setattr__(self, 'bow_variation_layers', variation_layers(self.bow_variation_layers))
+        if self.bow_variation_layers and self.bow_variation:
+            raise ValueError('choose bow_variation_layers or bow_variation')
         object.__setattr__(self, 'bow_dynamics', bow_dynamics_points(self.bow_dynamics))
         object.__setattr__(self, 'bow_colour', self._colour_points(self.bow_colour))
         for key in ('bow_edge', 'bow_air'):
@@ -944,6 +952,8 @@ class BowedString(Instrument):
             spec.pop('bow_fluctuation')
         if not self.bow_variation:
             spec.pop('bow_variation')
+        if not self.bow_variation_layers:
+            spec.pop('bow_variation_layers')
         for key in ('finger_drift', 'bow_swell', 'bow_edge', 'bow_air'):
             if not getattr(self, key):
                 spec.pop(key)
@@ -1179,11 +1189,14 @@ class BowedString(Instrument):
         amount = bow_sensitivity('bow_fluctuation', v.params.get('bow_fluctuation', self.bow_fluctuation))
         if amount and n:
             clock, levels = bow_fluctuations(t, min(count, 24), amount, rng)
-        if self.bow_variation and n and count:
+        if (self.bow_variation or self.bow_variation_layers) and n and count:
             # Use written pitch, not the vibrato excursion, for the amount
             # of random motion. Leave deterministic resonances intact.
             def scales(axis):
                 keys = v.pitch+np.interp(axis, t, offsets) if moving else np.full(len(axis), v.pitch)
+                if self.bow_variation_layers:
+                    speed = np.interp(axis, t, touch) if moving else np.full(len(axis), touch)
+                    return layered_variation(self.bow_variation_layers, keys, speed, count)
                 return variation_scale(self.bow_variation, keys, count)
 
             if stroke is not None:

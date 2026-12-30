@@ -167,6 +167,39 @@ def variation_scale(rows, keys, count):
     return np.stack([1.+fade*(np.interp(keys, axis, row)-1.) for row in table[1:count+1]], axis=1)
 
 
+def variation_layers(layers):
+    """Canonical (velocity, pitch table) pairs with shared harmonic width."""
+    if not isinstance(layers, (tuple, list)) or len(layers) > 16:
+        raise ValueError('bow_variation_layers expects at most 16 layers')
+    result = []
+    for pair in layers:
+        if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+            raise ValueError('bow_variation_layers expects velocity and pitch table pairs')
+        touch, rows = pair
+        if (isinstance(touch, (bool, np.bool_)) or not isinstance(touch, (int, float, np.integer, np.floating))
+                or not 0 <= touch <= 1 or (result and touch <= result[-1][0])):
+            raise ValueError('bow_variation_layers needs increasing velocities in [0,1]')
+        table = bow_variation(rows)
+        if not table or (result and len(table[0]) != len(result[0][1][0])):
+            raise ValueError('bow_variation_layers needs nonempty tables of equal width')
+        result.append((float(touch), table))
+    return tuple(result)
+
+
+def layered_variation(layers, keys, touch, count):
+    """Evaluate just the layers bracketing each point of the bow."""
+    axis = np.array([v for v, _ in layers])
+    index = np.interp(touch, axis, np.arange(len(axis)))
+    width = min(count, len(layers[0][1][0])-1)
+    out = np.zeros((len(keys), width))
+    for i, (_, rows) in enumerate(layers):
+        weight = 1.-abs(index-i)
+        active = weight > 0.
+        if active.any():
+            out[active] += weight[active, None]*variation_scale(rows, keys[active], count)
+    return out
+
+
 def bow_fluctuations(t, count, amount, rng):
     """Residual partial levels in the 3–9 Hz band after pitch-linked colour.
 

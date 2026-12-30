@@ -103,6 +103,36 @@ def test_harmonic_entry_ignores_rumble():
         bow_spread(dry, sr, 105, count=8)
 
 
+@pytest.mark.parametrize("base", [Cello.arco(bow_fluctuation=.5), Violin.chamber()])
+def test_variation_layers_follow_touch_without_reseeding(base):
+    from notes.engine.bow_phrase import layered_variation
+
+    quiet = ((56, .5, 1.), (60, 1., 1.))
+    strong = ((58, 2., 2.), (62, 2., .5))
+    layers = ((.4, quiet), (.8, strong))
+    keys = np.array([56., 58., 62., 82.])
+    touch = np.array([.1, .6, .9, .8])
+    np.testing.assert_allclose(layered_variation(layers, keys, touch, 4),
+                               [[.5, 1.], [1.375, 1.5], [2., .5], [1., 1.]])
+    assert 'bow_variation_layers' not in base.to_spec()
+    tuned = replace(base, bow_variation_layers=layers)
+    assert build_instrument(tuned.to_spec()) == tuned
+    before, state = voice(base)
+    after, other = voice(tuned)
+    assert state == other and not np.array_equal(before, after)
+    single = replace(base, bow_variation_layers=((.4, quiet),))
+    np.testing.assert_array_equal(voice(single)[0], voice(replace(base, bow_variation=quiet))[0])
+    phrase = cat(Note(56, .5, .25), Note(62, .7, .9)).slur('layered')
+    s = Song(Track('bow', tuned)(phrase), sample_rate=16000).compile()
+    assert np.isfinite(render_score(s).audio).all()
+    for bad in (None, [(True, quiet)], [(np.nan, quiet)], [(1., ())], layers[::-1],
+                ((.4, quiet), (.6, ((60, 1.),))), ((.4, quiet),)*2):
+        with pytest.raises(ValueError, match='bow_variation_layers'):
+            replace(base, bow_variation_layers=bad)
+    with pytest.raises(ValueError, match='bow_variation_layers'):
+        replace(tuned, bow_variation=quiet)
+
+
 def test_bow_variation_fit_and_linked_replay():
     from notes.engine.bow_phrase import variation_scale
 
