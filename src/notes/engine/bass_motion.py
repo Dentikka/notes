@@ -16,6 +16,22 @@ _T0 = 0.16
 _PROMPT = 0.083
 
 
+def stop_envelope(t, mode):
+    """Relative pressure after key-off, measured on IDMT-SMT-Bass isolated plucks."""
+    # Contact builds over the first few ms. A second slower decay remains
+    # after the initial loss, strongest on thumb slaps and popped strings.
+    attack, residual, share = {
+        "finger": (480., 155., .105),
+        "thumb": (490., 92., .105),
+        "pick": (325., 80., .155),
+        "pop": (355., 85., .14),
+    }[mode]
+    exposure = t + .006*np.expm1(-t/.006)
+    level = (1.-share)*np.exp(-_DB*attack*exposure) + share*np.exp(-_DB*residual*exposure)
+    fade = np.clip((.20-t)/.04, 0., 1.)
+    return level*fade*fade*(3.-2.*fade)
+
+
 def _curve(x, knots, values):
     return np.interp(np.log(x), np.log(knots), values)
 

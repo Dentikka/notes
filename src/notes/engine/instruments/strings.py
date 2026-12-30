@@ -568,6 +568,7 @@ class BassGuitar(Instrument):
     open_stiffness: tuple[float, ...] = ()
     fret_losses: tuple[tuple[float, ...], ...] = ()
     string_voicing: tuple = ()
+    stop_response: float = 0.
 
     @classmethod
     def studio(cls, **overrides):
@@ -581,6 +582,9 @@ class BassGuitar(Instrument):
         Muted notes bypass these corrections.
         palm_attack (0..1) adjusts the first 295 ms of muted travel
         strokes according to the played string. Legato bypasses it.
+        stop_response (0..1) blends in a technique-specific stop after
+        note-off, with a tail up to 2.5 times release. Mutes keep the
+        original gate. A new strike on the same string still chokes it.
         """
         return cls.articulated(**{'bass_model': 'studio', 'drive': 0., 'pitch_attack': 7., **overrides})
 
@@ -602,6 +606,9 @@ class BassGuitar(Instrument):
         validate_sympathetic(self)
         if self.bass_model not in ('waveguide', 'studio', 'roundwound'):
             raise ValueError('bass_model must be waveguide, studio or roundwound')
+        _bounded_control('stop_response', self.stop_response, 1.)
+        if self.stop_response and self.bass_model != 'studio':
+            raise ValueError('stop_response requires studio bass')
         if self.strike_model not in ('fixed', 'travel'):
             raise ValueError('strike_model must be fixed or travel')
         if self.strike_model == 'travel' and self.bass_model != 'studio':
@@ -658,12 +665,14 @@ class BassGuitar(Instrument):
             raise ValueError("dispersion_fit must be legacy or bracketed")
 
     def release_time(self) -> float:
-        return self.release
+        return self.release * (2.5 if self.stop_response else 1.)
 
     def to_spec(self):
         spec = super().to_spec()
         if self.bass_model == 'waveguide':
             spec.pop('bass_model')
+        if not self.stop_response:
+            spec.pop('stop_response')
         if not self.bass_profile:
             spec.pop('bass_profile')
         if not self.string_voicing:
@@ -766,7 +775,8 @@ class BassGuitar(Instrument):
             return (y - delay(y, lag)) / (2.0 * np.sin(np.pi * position)) if lag >= 1 else y
 
         gate = ctx.samples(v.dur)
-        n = gate + ctx.samples(self.release)
+        stop = self.stop_response if studio and mode != 'mute' and self.release > 0 else 0.
+        n = gate + ctx.samples(self.release_time() if stop else self.release)
         curve = pitch_curve(v.params, n, sr, vibrato_shape="push", rng=rng)
         if self.pitch_attack and not legato:
             glide = self.pitch_attack / 100.0 * v.vel * np.exp(-np.arange(n) / (_TENSION_TAU * sr))
@@ -795,4 +805,11 @@ class BassGuitar(Instrument):
             y[:k] += clank * v.vel * burst / max(float(np.max(np.abs(burst))), 1e-9) * float(np.max(np.abs(y)))
         if style and not studio:
             y = contact_tone(y, sr, style, v.vel)
-        return self.level * gain * y * _gate(gate, n, sr, self.release)
+        envelope = _gate(gate, n, sr, self.release)
+        if stop and gate < n:
+            from notes.engine.bass_motion import stop_envelope
+
+            elapsed = np.arange(n-gate)/sr*(.08/self.release)
+            target = envelope[gate]*stop_envelope(elapsed, mode)
+            envelope[gate:] += stop*(target-envelope[gate:])
+        return self.level * gain * y * envelope
