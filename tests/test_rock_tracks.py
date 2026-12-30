@@ -25,6 +25,24 @@ def test_lead_compiles_to_portable_score(tmp_path):
     np.testing.assert_allclose(trimmed[:, :n], y[:, :n]*10**(-6./20.), atol=1.e-6)
 
 
+def test_fret_dynamics_fits_two_directions_and_preserves_explicit_controls():
+    from notes.ears.pick_envelopes import fit_fret_dynamics
+
+    rows = [(1, p, p+2, -1.) for p in range(64, 70)]+[(1, p+2, p, -3.) for p in range(64, 70)]
+    profile = fit_fret_dynamics(rows)
+    assert profile == fit_fret_dynamics(rows+rows[:3]*5)
+    with pytest.raises(ValueError):
+        fit_fret_dynamics(rows[:7])
+    with pytest.raises(ValueError):
+        rock_guitar("west", "left", fret_levels=profile)
+    line = cat(Note(69, .5), Note(71, .5), Note(69, .5), Note(70, 1.).param(fret_level_db=-2.))
+    track = rock_guitar("lead", fret_levels=profile)
+    s = Song(track(line), bpm=100, sample_rate=24000).compile()
+    assert s.tracks[0].instrument['match_fret_level']
+    assert [n.param("fret_level_db") for n in s.events[1:]] == pytest.approx([-1., -3., -2.])
+    np.testing.assert_array_equal(render_score(s).audio, render_score(Score.from_json(s.to_json())).audio)
+
+
 def test_upgrading_leaves_non_guitar_parts_alone():
     piano = Track("keys", instrument=Piano())
     guitar = Track("solo", ElectricGuitar(), pan=-.25)

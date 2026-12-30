@@ -46,6 +46,13 @@ across a monophonic melody. Use `style="ballad"` for longer sustain,
 `role="harmony"` for a supporting line, or `role="left"` and `role="right"`
 on separate tracks for palm-muted riffs and ascending power chords.
 Use `output_db=-3` to trim the result after the drive and cabinet.
+For player-specific legato, use `notes.ears.pick_envelopes.fit_fret_level`
+on isolated DI transitions and pass (string, initial MIDI, final MIDI, dB)
+rows to `fit_fret_dynamics` in the same module. Supply the result as
+`rock_guitar("solo", fret_levels=profile)`. This fits hammer-ons and
+pull-offs independently and bakes the levels into the score. Individual
+`fret_level_db` overrides are preserved. On very short notes the engine
+falls back to the available audio around the transition.
 For more contrast between a pick attack and its sustain, try
 `rock_guitar("west", "left", dynamics=.65)`. The drive compares clean
 and clipped levels in 48 ms windows and applies one gain curve to both

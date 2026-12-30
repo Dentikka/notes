@@ -79,6 +79,42 @@ def fit_fret_level(audio, sr, change):
     return float(np.clip(20.*np.log10(levels[1]/levels[0]), -24., 6.))
 
 
+def fit_fret_dynamics(transitions):
+    """Fit rock guitar legato from (string, old pitch, new pitch, level dB).
+
+    Use fit_fret_level on isolated DI transitions. Repeated positions have
+    one vote. Shrink individual string offsets towards the global intercept
+    and limit the influence of abrupt mutes with Huber weights.
+    """
+    from notes.rock import FretDynamics
+
+    groups = ({}, {})
+    for wire, old, new, db in transitions:
+        if (type(wire) is not int or not 1 <= wire <= 6 or type(old) is not int or type(new) is not int
+                or not OPEN[wire-1] <= min(old, new) < max(old, new) <= OPEN[wire-1]+24
+                or type(db) not in (int, float) or not -24 <= db <= 6):
+            raise ValueError("invalid string, fret change or dB level")
+        groups[int(new < old)].setdefault((wire, old, new), []).append(db)
+
+    def fit(group):
+        if len(group) < 6:
+            raise ValueError("need six distinct transitions in each direction")
+        design, target = [], []
+        for (wire, old, new), values in sorted(group.items()):
+            fret = min(20, new-OPEN[wire-1])
+            design.append([1., *np.eye(6)[wire-1], (fret-9.)/6., min(3, abs(new-old))-2.])
+            target.append(np.median(values))
+        x, y = np.array(design), np.array(target)
+        penalty = np.diag([0., *([4.]*6), 2., 6.])
+        weights = np.ones(len(group))
+        for _ in range(10):
+            coef = np.linalg.solve((x.T*weights)@x+penalty, (x.T*weights)@y)
+            weights = np.minimum(1., 1.5/np.maximum(abs(x@coef-y), 1.e-9))
+        return tuple(map(float, np.r_[coef[0]+coef[1:7], coef[7:]]))
+
+    return FretDynamics(*(fit(g) for g in groups))
+
+
 def _levels(audio, sr, hz):
     x = np.asarray(audio, dtype=float)
     if x.ndim != 1 or len(x) < round(.33*sr) or not np.isfinite(x).all():
