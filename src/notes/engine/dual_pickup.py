@@ -198,6 +198,24 @@ def fret_colour(wire, gain, descending, amount):
     return out, amount*np.asarray(_PLAIN_LOSS[wire])
 
 
+def partial_split(wire, fret, order):
+    """Secondary polarization amplitude for H3/H4 near pickup cancellations.
+
+    Smooth across neighbouring frets. Avoid extrapolating the last measured
+    position into the highest register or boosting a strong low-fret mode.
+    """
+    positions = (0., 2., 4., 6., 8., 10., 12., 14., 16., 18., 21.)
+    curves = (
+        ((0., 0., 0., 0., 0., .14, .18, .12, 0., 0., 0.),
+         (0., 0., .12, .14, .12, 0., 0., 0., .15, .16, 0.)),
+        ((0., 0., 0., 0., .14, .23, .24, .24, .22, .25, 0.),
+         (0., 0., .20, .25, .30, .32, .27, 0., 0., 0., 0.)),
+        ((0., 0., 0., .13, .18, .15, .12, 0., 0., 0., 0.),
+         (0., .23, .30, .20, 0., 0., 0., 0., .18, .20, 0.)),
+    )
+    return float(np.interp(fret, positions, curves[wire][order-3]))
+
+
 def plain_response(wire, gain, hardness, amount):
     """Relative excitation and additional modal losses on plain EG-IPT strings."""
     lift = ((0., 2.5, 6., 4., 2., 2.),

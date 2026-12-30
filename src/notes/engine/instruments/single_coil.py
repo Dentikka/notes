@@ -936,12 +936,10 @@ class SingleCoilGuitar(Instrument):
                 strength = self.polarization
                 beating = self.mode_beating
                 if self.partial_beats and i < 3 and k in (2, 3):
-                    # The B string has the most pronounced H3/H4 beating.
-                    # Preserve the high E's H3 and the split carried across frets.
-                    target = ((0., .17), (.25, .23), (.13, .13))[i][k-2]
+                    target = dual_pickup.partial_split(i, v.pitch-OPEN[i], k+1)
                     if target:
                         strength += self.partial_beats*max(0., target-strength)
-                        beating = max(beating, self.partial_beats)
+                        beating = max(beating, self.partial_beats*min(1., target/.12))
                 if prior is not None:
                     detune = prior[2]
                     cross = prior[1] - sign - theta[0]*detune

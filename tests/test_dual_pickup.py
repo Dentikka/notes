@@ -18,11 +18,11 @@ def test_partial_beats_preserve_pitch_and_wound_strings():
                  dict(partial_beats=np.nan), dict(partial_beats=1.1)]:
         with pytest.raises(ValueError, match='partial_beats'):
             replace(tuned, **opts)
-    for wire, key in [(2, 69), (4, 55)]:
+    for wire, key in [(2, 69), (4, 55), (2, 60)]:
         freq = 440.*np.exp2((key-69)/12.)
         v = Voice(freq, key, 1., .7, dict(string=wire))
         x, y = [m.voice(v, RenderContext(24000, 90), np.random.default_rng(42)) for m in (base, tuned)]
-        if wire == 4:
+        if wire == 4 or key == 60:
             np.testing.assert_array_equal(x, y)
         else:
             diff = (x-y)[4800:21600]
