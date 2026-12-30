@@ -141,6 +141,31 @@ def _late_shell(y, name, sr, t, u, rng, k, d, damping, position, ring_db=0.):
             y[:m] += level * np.sin(angle) * np.exp(-(0.05 * np.log(10.0)) * loss * u[:m])
 
 
+# Floor tom close mic, odd-numbered hits. Late frequency, fast and slow
+# lifetimes in seconds, slow amplitude shares at normalized hits 0, .4, 1.
+_FLOOR_RING = {
+    102.: (98.5, .182, 1.49, (.43, .42, .15)),
+    143.: (140., .274, 1.28, (.54, .14, .10)),
+    181.: (180., .126, .94, (1., .25, .075)),
+    221.: (217., .137, 1.16, (.43, .18, .13)),
+}
+
+
+def _floor_tail(time, phase, mode, strength, amount, damp, life, turn, decay):
+    """Split the ringing head into a prompt decay and a slowly relaxing mode."""
+    late, fast, slow, shares = _FLOOR_RING[mode]
+    age = np.maximum(0., time-.1)
+    weight = np.interp(strength, (0., .4, 1.), shares)
+    split = ((1.-weight)*np.exp(-damp*age/fast) + weight*np.exp(-damp*age/slow))
+    # Integrate a frequency offset that starts at zero at the boundary.
+    drift = age + .30*np.expm1(-age/.30)
+    angle = phase + amount*turn*(late-mode)*decay*drift
+    gate = np.clip((3.65-time)/.18, 0., 1.)
+    split *= np.exp(-damp*.1/life)*gate**2*(3.-2.*gate)
+    ordinary = np.exp(-(damp/life)*time)
+    return angle, np.where(age > 0., ordinary + amount*(split-ordinary), ordinary)
+
+
 def _tom(kit, name, sr, rng, v, k, d, position):
     t = np.arange(max(1, round(sr * 3.65 * d))) / sr
     u = t / d
@@ -181,12 +206,19 @@ def _tom(kit, name, sr, rng, v, k, d, position):
         peak = hz * (1.0 + share * (a + b) / f) * k * detune
         damp = (hz / f) ** (0.55 * (kit.tom_damping - 1.6))
         m = min(len(t), max(1, round(9.0 * life * d * sr / damp)))
+        ring = bottom and kit.floor_ring and freq in _FLOOR_RING
+        if ring:
+            m = len(t)
         phase = turn * hz * (t[:m] + (share / f) * glide[:m]) + rng.uniform(-np.pi, np.pi)
         gain = level * rng.uniform(0.8, 1.2) * _alias(peak, sr) * (0.78 + 0.36 * x)
         if name == "tom_hi" and freq >= 341.0:
             gain *= 0.58
         gain *= 1.0 + (0.5 + 0.48 * np.cos(j * 2.36)) * (position - 0.35)
-        partial = gain * np.sin(phase) * np.exp(-(damp / life) * u[:m])
+        if ring:
+            phase, fall = _floor_tail(u, phase, freq, x, kit.floor_ring, damp, life, turn, d)
+            partial = gain * np.sin(phase) * fall
+        else:
+            partial = gain * np.sin(phase) * np.exp(-(damp / life) * u[:m])
         if bottom and kit.floor_rebound and freq in (143., 257.):
             # The first few cycles radiate more strongly than the steady
             # shell ring. Retain the same pitch glide and long decay.
