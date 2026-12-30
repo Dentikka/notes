@@ -3,9 +3,25 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from notes import Cello, Violin
-from notes.ears import fit_bow_phase
+from notes.ears import bow_phase_motion, fit_bow_phase
 from notes.engine import RenderContext, Voice, build_instrument
 from notes.engine.bow_texture import rotate
+
+
+@pytest.mark.parametrize("rate", [16000, 24000, 44100])
+def test_phase_motion_rejects_common_vibrato_and_ignores_missing_modes(rate):
+    t = np.arange(rate)/rate
+    phase = 2*np.pi*740*t+.5*np.sin(2*np.pi*5*t)
+    x = np.sin(phase)+.6*np.cos(2*phase)
+    y = np.sin(phase)+.6*np.cos(2*phase+.3*np.sin(2*np.pi*3*t))
+    a = bow_phase_motion(x, rate, 740.)
+    b = bow_phase_motion(y, rate, 740.)
+    assert np.isnan(a[1:]).all() and np.isnan(b[1:]).all()
+    assert max(a[0]) < .002 and b[0, 2] > .1
+    np.testing.assert_allclose(b, bow_phase_motion(-.3*y, rate, 740.), atol=1.e-10)
+    for bad in (x[:30], x*0., x*np.nan):
+        with pytest.raises(ValueError):
+            bow_phase_motion(bad, rate, 740.)
 
 
 def test_fit_phase_keeps_identical_takes_and_ignores_polarity():
