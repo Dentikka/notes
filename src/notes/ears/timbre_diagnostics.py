@@ -60,12 +60,15 @@ def paired_timbre_test(pairs, groups, *, floor_db=1.0) -> TimbreSeparation:
                             int(sum(scores < 0)), int(sum(scores == 0)))
 
 
-def timbre_signature(audio: np.ndarray, rate: int, *, local: bool = False) -> dict[str, float]:
+def timbre_signature(audio: np.ndarray, rate: int, *, local: bool = False,
+                     onset_sample: int | None = None) -> dict[str, float]:
     """Gain-invariant dB features of the first half second after onset.
 
     Use floating-point channels-first signals, resampled to the same rate
     for both members of a pair, with less than 200 ms of leading silence.
     References and renders must both contain the entire window.
+    Pass onset_sample from a time-aligned clean channel to bypass automatic
+    detection. Account for processing latency and any sample-rate change.
     By default, weight spectral fractions by segment energy relative to
     the strongest segment and floor at -35 dB. Use local=True to inspect
     quiet tails separately, down to -50 dB within each segment.
@@ -75,7 +78,7 @@ def timbre_signature(audio: np.ndarray, rate: int, *, local: bool = False) -> di
         raise ValueError("expected 22050 to 96000 Hz")
     if x.ndim != 2 or len(x) not in (1, 2) or x.dtype.kind != "f" or not np.isfinite(x).all():
         raise ValueError("expected finite mono or stereo floating point audio")
-    x = _aligned(x.astype(float), int(rate), 0.5, reference=True)
+    x = _aligned(x.astype(float), int(rate), 0.5, reference=True, onset_sample=onset_sample)
     cuts = [0, round(0.08 * rate), round(0.25 * rate), x.shape[1]]
     levels = {}
     features = {}

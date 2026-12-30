@@ -60,7 +60,7 @@ class TimbreRanking:
         }
 
 
-def _aligned(x, rate, span, *, reference):
+def _attack_rms(x, rate):
     # Find the first 2 ms block within 26 dB of the early peak. Do not
     # collapse stereo to mono; the microphones can have opposite polarity.
     step = round(0.002 * rate)
@@ -70,7 +70,33 @@ def _aligned(x, rate, span, *, reference):
     rms = np.sqrt(np.mean(x[:, : blocks * step].reshape(len(x), blocks, step) ** 2, axis=(0, 2)))
     if not np.isfinite(rms).all() or rms.max() <= 0:
         raise ValueError("silent or invalid attack")
-    start = int(np.argmax(rms >= 0.05 * rms.max())) * step
+    return rms, step
+
+
+def timbre_onset(audio, rate, *, fraction=.05):
+    """First 2 ms block reaching a fraction of peak RMS over the initial 300 ms.
+
+    For a noisy effects chain, pass the clean recording here and reuse the
+    returned sample index on the time-aligned processed signal.
+    """
+    x = np.atleast_2d(audio)
+    if (not isinstance(rate, (int, np.integer)) or not 22050 <= rate <= 96000 or
+            type(fraction) not in (int, float) or not 0 < fraction <= 1):
+        raise ValueError("invalid onset rate or threshold")
+    if x.ndim != 2 or len(x) not in (1, 2) or x.dtype.kind != 'f':
+        raise ValueError("expected mono or stereo floating point audio")
+    rms, step = _attack_rms(x.astype(float), rate)
+    return int(np.argmax(rms >= fraction*rms.max()))*step
+
+
+def _aligned(x, rate, span, *, reference, onset_sample=None):
+    if onset_sample is not None:
+        if (isinstance(onset_sample, (bool, np.bool_)) or not isinstance(onset_sample, (int, np.integer))
+                or not 0 <= onset_sample < x.shape[1]):
+            raise ValueError("invalid onset_sample")
+        x = x[:, int(onset_sample):]
+    rms, step = _attack_rms(x, rate)
+    start = int(np.argmax(rms >= 0.05 * rms.max())) * step if onset_sample is None else 0
     n = round(rate * span)
     block = x[:, start : start + n]
     if block.shape[1] < n:
