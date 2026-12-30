@@ -45,6 +45,31 @@ def test_low_relief_wraps_both_stages_and_preserves_legacy_spec():
             replace(stage, low_relief=bad)
 
 
+def test_tail_dynamics_releases_on_new_pick_without_boosting_or_changing_pan():
+    sr = 16000
+    ctx = RenderContext(sr, 100.)
+    t = np.arange(sr)/sr
+    note = .18*np.sin(440.*np.pi*t)*np.exp(-3.*t)
+    line = np.r_[note, .32*note]
+    dry = np.stack((line, .6*line))
+    stage = TwoStageDrive.rodent()
+    tuned = replace(stage, tail_dynamics=1.)
+    assert 'tail_dynamics' not in stage.to_spec()
+    assert build_effect(tuned.to_spec()) == tuned
+    for bad in (-.1, np.nan, True, 1.1):
+        with pytest.raises(ValueError, match='tail_dynamics'):
+            replace(stage, tail_dynamics=bad)
+    x, y = [m.process(dry, ctx) for m in (stage, tuned)]
+    assert np.all(abs(y) <= abs(x))
+    np.testing.assert_allclose(x[0]*y[1], x[1]*y[0], atol=1.e-12)
+    for start in [0, sr]:
+        onset = slice(start+400, start+1200)
+        end = slice(start+12000, start+14000)
+        assert np.std(y[:, onset]) > .9*np.std(x[:, onset])
+        assert np.std(y[:, end]) < .6*np.std(x[:, end])
+    np.testing.assert_array_equal(tuned.process(np.zeros((2, 32)), ctx), 0.)
+
+
 def test_drive_dynamics_matches_decay_and_preserves_stereo():
     sr = 24000
     ctx = RenderContext(sr, 100.)
