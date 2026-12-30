@@ -1313,10 +1313,13 @@ class BowedString(Instrument):
         if noise_seed is not None:
             excitation = np.random.default_rng(noise_seed).normal(size=n)
         highpass = corners['bow_noise_highpass']
+        entry = low_gain = None
         if bridge is not None:
+            if self.entry_profile and v.pitch > 69 and not v.params.get('legato'):
+                entry, low_gain = violin_bridge.entry_gains(self.entry_profile, t, v.dur, attack, v.pitch, v.vel)
             y = violin_bridge.disperse(y,ctx.sr)
             noise = violin_bridge.friction(excitation, t, bridge, ctx.sr, air=self.air_mode,
-                                           freq=freq, touch=touch)/.025
+                                           freq=freq, touch=touch, low_gain=low_gain)/.025
             if highpass is not None:
                 noise = filt(noise, "highpass", highpass, ctx.sr, 0.7)
         elif chamber:
@@ -1373,12 +1376,14 @@ class BowedString(Instrument):
             if lifting:
                 env[end:] = env[end]
         else:
-            entry = bow_sensitivity('soft_entry', v.params.get('soft_entry', self.soft_entry))
+            softness = bow_sensitivity('soft_entry', v.params.get('soft_entry', self.soft_entry))
             rise = bow_sensitivity('pressure_rise', v.params.get('pressure_rise', self.pressure_rise))
             env = violin_bridge.envelope(t, ctx.samples(v.dur)/ctx.sr, attack, self.release,
                                          v.vel, touch[-1] if moving else v.vel,
-                                         soft_entry=0. if v.params.get('legato') else entry,
+                                         soft_entry=0. if v.params.get('legato') else softness,
                                          pressure_rise=0. if v.params.get('legato') else rise)
+            if entry is not None:
+                env *= entry
         if n:
             count = min(n, max(2, ctx.samples(0.002)))
             env[-count:] *= np.linspace(1, 0, count)
@@ -1424,6 +1429,7 @@ class Violin(BowedString):
     soft_entry: float = 0.
     pressure_rise: float = 0.
     air_mode: tuple = ()
+    entry_profile: tuple = ()
 
     def __post_init__(self):
         super().__post_init__()
@@ -1433,6 +1439,9 @@ class Violin(BowedString):
         object.__setattr__(self, 'air_mode', violin_bridge.air_mode(self.air_mode))
         if self.air_mode and self.violin_model != 'concert':
             raise ValueError('air_mode requires the concert model')
+        object.__setattr__(self, 'entry_profile', violin_bridge.entry_profile(self.entry_profile))
+        if self.entry_profile and self.violin_model != 'concert':
+            raise ValueError('entry_profile requires the concert model')
         tables = string_responses(self.string_responses, violin_bridge.NAMES, violin_bridge._index)
         if tables and self.violin_model != 'concert':
             raise ValueError('string_responses requires the concert model')
@@ -1463,6 +1472,8 @@ class Violin(BowedString):
             spec.pop('pressure_rise')
         if not self.air_mode:
             spec.pop('air_mode')
+        if not self.entry_profile:
+            spec.pop('entry_profile')
         if not self.string_responses:
             spec.pop('string_responses')
         return spec

@@ -20,6 +20,15 @@ source can resemble a body resonance.
 Provide the matching synthesized sustains as `previews` to fit only
 the missing band power and leave an already adequate balance intact.
 
+`notes.ears.fit_violin_entry(notes, sr)` accepts (MIDI key, velocity,
+recorded sustain, synthesized sustain) pairs including the attack and
+750 ms after onset. Use four or more different pitches at each velocity.
+Pass the result to `Violin.chamber(entry_profile=rows)` with the same
+air mode as the preview. Each row gives velocity, four pressure offsets
+and four additional low friction offsets in dB. The anchors are 20, 60,
+115 and 200 ms at nominal attack. The gesture fades out by 500 ms and
+does not restart at a legato transition. It fades in from MIDI 69 to 74.
+
 Use mono sustains at a common sample rate, with explicit fingering. Each
 item contains a string name, MIDI key, velocity in (0, 1] and a mono array.
 

@@ -3,12 +3,50 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from notes import Note, Rest, Score, Song, Track, Violin, cat
-from notes.ears.bow_entry import entry_levels, fit_pressure_rise
+from notes.ears.bow_entry import entry_levels, fit_pressure_rise, fit_violin_entry
 from notes.engine import build_instrument, render_score
 from notes.engine.base import RenderContext, Voice
 from notes.engine.bow_phrase import bow_phrases
 from notes.engine.violin_bridge import _weights, envelope
 from notes.export.midi import write_midi
+
+
+def test_entry_fit_recovers_common_and_friction_gains():
+    sr = 24000
+    t = np.arange(sr)/sr
+    rows = []
+    for k in (76, 80, 83, 87):
+        x = np.sin(2*np.pi*440*2**((k-69)/12)*t)
+        friction = .08*np.sin(2*np.pi*284*t)
+        preview = x+friction
+        ref = np.where(t < .26, .5*x+friction, preview)
+        rows.append((k, .6, .1*ref, preview))
+    result = fit_violin_entry(rows, sr)
+    assert result == fit_violin_entry(rows+rows[:1]*5, sr)
+    np.testing.assert_allclose(result[0][1:5], -5.12, atol=.1)
+    np.testing.assert_allclose(result[0][5:], 5.12, atol=.1)
+    with pytest.raises(ValueError):
+        fit_violin_entry(rows[:3], sr)
+    with pytest.raises(ValueError):
+        fit_violin_entry([(76, .5, t*0., preview)], sr)
+
+
+def test_violin_entry_is_local_to_upper_attacks():
+    base = Violin.chamber(air_mode=(284., 9., -18., -30.))
+    table = [[.35]+[3.]*8, [.9]+[1.]*8]
+    tuned = replace(base, entry_profile=table)
+    assert 'entry_profile' not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    for bad in [table[::-1], table[:1]*2, [[.5]+[np.nan]*8], [[.5]+[10.]*8]]:
+        with pytest.raises(ValueError, match='entry_profile'):
+            replace(base, entry_profile=bad)
+    with pytest.raises(ValueError, match='entry_profile'):
+        Violin(entry_profile=table)
+    np.testing.assert_array_equal(wave(base, 65), wave(tuned, 65))
+    np.testing.assert_array_equal(wave(base, 81, legato=True), wave(tuned, 81, legato=True))
+    a, b = [wave(g, 81, sr=24000, length=1.1) for g in (base, tuned)]
+    assert np.std(b[:2400]) > np.std(a[:2400])
+    np.testing.assert_array_equal(a[13200:], b[13200:])
 
 
 def test_entry_fit_uses_distinct_keys_and_ignores_gain():

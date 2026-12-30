@@ -1,8 +1,64 @@
 """Calibrate how slowly a sustained bowed stroke reaches full level."""
 
 import numpy as np
+from scipy.signal import butter, sosfilt
 
 from notes.ears.timbre import _aligned
+
+
+def _violin_entry(audio, sr, key):
+    x = np.asarray(audio, dtype=float)
+    if x.ndim != 1 or len(x) < round(.75*sr) or not np.isfinite(x).all():
+        raise ValueError("expected finite mono violin audio with at least 750 ms of sustain")
+    hz = 440.*2**((key-69)/12)
+    tone = sosfilt(butter(2, [.87*hz, 1.13*hz], fs=sr, btype="bandpass", output="sos"), x)
+    hop = round(.002*sr)
+    n = min(len(x)//hop, 550)
+    power = np.mean(tone[:n*hop].reshape(n, hop)**2, axis=1)
+    if power.max() < 1.e-14:
+        raise ValueError("missing violin attack")
+    start = hop*int(np.argmax(power >= power.max()*.05**2))
+    if len(x)-start < round(.75*sr):
+        raise ValueError("need 750 ms after violin onset")
+    f = np.fft.rfftfreq(sr, 1./sr)
+    energies = []
+    for left, right in ((0., .04), (.04, .08), (.08, .15), (.15, .25), (.50, .75)):
+        y = x[start+round(left*sr):start+round(right*sr)]
+        w = np.hanning(len(y))
+        p = abs(np.fft.rfft(w*y, sr))**2/(sr*np.sum(w*w))
+        energies.append((p[(f >= 500) & (f < 7500)].sum(), p[(f >= 160) & (f < 400)].sum()))
+    if energies[-1][0] < 1.e-14:
+        raise ValueError("missing violin sustain")
+    levels = 10.*np.log10(np.maximum(1.e-10, np.asarray(energies)/energies[-1][0]))
+    return np.r_[levels[:4, 0], np.maximum(-45., levels[:4, 1]-levels[:4, 0])]
+
+
+def fit_violin_entry(notes, sr):
+    """Fit Violin.entry_profile from (key, velocity, recording, preview).
+
+    Compare unlinked, sustained strokes from the same player and mic.
+    Render the previews with no existing entry_profile. Each velocity
+    needs at least four distinct keys. Repeated takes share a pitch vote.
+    """
+    if type(sr) is not int or not 16000 <= sr <= 96000:
+        raise ValueError("expected 16–96 kHz")
+    groups = {}
+    for key, touch, ref, preview in notes:
+        if type(key) is not int or not 74 <= key <= 105 or type(touch) not in (int, float) or not 0 < touch <= 1:
+            raise ValueError("expected high violin pitch and velocity")
+        delta = _violin_entry(ref, sr, key)-_violin_entry(preview, sr, key)
+        groups.setdefault(touch, {}).setdefault(key, []).append(delta)
+    if not groups or any(len(group) < 4 for group in groups.values()):
+        raise ValueError("need at least four distinct pitches per velocity")
+    result = []
+    limits = np.repeat([8., 12.], 4)
+    for touch, keys in sorted(groups.items()):
+        values = np.array([np.median(takes, axis=0) for takes in keys.values()])
+        median = np.median(values, axis=0)
+        agreement = np.mean(values*np.sign(median) > 0., axis=0)
+        levels = np.where(agreement >= .7, np.clip(.85*median, -limits, limits), 0.)
+        result.append((float(touch), *levels.tolist()))
+    return tuple(result)
 
 
 def bow_rise(audio, sr, *, threshold_db=-24.):

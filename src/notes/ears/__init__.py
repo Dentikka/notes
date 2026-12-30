@@ -3,6 +3,7 @@ measures up against a reference recording (`compare`, numpy and scipy only)."""
 
 from notes.ears.aesthetics import AestheticsEar, fetch_aesthetics
 from notes.ears.bow_contour import fit_bow_contour, fit_bow_treble
+from notes.ears.bow_entry import fit_violin_entry
 from notes.ears.bow_match import BowMatch, fit_bow_voice, fit_violin_air
 from notes.ears.bow_reversal import BowReversal, bow_reversal
 from notes.ears.bow_separation import bow_pause
@@ -171,6 +172,7 @@ __all__ = [
     "BowMatch",
     "fit_bow_voice",
     "fit_violin_air",
+    "fit_violin_entry",
     "fit_bow_treble",
     "fit_flatwound_bloom",
     "fit_strum_balance",
