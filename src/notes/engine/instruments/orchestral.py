@@ -871,6 +871,8 @@ class BowedString(Instrument):
     accept per-note values in 0..1. Set both to zero for gain alone. Neither
     changes the sound without a dynamics curve.
     finger_drift (0..1) moves the vibrato centre slowly with finger depth.
+    quiet_finger (0..1, also per note) blends toward a lightly stopped
+    string with irregular pitch movement and little periodic vibrato.
     bow_swell (0..1) adds separate slow level changes along the stroke.
     bow_colour is a separate curve of (stroke fraction, dB per octave)
     points. Its slope adds to bow_tilt without changing the level curve.
@@ -931,6 +933,7 @@ class BowedString(Instrument):
     bow_variation: tuple[tuple[float, ...], ...] = field(default=(), kw_only=True)
     bow_variation_layers: tuple = field(default=(), kw_only=True)
     finger_drift: float = field(default=0., kw_only=True)
+    quiet_finger: float = field(default=0., kw_only=True)
     bow_swell: float = field(default=0., kw_only=True)
     bow_colour: tuple[tuple[float, float], ...] = field(default=(), kw_only=True)
     bow_edge: tuple[tuple[float, float], ...] = field(default=(), kw_only=True)
@@ -946,7 +949,7 @@ class BowedString(Instrument):
         object.__setattr__(self, 'partial_gain_points', _partial_gain_points(self.partial_gain_points))
         self._validate_noise_seed(self.bow_noise_seed)
         object.__setattr__(self, 'bow_fluctuation', bow_sensitivity('bow_fluctuation', self.bow_fluctuation))
-        for key in ('finger_drift', 'bow_swell'):
+        for key in ('finger_drift', 'quiet_finger', 'bow_swell'):
             object.__setattr__(self, key, bow_sensitivity(key, getattr(self, key)))
         object.__setattr__(self, 'shift_vibrato', bow_sensitivity('shift_vibrato', self.shift_vibrato))
         object.__setattr__(self, 'open_vibrato', bow_sensitivity('open_vibrato', self.open_vibrato))
@@ -991,7 +994,7 @@ class BowedString(Instrument):
             spec.pop('bow_variation')
         if not self.bow_variation_layers:
             spec.pop('bow_variation_layers')
-        for key in ('finger_drift', 'bow_swell', 'bow_edge', 'bow_air'):
+        for key in ('finger_drift', 'quiet_finger', 'bow_swell', 'bow_edge', 'bow_air'):
             if not getattr(self, key):
                 spec.pop(key)
         if not self.shift_vibrato:
@@ -1076,6 +1079,7 @@ class BowedString(Instrument):
                    else self.vibrato_profile)
         wander = bow_sensitivity('vibrato_wander', v.params.get('vibrato_wander', self.vibrato_wander))
         drift = bow_sensitivity('finger_drift', v.params.get('finger_drift', self.finger_drift))
+        quiet = bow_sensitivity('quiet_finger', v.params.get('quiet_finger', self.quiet_finger))
         swell = bow_sensitivity('bow_swell', v.params.get('bow_swell', self.bow_swell))
         if swell:
             swell_db = .8*swell*slow_excursion(t, rng, 'bow-swell')
@@ -1085,13 +1089,13 @@ class BowedString(Instrument):
         colour = colour_control(v.params.get('vibrato_colour', self.vibrato_colour))
         colour_count = len(colour) if isinstance(colour, tuple) else 27
         motion = None
-        if profile or wander or drift:
+        if profile or wander or drift or quiet:
             depth = float(params.pop('vibrato'))
         curve = pitch_curve(params, n, ctx.sr, rng=rng)
-        if profile or wander or drift:
+        if profile or wander or drift or quiet:
             motion = bowed_vibrato(profile, t, v.dur, depth, float(params['vibrato_rate']),
                                     float(params.get('vibrato_delay', 0. if profile else .2)),
-                                    wander=wander, drift=drift, rng=rng)
+                                    wander=wander, drift=drift, quiet=quiet, rng=rng)
             curve = motion if curve is None else curve+motion
         elif colour or ease or open_depth != 1.:
             motion = pitch_curve({key: params[key] for key in ('vibrato', 'vibrato_rate', 'vibrato_delay')

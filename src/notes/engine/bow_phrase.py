@@ -97,7 +97,19 @@ def slow_excursion(t, rng, name):
     return np.interp(t, clock, np.clip(values, -2.4, 2.4))*np.minimum(t/.22, 1.)
 
 
-def bowed_vibrato(points, t, duration, depth, rate, delay, *, wander=0., drift=0., rng=None):
+def quiet_finger(t, rng):
+    """Smooth small fluctuations on sustained notes without deliberate vibrato."""
+    source = np.random.default_rng(stable_seed('quiet-finger', rng.bit_generator.state))
+    clock = np.arange(int(np.ceil(t[-1]*500))+2)/500.
+    # Keep both slow intonation movement and a weaker fast component.
+    rates = np.r_[source.uniform(.8, 3.2, 6), source.uniform(9., 21., 6)]
+    offsets = source.uniform(-np.pi, np.pi, len(rates))
+    waves = np.sin(2*np.pi*clock[:, None]*rates + offsets)
+    values = (.34*waves[:, :6].sum(axis=1) + .23*waves[:, 6:].sum(axis=1))/np.sqrt(3.)
+    return np.interp(t, clock, np.clip(values, -1., 1.))*np.minimum(t/.1, 1.)
+
+
+def bowed_vibrato(points, t, duration, depth, rate, delay, *, wander=0., drift=0., quiet=0., rng=None):
     """Integrate instantaneous rate, holding endpoint controls into release."""
     if (not np.isfinite((depth, rate, delay)).all() or depth < 0 or rate <= 0 or delay < 0):
         raise ValueError('invalid profiled vibrato depth, rate or delay')
@@ -117,6 +129,9 @@ def bowed_vibrato(points, t, duration, depth, rate, delay, *, wander=0., drift=0
     if wander:
         phase = finger_phase(phase, wander, rng)
     motion = amp*np.sin(phase)
+    if quiet:
+        irregular = quiet_finger(np.maximum(t-delay, 0.), rng)
+        motion = (1.-.86*quiet)*motion + quiet*np.minimum(amp, .085)*irregular
     if drift:
         # Follow finger depth, including delayed entry. Cap extreme profiles.
         amount = np.minimum(.2*amp, .035)*drift
