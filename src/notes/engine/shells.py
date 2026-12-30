@@ -166,6 +166,21 @@ def _floor_tail(time, phase, mode, strength, amount, damp, life, turn, decay):
     return angle, np.where(age > 0., ordinary + amount*(split-ordinary), ordinary)
 
 
+def _match_impact(original, shaped):
+    """Fade to the untouched ring with equal energy over the normalization gate."""
+    weight = np.clip(np.linspace(4., 0., len(original)), 0., 1.)
+    weight = weight**2*(3.-2.*weight)
+    attack = weight*shaped
+    ring = (1.-weight)*original
+    # Solve ||gain*attack + ring||² = ||original||² for the positive gain.
+    a = attack @ attack
+    if a < 1.e-20:
+        return original
+    b = attack @ ring
+    remaining = max(0., original @ original - ring @ ring)
+    return ring + attack*((np.sqrt(b*b+a*remaining)-b)/a)
+
+
 def _tom(kit, name, sr, rng, v, k, d, position):
     t = np.arange(max(1, round(sr * 3.65 * d))) / sr
     u = t / d
@@ -250,6 +265,11 @@ def _tom(kit, name, sr, rng, v, k, d, position):
     ring_db = contact * np.interp(x, (0., .18, .52, 1.), (-2., 2.5, 5.5, 6.))
     _late_shell(y, name, sr, t, u, rng, k, d, kit.tom_damping, position, ring_db)
     y *= -np.expm1(-t / 0.0017)
+    impact = kit.floor_impact if bottom else 0.
+    if impact:
+        # Let the pressure pulse lead the incoherent head modes.
+        n = min(len(y), max(1, round(.1*sr*min(d, 1.))))
+        delta = -.78*impact*np.exp(-(t[:n]*k/.0065)**2)*y[:n]
     # Skin contact, stick and a short burst of air inside the shell.
     # Contact sends a compression wave through the head before its lowest
     # mode dominates. Vary the width of the impulse with tension.
@@ -263,6 +283,22 @@ def _tom(kit, name, sr, rng, v, k, d, position):
         # A second pressure maximum follows the tip impact in the close mic.
         echo = np.interp(u[:m], (0., .003, .006, .012, .018, .028), (0., 0., 4., 4., 1., 0.))
         pulse *= 10.**(kit.floor_rebound*echo/20.)
+    if impact:
+        # The tip drives a shorter first cycle as the strike hardens.
+        hz = strike + impact*.85*(k*(215.+10.*x)-strike)
+        stop = min(n, m)
+        clock = t[:stop]*k
+        shaped = -np.sin(2.*np.pi*hz*t[:stop])*np.exp(-u[:stop]/life)
+        if kit.floor_rebound:
+            shaped *= 10.**(kit.floor_rebound*echo[:stop]/20.)
+        # The compression and release lobes respond differently to touch.
+        rise = -np.expm1(-(clock/.0016)**2)
+        first = np.exp(-((clock-.0034)/.00115)**2)
+        second = np.exp(-((clock-.0056)/.00125)**2)
+        load = np.interp(x, (.15, .55, 1.), (0., .85, 1.))
+        force = rise*(1.+(.61-.85*load)*first+(.65*load-.25)*second)
+        shaped *= 1.+impact*(force-1.)
+        delta[:stop] += push*(shaped*_alias(hz, sr)-pulse[:stop]*_alias(strike, sr))
     y[:m] += push * pulse * _alias(strike, sr)
     hardness = (0.84 + 0.48 * position) * (1.22 if bottom else 1.0)
     hardness *= strike_gain
@@ -289,7 +325,20 @@ def _tom(kit, name, sr, rng, v, k, d, position):
         y *= 10.**(.95*depth*recovery**2*(3.-2.*recovery)/20.)
     _add(y, middle)
     _add(y, top)
+    if impact:
+        # Compliance limits the initial pressure more on the return
+        # stroke of a hard hit. Scale the knee with local head energy.
+        shaped = y[:n]+delta
+        rms = np.sqrt(np.mean(shaped**2)+1.e-16)
+        ceiling = np.where(shaped > 0., 4.9-2.0*load, 3.45+.45*load)
+        span = rms*(ceiling-1.8)
+        excess = np.maximum(0., np.abs(shaped)-1.8*rms)
+        depth = impact*np.clip((.05-u[:n])/.02, 0., 1.)
+        shaped -= depth*np.sign(shaped)*(excess-span*np.tanh(excess/span))
+        shaped = filt(shaped, "highpass", 34.0*k, sr, 0.64)
     y = filt(y, "highpass", 34.0 * k, sr, 0.64)
+    if impact:
+        y[:n] = _match_impact(y[:n], shaped)
     return y
 
 
