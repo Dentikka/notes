@@ -8,6 +8,18 @@ rise. Slur connected notes to keep one attack per stroke. Use
 
 ### String-specific calibration
 
+For upper-register friction, `notes.ears.fit_violin_air(notes, sr)`
+looks for a common 220–360 Hz resonance below the played notes. Use
+at least four different MIDI keys from 74 to 105, each supplied as
+`(key, velocity, mono_sustain)` with at least half a second of sound.
+Use one instrument and microphone. Pass the result to
+`Violin.chamber(air_mode=result)`. An empty result preserves the original
+response. The two calibrated levels assume `bow_noise=.016`. Inspect
+the recording for interference first, since a persistent narrow noise
+source can resemble a body resonance.
+Provide the matching synthesized sustains as `previews` to fit only
+the missing band power and leave an already adequate balance intact.
+
 Use mono sustains at a common sample rate, with explicit fingering. Each
 item contains a string name, MIDI key, velocity in (0, 1] and a mono array.
 

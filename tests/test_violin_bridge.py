@@ -31,6 +31,25 @@ def wave(source, pitch=69.0, *, sr=16000, length=0.48, vel=0.65, seed=82, **para
     return source.voice(v, RenderContext(sr, 60.0), np.random.default_rng(seed))
 
 
+@pytest.mark.parametrize("sr", [16000, 24000, 44100])
+def test_air_mode_follows_friction_and_keeps_low_notes(sr):
+    base = Violin.chamber()
+    tuned = replace(base, air_mode=[284., 9., -18., -29.])
+    assert 'air_mode' not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    for bad in ((80., 9., -18., -29.), (284., np.nan, -20., -20.), (284., 9., True, -25.), (1.,)):
+        with pytest.raises(ValueError, match='air_mode'):
+            replace(base, air_mode=bad)
+    with pytest.raises(ValueError, match='air_mode'):
+        Violin(air_mode=tuned.air_mode)
+    np.testing.assert_array_equal(wave(base, 57, sr=sr), wave(tuned, 57, sr=sr))
+    np.testing.assert_array_equal(wave(base, 84, sr=sr, bow_noise=0.), wave(tuned, 84, sr=sr, bow_noise=0.))
+    delta = wave(tuned, 84, sr=sr, length=.9)-wave(base, 84, sr=sr, length=.9)
+    power = abs(np.fft.rfft(delta*np.hanning(len(delta))))**2
+    f = np.fft.rfftfreq(len(delta), 1./sr)
+    assert abs(f[np.argmax(power)]-284.) < 25.
+
+
 def test_string_tables_follow_fingering_and_allow_note_override():
     a = ((76, .65, -5., 3.),)
     e = ((76, .65, 6.),)
