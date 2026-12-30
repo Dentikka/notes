@@ -115,7 +115,7 @@ class _RockTrack(Track):
         return tuple(_lead(events, tempo, self.ballad, reset, self.finger))
 
 
-def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., finger=0.):
+def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., finger=0., dynamics=0.):
     """Make a lead, harmony, left or right guitar track for Song.
 
     The rock style lets long notes decay. The ballad style sustains them.
@@ -126,6 +126,7 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
     finger (0..2) enables individual vibrato pushes on longer lead
     notes. Pass a FingerStyle for measured timing and excursion instead.
     Explicit vibrato on a note takes precedence.
+    dynamics (0..1) restores string accents and decay after clipping.
     """
     if not isinstance(role, str) or role not in _ROLES or style not in ("rock", "ballad"):
         raise ValueError("expected lead/harmony/left/right and rock/ballad")
@@ -146,13 +147,13 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
         pick_noise=.21 if lead else .24)
     if lead:
         trim = -24.9 if role == "harmony" else -24.25 if ballad else -23.75
-        fx = (TwoStageDrive.rodent(input_db=-25.5 if ballad else -28.5, trim_db=trim),
+        fx = (TwoStageDrive.rodent(input_db=-25.5 if ballad else -28.5, trim_db=trim, dynamics=dynamics),
               Cabinet(model="stack_mic", tone=.16, room=0.),
               Filter(cutoff=3850.), Filter(kind="peak", cutoff=2300., gain_db=-6., q=.92),
               Filter(kind="highpass", cutoff=124.),
               Delay(time=.75, feedback=.20, mix=.135, tone=2350.), Room(decay=1.45, mix=.122))
     else:
-        fx = (TwoStageDrive.rodent(input_db=-19.5 if right else -18.5, trim_db=-23.75),
+        fx = (TwoStageDrive.rodent(input_db=-19.5 if right else -18.5, trim_db=-23.75, dynamics=dynamics),
               Cabinet(model="stack_mic", tone=.34 if right else .31, room=0.),
               Filter(kind="highpass", cutoff=118.), Filter(cutoff=3390.),
               Filter(kind="peak", cutoff=225., gain_db=-5., q=.74),

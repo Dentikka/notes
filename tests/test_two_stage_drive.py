@@ -11,6 +11,33 @@ MODELS = [TwoStageDrive.rodent(v) for v in ("mild", "normal", "hard")] + [
 ]
 
 
+def test_drive_dynamics_matches_decay_and_preserves_stereo():
+    sr = 24000
+    ctx = RenderContext(sr, 100.)
+    t = np.arange(sr)/sr
+    note = .15*np.exp(-2.*t)*np.sin(2*np.pi*220*t)
+    dry = np.stack((note, note*.65))
+    pedal = TwoStageDrive.rodent()
+    tuned = replace(pedal, dynamics=.8)
+    assert "dynamics" not in pedal.to_spec()
+    assert build_effect(tuned.to_spec()) == tuned
+    a, b = [m.process(dry, ctx) for m in (pedal, tuned)]
+    np.testing.assert_allclose(a[0]*b[1], a[1]*b[0], atol=1.e-12)
+    np.testing.assert_allclose(tuned._process(dry, ctx, factor=4, block=1679), b, atol=1.e-9)
+
+    def decay(x):
+        return 20*np.log10(np.linalg.norm(x[:, 18000:21000])/np.linalg.norm(x[:, 2000:5000]))
+
+    assert abs(decay(b)-decay(dry)) < abs(decay(a)-decay(dry))
+    assert abs(b).max() <= abs(a).max()*10**(3./20.)
+    for n in (0, 1, 21, 10000):
+        x = np.zeros(n)
+        np.testing.assert_array_equal(tuned.process(x, ctx), x)
+    for bad in (-1., True, np.nan, 1.1):
+        with pytest.raises(ValueError, match="dynamics"):
+            replace(pedal, dynamics=bad)
+
+
 def test_static_drive_calibration_keeps_rests_pan_and_dynamics():
     m = TwoStageDrive.rodent(input_db=-35.)
     assert "bias_tracking" not in m.to_spec()

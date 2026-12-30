@@ -241,6 +241,8 @@ class TwoStageDrive(Effect):
     filter_position adds the Rodent output control, from 0 (bright)
     to 1 (dark). The default .5 leaves all preset responses unchanged.
     bias_tracking varies clipping asymmetry with the recent drive level.
+    dynamics (0..1) restores part of the clean string's attack and decay
+    after both clipping stages. One envelope controls both channels.
     """
 
     first_gain_db: float = _TABLE["rodent_normal"][0]
@@ -267,11 +269,12 @@ class TwoStageDrive(Effect):
     polarity: int = 1
     filter_position: float = .5
     bias_tracking: float = 0.
+    dynamics: float = 0.
 
     def __post_init__(self):
         if isinstance(self.polarity, bool) or not isinstance(self.polarity, int) or self.polarity not in (-1, 1):
             raise ValueError("polarity must be -1 or 1")
-        for key in (*_FIELDS, "input_db", "filter_position", "bias_tracking"):
+        for key in (*_FIELDS, "input_db", "filter_position", "bias_tracking", "dynamics"):
             if key.endswith("_hz"):
                 bounds = (3.0, 20000.0)
             elif key == "bias_tracking":
@@ -302,6 +305,8 @@ class TwoStageDrive(Effect):
             spec.pop("filter_position")
         if not self.bias_tracking:
             spec.pop("bias_tracking")
+        if not self.dynamics:
+            spec.pop("dynamics")
         return spec
 
     def match_input(self, dry, sr, *, target_db=-19.5):
@@ -402,4 +407,34 @@ class TwoStageDrive(Effect):
             offset = left // factor
             out[..., start : start + n // factor] = base[..., offset : offset + n // factor]
             start += n // factor
+        if self.dynamics:
+            _restore_envelope(x, out, ctx.sr, self.dynamics)
         return out
+
+
+def _restore_envelope(dry, wet, sr, amount):
+    """Reintroduce level differences lost to saturation, in place.
+
+    Estimate the change in gain on overlapping sections. Ignore silence
+    and limit correction so a pickup null cannot cause a large boost.
+    """
+    length = dry.shape[-1]
+    hop = max(1, round(.008*sr))
+    centers = np.arange(0, length, hop)
+    lo = np.maximum(0, centers-3*hop)
+    hi = np.minimum(length, centers+3*hop)
+
+    def levels(x):
+        power = np.square(x, dtype=float).reshape(-1, length).mean(axis=0)
+        summed = np.r_[0., np.cumsum(power)]
+        return 10.*np.log10(np.maximum(1.e-20, (summed[hi]-summed[lo])/(hi-lo)))
+
+    a, b = levels(dry), levels(wet)
+    active = (a > a.max()-32.) & (b > b.max()-32.)
+    if not active.any():
+        return
+    ratio = a-b
+    delta = np.clip(ratio-np.median(ratio[active]), -5., 3.)
+    fade = np.clip((a-a.max()+48.)/16., 0., 1.)
+    db = np.convolve(np.pad(delta*fade, 2, mode="edge"), [.08, .22, .40, .22, .08], mode="valid")
+    wet *= np.exp(np.interp(np.arange(length), centers, db)*(amount*np.log(10.)/20.))
