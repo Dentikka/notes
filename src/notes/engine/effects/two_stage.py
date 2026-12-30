@@ -247,6 +247,8 @@ class TwoStageDrive(Effect):
     and applies the inverse shelf afterwards, leaving room for upper strings.
     output_stage (0..1) blends in asymmetric output saturation and AC
     coupling before the final trim. Calibrated for the normal Rodent at 5.
+    tail_dynamics (0..1) returns lost decay relative to the most recent
+    string attack without boosting the pick or changing either clipping stage.
     """
 
     first_gain_db: float = _TABLE["rodent_normal"][0]
@@ -276,12 +278,13 @@ class TwoStageDrive(Effect):
     dynamics: float = 0.
     low_relief: float = 0.
     output_stage: float = 0.
+    tail_dynamics: float = 0.
 
     def __post_init__(self):
         if isinstance(self.polarity, bool) or not isinstance(self.polarity, int) or self.polarity not in (-1, 1):
             raise ValueError("polarity must be -1 or 1")
         for key in (*_FIELDS, "input_db", "filter_position", "bias_tracking", "dynamics",
-                    "low_relief", "output_stage"):
+                    "low_relief", "output_stage", "tail_dynamics"):
             if key.endswith("_hz"):
                 bounds = (3.0, 20000.0)
             elif key == "bias_tracking":
@@ -318,6 +321,8 @@ class TwoStageDrive(Effect):
             spec.pop("low_relief")
         if not self.output_stage:
             spec.pop("output_stage")
+        if not self.tail_dynamics:
+            spec.pop("tail_dynamics")
         return spec
 
     def match_input(self, dry, sr, *, target_db=-19.5):
@@ -373,6 +378,7 @@ class TwoStageDrive(Effect):
             return x.copy()
         if block < 12 or factor < 1:
             raise ValueError("block must be at least 12 samples and factor must be positive")
+        dry_input = x
         if self.low_relief:
             x = filt(x, "lowshelf", 390., ctx.sr, gain_db=-16.*self.low_relief)
         # scipy's default polyphase FIR has a ten-input-sample radius.
@@ -433,7 +439,39 @@ class TwoStageDrive(Effect):
             _restore_envelope(x, out, ctx.sr, self.dynamics)
         if self.low_relief:
             out = filt(out, "lowshelf", 390., ctx.sr, gain_db=16.*self.low_relief)
+        if self.tail_dynamics:
+            _restore_decay(dry_input, out, ctx.sr, self.tail_dynamics)
         return out
+
+
+def _window_levels(x, lo, hi):
+    power = np.square(x, dtype=float).reshape(-1, x.shape[-1]).mean(axis=0)
+    total = np.r_[0., np.cumsum(power)]
+    return 10.*np.log10(np.maximum(1.e-20, (total[hi]-total[lo])/(hi-lo)))
+
+
+def _restore_decay(dry, wet, sr, amount):
+    """Track local compression after each onset with a shared stereo gain."""
+    length = dry.shape[-1]
+    hop = max(1, round(.01*sr))
+    centers = np.arange(0, length, hop)
+    lo, hi = np.maximum(0, centers-3*hop), np.minimum(length, centers+3*hop)
+
+    clean, driven = _window_levels(dry, lo, hi), _window_levels(wet, lo, hi)
+    correction = np.zeros_like(clean)
+    anchor = 0
+    for j in range(1, len(centers)):
+        # A quieter new pick must not inherit attenuation from a loud note.
+        if clean[j] >= clean[anchor] or clean[j] > clean[max(0, j-5)]+2.5:
+            anchor = j
+        missing = (clean[anchor]-clean[j]) - (driven[anchor]-driven[j])
+        target = min(12., max(0., missing), max(0., clean[anchor]-clean[j]))
+        if clean[j] < -100.:
+            target = correction[j-1]
+        # Let re-attacks through faster than the falling envelope.
+        rate = .65 if target < correction[j-1] else .16
+        correction[j] = correction[j-1]+rate*(target-correction[j-1])
+    wet *= np.exp(np.interp(np.arange(length), centers, correction)*(-amount*np.log(10.)/20.))
 
 
 def _restore_envelope(dry, wet, sr, amount):
@@ -448,12 +486,7 @@ def _restore_envelope(dry, wet, sr, amount):
     lo = np.maximum(0, centers-3*hop)
     hi = np.minimum(length, centers+3*hop)
 
-    def levels(x):
-        power = np.square(x, dtype=float).reshape(-1, length).mean(axis=0)
-        summed = np.r_[0., np.cumsum(power)]
-        return 10.*np.log10(np.maximum(1.e-20, (summed[hi]-summed[lo])/(hi-lo)))
-
-    a, b = levels(dry), levels(wet)
+    a, b = _window_levels(dry, lo, hi), _window_levels(wet, lo, hi)
     active = (a > a.max()-32.) & (b > b.max()-32.)
     if not active.any():
         return
