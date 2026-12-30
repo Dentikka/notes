@@ -31,6 +31,75 @@ def wave(source, pitch=69.0, *, sr=16000, length=0.48, vel=0.65, seed=82, **para
     return source.voice(v, RenderContext(sr, 60.0), np.random.default_rng(seed))
 
 
+def test_string_tables_follow_fingering_and_allow_note_override():
+    a = ((76, .65, -5., 3.),)
+    e = ((76, .65, 6.),)
+    v = Violin.chamber(string_responses={"A": a, "E": e})
+    assert build_instrument(v.to_spec()) == v
+    assert 'string_responses' not in Violin.chamber().to_spec()
+    for name, table in [('A', a), ('E', e), ('auto', e), ('D', ())]:
+        np.testing.assert_array_equal(wave(v, 76, violin_string=name),
+                                      wave(Violin.chamber(bow_response=table), 76, violin_string=name))
+    np.testing.assert_array_equal(wave(v, 76, bow_response=()), wave(Violin.chamber(), 76))
+    with pytest.raises(ValueError):
+        Violin(string_responses={'A': a})
+    for bad in [{'E': ((75, .65, 2.),)}, {'C': a}, [('A', a), ('A', e)]]:
+        with pytest.raises(ValueError):
+            Violin.concert(string_responses=bad)
+
+
+def test_missing_violin_stop_uses_fallback_even_between_calibrated_notes():
+    from notes.engine.violin_bridge import response_names
+
+    tables = {'E': ((76, .65, 8.), (78, .65, 8.))}
+    v = Violin.chamber(string_responses=tables)
+    np.testing.assert_array_equal(wave(v, 77), wave(Violin.chamber(), 77))
+    fallback = ((77, .65, -4.),)
+    np.testing.assert_array_equal(wave(replace(v, bow_response=fallback), 77),
+                                  wave(Violin.chamber(bow_response=fallback), 77))
+    params = dict(bow_points=((0., 0., .65), (.4, 1., .65), (.8, 2., .65)))
+    assert response_names(Voice(659.25, 76, 1., .65, params), 'auto', tables) == ['E', None, 'E']
+
+
+def test_violin_response_blends_db_across_same_pitch_string_change():
+    from notes.engine.bow_phrase import string_response_path
+    from notes.engine.violin_bridge import NAMES, string_path
+
+    params = dict(bow_points=((.4, 0., .65), (.6, 0., .65)), _violin_strings=('A', 'auto'))
+    v = Voice(659.25, 76, 1., .65, params)
+    names = [NAMES[i] for i in string_path(v, 'auto')]
+    rows = {'A': ((76, .65, -8., 4.),), 'E': ((76, .65, 6.),)}
+    t = np.array([.1, .5, .9])
+    gains = string_response_path(v, names, rows, (), t, np.full(3, 76.), np.full(3, .65))
+    np.testing.assert_allclose(20*np.log10(gains), [[-8., 4.], [-1., 2.], [6., 0.]], atol=1e-10)
+
+
+def test_short_period_with_dominant_fifth_partial_keeps_pitch_validation():
+    from notes.ears.vibrato import steady_levels
+
+    sr = 24000
+    phase = 2*np.pi*1760*np.arange(sr)/sr
+    x = np.sin(phase) + 1.4*np.sin(5*phase)
+    levels = steady_levels(x, sr, 1760., count=6)
+    assert levels[4]-levels[0] == pytest.approx(20*np.log10(1.4), abs=.5)
+    with pytest.raises(ValueError):
+        steady_levels(x, sr, 1550., count=6)
+
+
+def test_fit_violin_strings_discards_old_corrections_and_pools_repeats():
+    from notes.ears import fit_violin_strings
+
+    v = Violin.concert(vibrato=0.)
+    a = wave(v, 76, length=1.1, violin_string='A')[:16000]
+    dry = [('A', 76, .65, a)]
+    old = replace(v, string_responses={'A': ((76, .65, 9.),)})
+    rows = fit_violin_strings(old, dry*2, 16000, count=4)
+    assert rows == fit_violin_strings(v, dry, 16000, count=4)
+    assert rows[0][0] == 'A' and len(rows[0][1]) == 1
+    with pytest.raises(ValueError):
+        fit_violin_strings(v, [('auto', 76, .65, a)], 16000)
+
+
 def test_chamber_violin_preserves_motion_and_roundtrips():
     solo = Violin.chamber()
     assert 0 < solo.vibrato < Violin.concert().vibrato

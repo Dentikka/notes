@@ -6,6 +6,30 @@ rise. Slur connected notes to keep one attack per stroke. Use
 `Violin.chamber(pressure_rise=0.)` for a quicker entrance or override
 `vibrato` in semitones. The preset serializes as ordinary concert settings.
 
+### String-specific calibration
+
+Use mono sustains at a common sample rate, with explicit fingering. Each
+item contains a string name, MIDI key, velocity in (0, 1] and a mono array.
+
+```python
+from dataclasses import replace
+from notes import Violin
+from notes.ears import fit_violin_strings
+
+voice = Violin.chamber()
+rows = fit_violin_strings(voice, [("A", 76, .65, stopped_e5),
+                                  ("E", 76, .65, open_e5)], sr)
+voice = replace(voice, string_responses=rows)
+```
+
+Only harmonic level corrections in dB enter the score. Repeated takes
+are pooled within each string, key and velocity. Calibrate with the same
+instrument settings that will render the part. On string changes the
+engine interpolates the corrections in dB over the written transition.
+Unlisted strings and unmeasured written pitches use the global
+`bow_response`. Vibrato cannot select a missing stop. A per-note
+`bow_response` overrides both.
+
 `Violin.concert()` adds a new procedural voice alongside the original
 `Violin()`. The example moves the same A4 from the G string to the D
 and A strings. The notes share one continuous bow, with a reversal at

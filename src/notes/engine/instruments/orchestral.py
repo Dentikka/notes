@@ -22,6 +22,8 @@ from notes.engine.bow_phrase import (
     shift_envelope,
     slow_excursion,
     soften_changes,
+    string_response_path,
+    string_responses,
     variation_scale,
     vibrato_colour,
     vibrato_profile,
@@ -1005,6 +1007,8 @@ class BowedString(Instrument):
         friction = bow_sensitivity('bow_noise_response', v.params.get('bow_noise_response', self.bow_noise_response))
         string_gain = None
         tables = {}
+        if isinstance(self, Violin) and self.string_responses and 'bow_response' not in v.params:
+            tables = dict(self.string_responses)
         if isinstance(self, Cello):
             if self.string_responses and 'bow_response' not in v.params:
                 tables = dict(self.string_responses)
@@ -1148,7 +1152,10 @@ class BowedString(Instrument):
             grid = np.unique(np.r_[np.arange(0, n, max(1, ctx.samples(.001))), n-1])
             pitches = v.pitch + (curve[grid] if curve is not None else np.zeros(len(grid)))
             velocities = touch[grid] if moving else np.full(len(grid), touch)
-            if tables:
+            if tables and isinstance(self, Violin):
+                names = violin_bridge.response_names(v, self.violin_string, tables)
+                gains = string_response_path(v, names, tables, rows, t[grid], pitches, velocities)
+            elif tables:
                 gains = cello_contact.response_path(v, self.cello_string, tables, rows, t[grid], pitches, velocities)
             else:
                 gains = response_gains(rows, pitches, velocities)
@@ -1361,6 +1368,7 @@ class Violin(BowedString):
 
     violin_model: str = "classic"
     violin_string: str = "auto"
+    string_responses: tuple = ()
     violin_color: float = 0.
     bow_grain: float = 1.
     bow_capture: float = 0.
@@ -1372,6 +1380,10 @@ class Violin(BowedString):
         if self.violin_model not in ('classic', 'concert'):
             raise ValueError('violin_model needs classic or concert')
         violin_bridge.check_string(self.violin_string)
+        tables = string_responses(self.string_responses, violin_bridge.NAMES, violin_bridge._index)
+        if tables and self.violin_model != 'concert':
+            raise ValueError('string_responses requires the concert model')
+        object.__setattr__(self, 'string_responses', tables)
         bow_sensitivity('violin_color', self.violin_color)
         if self.violin_model != 'concert' and self.violin_color:
             raise ValueError('violin_color requires the concert model')
@@ -1396,6 +1408,8 @@ class Violin(BowedString):
             spec.pop('soft_entry')
         if not self.pressure_rise:
             spec.pop('pressure_rise')
+        if not self.string_responses:
+            spec.pop('string_responses')
         return spec
 
     @classmethod

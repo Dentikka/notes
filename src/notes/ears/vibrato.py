@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy.ndimage import gaussian_filter1d, median_filter
-from scipy.signal import butter, fftconvolve, find_peaks, sosfiltfilt
+from scipy.signal import butter, fftconvolve, find_peaks, resample_poly, sosfiltfilt
 
 from notes.ears.transcribe import pitch_track
 from notes.engine.base import RenderContext, Voice
@@ -75,10 +75,18 @@ def steady_levels(audio, sr, hz, *, count=12):
 def _tracked_partials(audio, sr, hz, count, min_rate):
     x = np.asarray(audio, dtype=float)
     hop = round(sr*.005)
-    track = pitch_track(x, sr, .8*hz, 1.22*hz, hop=hop)
-    cents = 1200*np.log2(track.f0/hz)
-    good = np.isfinite(cents) & (abs(cents) < 100) & (track.level_db > track.level_db.max()-28)
-    if min_rate is None and (good.mean() < .75 or abs(np.median(cents[good])) > 55):
+    # At short periods YIN can miss a strong overtone between integer lags.
+    # Refine only failed steady pitch estimates, never the measured spectrum.
+    for scale in (1, 4):
+        y = x if scale == 1 else resample_poly(x, scale, 1)
+        track = pitch_track(y, sr*scale, .8*hz, 1.22*hz, hop=hop*scale)
+        cents = 1200*np.log2(track.f0/hz)
+        good = np.isfinite(cents) & (abs(cents) < 100) & (track.level_db > track.level_db.max()-28)
+        if min_rate is not None or (good.mean() >= .75 and abs(np.median(cents[good])) <= 55):
+            break
+        if sr/hz >= 24 or scale == 4:
+            raise ValueError('expected a sustained note at the supplied pitch')
+    if not good.any():
         raise ValueError('expected a sustained note at the supplied pitch')
     z = median_filter(np.interp(track.t, track.t[good], cents[good]), size=3, mode='nearest')
     t = np.arange(len(x))/sr
@@ -398,6 +406,8 @@ def fit_bow_response(instrument, notes, sr, *, count=12, min_rate=3., seed=784, 
     if type(pool_repeats) is not bool:
         raise ValueError("pool_repeats must be a boolean")
     source = replace(instrument, bow_response=(), partial_gain_points=())
+    if isinstance(source, Violin) and source.string_responses:
+        source = replace(source, string_responses=())
     if isinstance(source, Cello) and source.string_responses:
         source = replace(source, string_responses=(), cello_string="neutral")
     rows = []
@@ -427,6 +437,28 @@ def fit_bow_response(instrument, notes, sr, *, count=12, min_rate=3., seed=784, 
             groups.setdefault((key, touch), []).append(correction)
         rows = [(*key, *np.median(group, axis=0)) for key, group in groups.items()]
     return bow_response(rows)
+
+
+def fit_violin_strings(instrument, notes, sr, *, count=12, steady=True, seed=784):
+    """Fit (string, MIDI key, velocity, mono sustain) rows separately per string.
+
+    Repeats at the same touch and pitch are pooled by median. The output
+    replaces string_responses, retaining the global fallback for other strings.
+    """
+    if not isinstance(instrument, Violin) or instrument.violin_model != 'concert':
+        raise TypeError("expected a concert violin")
+    groups = {}
+    for name, key, velocity, audio in notes:
+        if name not in ('G', 'D', 'A', 'E'):
+            raise ValueError("expected an explicit violin string")
+        groups.setdefault(name, []).append((key, velocity, audio))
+    if not groups:
+        raise ValueError("expected at least one held note")
+    return tuple(
+        (name, fit_bow_response(replace(instrument, violin_string=name), group, sr, count=count,
+                                steady=steady, seed=seed, pool_repeats=True))
+        for name, group in sorted(groups.items())
+    )
 
 
 def measure_vibrato_cycles(audio, sr, hz, *, min_rate=3.):
