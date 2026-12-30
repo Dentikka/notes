@@ -19,7 +19,7 @@ def test_wide_colour_changes_upper_modes_without_moving_the_low_end():
     tuned = replace(base, wide_colour=1.)
     assert "wide_colour" not in base.to_spec()
     assert build_instrument(tuned.to_spec()) == tuned
-    for bad in (True, -1., 1.1, np.nan):
+    for bad in (True, -1., 1.1, np.nan, [0.]*5, [np.nan]*6):
         with pytest.raises(ValueError, match="wide_colour"):
             replace(base, wide_colour=bad)
     for maker in (SingleCoilGuitar.round_pick, SingleCoilGuitar.dual_pick):
@@ -32,6 +32,11 @@ def test_wide_colour_changes_upper_modes_without_moving_the_low_end():
         assert 0. < gain[2] < 1.
     line = [(0, Note(69, .65, .75).param(string=1))]
     assert not np.array_equal(mono(base, line), mono(tuned, line))
+    high = replace(base, wide_colour=[1., 1., 1., 0., 0., 0.])
+    assert build_instrument(high.to_spec()) == high
+    np.testing.assert_array_equal(mono(high, line), mono(tuned, line))
+    low = [(0, Note(47, .65, .75).param(string=6))]
+    np.testing.assert_array_equal(mono(high, low), mono(base, low))
 
 
 def mono(src, notes, a4=440.0):

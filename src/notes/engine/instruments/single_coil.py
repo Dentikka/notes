@@ -182,7 +182,7 @@ class SingleCoilGuitar(Instrument):
     pick_treble: tuple = ()
     fret_losses: tuple[tuple[float, ...], ...] = ()
     pickup_balance: tuple[tuple[float, ...], ...] = ()
-    wide_colour: float = 0.
+    wide_colour: float | tuple[float, ...] = 0.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -270,6 +270,7 @@ class SingleCoilGuitar(Instrument):
 
         For the fixed pluck, wide_colour (0..1) adjusts modal pickup gain
         by string and frequency before clipping, leaving the scrape alone.
+        Pass six amounts from high E to low E for independent control.
         """
         return cls.round_pick(**{'voicing': 'wide', **overrides})
 
@@ -293,7 +294,14 @@ class SingleCoilGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
-        object.__setattr__(self, 'wide_colour', _control('wide_colour', self.wide_colour, 0., 1.))
+        colour = self.wide_colour
+        if isinstance(colour, (tuple, list)):
+            if len(colour) != 6:
+                raise ValueError('wide_colour requires six string amounts')
+            colour = tuple(_control('wide_colour', value, 0., 1.) for value in colour)
+        else:
+            colour = _control('wide_colour', colour, 0., 1.)
+        object.__setattr__(self, 'wide_colour', colour)
         if self.wide_colour and (self.voicing != 'wide' or self.pick_model != 'fixed'):
             raise ValueError('wide_colour requires wide_pick with fixed pick_model')
         if type(self.linked_stops) is not bool or (self.linked_stops and (
@@ -690,8 +698,9 @@ class SingleCoilGuitar(Instrument):
                 gain, slope, lift, tau = model(i, h, 1./scale, v.freq, self.pickup_position, pick, touch)
             else:
                 gain, slope, lift, tau = model(i, h, 1./scale, v.freq, None, None, touch)
-            if self.wide_colour:
-                gain *= round_pick.wide_colour(i, mode*v.freq, self.wide_colour)
+            colour = self.wide_colour[i] if isinstance(self.wide_colour, tuple) else self.wide_colour
+            if colour:
+                gain *= round_pick.wide_colour(i, mode*v.freq, colour)
             edge = np.zeros_like(gain)
         else:
             db, slope, lift, tau = mode_parameters(_PARAMS, i, pickup, 1./scale, h, v.freq,
