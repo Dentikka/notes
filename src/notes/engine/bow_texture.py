@@ -115,6 +115,28 @@ def variations(t, freq, touch, amount, rng, *, cello, concert, color=0.0, detail
     )
 
 
+def phase_section(value):
+    """Validate a second-order all-pass resonance (frequency, decay in seconds)."""
+    if not isinstance(value, (tuple, list)) or len(value) not in (0, 2):
+        raise ValueError("body_phase expects () or a frequency and decay")
+    if not value:
+        return ()
+    if (any(isinstance(v, (bool, np.bool_)) or not isinstance(v, (float, int, np.floating, np.integer))
+            for v in value) or not 100 <= value[0] <= 8000 or not .0001 <= value[1] <= .005):
+        raise ValueError("invalid body_phase frequency or decay")
+    return tuple(map(float, value))
+
+
+def rotate(wave, sr, section):
+    """Preserve magnitude while changing the relative phase of partials."""
+    hz, decay = section
+    if hz >= .43*sr or not wave.size:
+        return wave
+    r = np.exp(-1./(sr*decay))
+    a = (1., -2.*r*np.cos(2.*np.pi*hz/sr), r*r)
+    return lfilter(a[::-1], a, wave)
+
+
 def disperse(wave, sr):
     """All-pass sections for phase dispersion, with no static EQ gain.
 

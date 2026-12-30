@@ -5,6 +5,7 @@ from notes.ears.aesthetics import AestheticsEar, fetch_aesthetics
 from notes.ears.bow_contour import fit_bow_contour, fit_bow_treble
 from notes.ears.bow_entry import fit_violin_entry
 from notes.ears.bow_match import BowMatch, fit_bow_voice, fit_violin_air
+from notes.ears.bow_phase import fit_bow_phase
 from notes.ears.bow_reversal import BowReversal, bow_reversal
 from notes.ears.bow_separation import bow_pause
 from notes.ears.bow_texture import BowTexture, measure_bow_texture
@@ -171,6 +172,7 @@ __all__ = [
     "fit_bow_contour",
     "BowMatch",
     "fit_bow_voice",
+    "fit_bow_phase",
     "fit_violin_air",
     "fit_violin_entry",
     "fit_bow_treble",
