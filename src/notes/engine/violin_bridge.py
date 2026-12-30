@@ -43,18 +43,73 @@ def phase_motion(t, amount, rng):
 
 
 def check_string(name):
-    if not isinstance(name, str) or name not in ("auto", *NAMES):
-        raise ValueError("violin_string needs auto, G, D, A or E")
+    if not isinstance(name, str) or name not in ("auto", "phrase", *NAMES):
+        raise ValueError("violin_string needs auto, phrase, G, D, A or E")
     return name
 
 
 def _index(name, key):
-    if check_string(name) == "auto":
+    if check_string(name) in ("auto", "phrase"):
         return max(0, int(np.searchsorted(OPEN, key, side="right")) - 1)
     i = NAMES.index(name)
     if not OPEN[i] <= key <= OPEN[i] + (29 if i == 3 else 17):
         raise ValueError(f"{key} outside the calibrated range of violin_string {name}")
     return i
+
+
+def _phrase_path(path, names, pitch):
+    """Choose one string per written stop, preserving both knots of a held note."""
+    # A note inside a slur occurs twice: once at the end of one change
+    # and again at the start of the next. Do not shift midway through it.
+    stops = []
+    for i, (point, name) in enumerate(zip(path, names, strict=True)):
+        key = pitch+point[1]
+        if stops and stops[-1][0:2] == (key, name):
+            continue
+        stops.append((key, name, i))
+    costs = {}
+    back = []
+    for key, name, i in stops:
+        if name == 'phrase':
+            options = [j for j, lower in enumerate(OPEN) if 0 <= key-lower <= (29 if j == 3 else 17)]
+            if not options:
+                raise ValueError(f"{key} outside the calibrated range of violin strings")
+        else:
+            options = [_index(name, key)]
+        next_costs, parents = {}, {}
+        for wire in options:
+            stop = key-OPEN[wire]
+            # Prefer stopped notes for expressive slurs. A fifth from
+            # one stopped note to another fits across neighbouring strings.
+            local = .075*max(0., stop-7.) + .028*stop + (.5 if stop == 0 else 0.)
+            if not costs:
+                next_costs[wire] = local
+                parents[wire] = None
+                continue
+            prev_key = pitch+path[i-1][1]
+            slide = path[i][0]-path[i-1][0] > .10
+            choices = []
+            for last, prior in costs.items():
+                prev = prev_key-OPEN[last]
+                span = abs(stop-prev) if stop and prev else 0.
+                crossing = abs(last-wire)
+                # Moving the hand by more than a fourth usually needs
+                # a shift. An intentional glide favours the same string.
+                shift = .045*span + (.10 if slide else .72)*max(0., span-5.)
+                cost = prior+shift+crossing*(4. if slide else .92)+1.5*max(0, crossing-1)
+                choices.append((cost, last))
+            best, parents[wire] = min(choices)
+            next_costs[wire] = local+best
+        costs = next_costs
+        back.append(parents)
+    wire = min(costs, key=costs.get)
+    result = [0]*len(path)
+    end = len(path)
+    for (_, _, start), parents in zip(reversed(stops), reversed(back), strict=True):
+        result[start:end] = [wire]*(end-start)
+        wire = parents[wire]
+        end = start
+    return result
 
 
 def string_path(voice, default):
@@ -63,6 +118,9 @@ def string_path(voice, default):
     if not path:
         return [_index(voice.params.get("violin_string", default), voice.pitch)]
     choices = voice.params.get("_violin_strings", (voice.params.get("violin_string"),) * len(path))
+    names = [default if name is None else name for name in choices]
+    if 'phrase' in names:
+        return _phrase_path(path, names, voice.pitch)
     return [
         _index(default if name is None else name, voice.pitch + point[1])
         for name, point in zip(choices, path, strict=True)
