@@ -141,6 +141,7 @@ class SteelGuitar(Instrument):
     hammer_response: tuple[tuple[float, ...], ...] = ()
     match_fret_level: bool = False
     hammer_levels: tuple[tuple[int, int, int, float], ...] = ()
+    upper_beating: float = 0.
 
     @classmethod
     def concert(cls, **overrides):
@@ -163,6 +164,8 @@ class SteelGuitar(Instrument):
         readout retains the combined modal power at the anchor time.
         peak_softening (0..1) rounds individual prominent upper partials
         on high notes, retaining weak overtones and the pick transient.
+        upper_beating (0..1) increases the separation of the two vibration
+        planes on upper strings. Linked stops inherit the detuning ratio.
         pull_off_damping (0..1) unloads the old stop and limits the
         energy of a descending left-hand note. A linked destination can
         specify fret_level_db instead of the automatic arrival level.
@@ -191,6 +194,7 @@ class SteelGuitar(Instrument):
     def __post_init__(self):
         validate_sympathetic(self)
         _check('peak_softening', self.peak_softening, 0., 1.)
+        _check('upper_beating', self.upper_beating, 0., 1.)
         _check('pull_off_damping', self.pull_off_damping, 0., 1.)
         _check('legato_gap', self.legato_gap, 0., .25)
         if type(self.match_fret_level) is not bool or (self.match_fret_level and not self.linked_stops):
@@ -310,6 +314,8 @@ class SteelGuitar(Instrument):
             spec.pop('fret_balance')
         if not self.peak_softening:
             spec.pop('peak_softening')
+        if not self.upper_beating:
+            spec.pop('upper_beating')
         if not self.pull_off_damping:
             spec.pop('pull_off_damping')
         if self.legato_gap == .025:
@@ -488,9 +494,19 @@ class SteelGuitar(Instrument):
             u = np.clip((t-.05)/.21, 0., 1.)
             early = edge * (1. - u*u*(3. - 2.*u))
         y = np.zeros(n)
+        beating = self.upper_beating*np.clip((v.pitch-55.)/6., 0., 1.) if string <= 3 else 0.
         for k, f in enumerate(freq):
             angle = rng.normal(0., .75)
             delta = 2.**(rng.uniform(-1.9, 1.9)/1200.)
+            weight = self.polarization
+            if beating and k < 6:
+                # Couple a weaker secondary plane with a wider split.
+                # Limit relative separation on the fundamental to avoid
+                # pulling the perceived pitch of a stopped note.
+                floor = 3.55 + 900.*abs(delta-1.)
+                split = min(.006, np.hypot(delta-1., floor/f))
+                delta += beating*np.copysign(split-abs(delta-1.), delta-1.)
+                weight *= 1.-beating*(.79, .68, .54, .51, .49, .49)[k]
             cross = angle+rng.uniform(-np.pi, np.pi)
             sign = np.pi if gain[k] < 0 else 0.
             if incoming is not None and k < len(incoming.phases):
@@ -504,7 +520,7 @@ class SteelGuitar(Instrument):
                 outgoing.phases.append(((angle+sign+advanced) % (2*np.pi),
                                         (cross+sign+advanced*delta) % (2*np.pi), delta))
             state = np.exp(1j*angle)
-            other = self.polarization*np.exp(1j*cross)
+            other = weight*np.exp(1j*cross)
             w = 2*np.pi*f
             if curve is None:
                 wave = _block_mode(n, sr, 0., w, state, 60./rate[k])
@@ -514,7 +530,7 @@ class SteelGuitar(Instrument):
             else:
                 wave = np.cos(w*clock+angle)*np.exp(-np.log(10.)/20.*rate[k]*t)
                 if self.polarization:
-                    wave += self.polarization*np.cos(w*delta*clock+cross)*np.exp(-np.log(1000.)/76.*rate[k]*t)
+                    wave += weight*np.cos(w*delta*clock+cross)*np.exp(-np.log(1000.)/76.*rate[k]*t)
                 wave *= np.clip((.47-f*ratio/sr)/.07, 0., 1.)
             envelope = .055*rate[k]+lift[k]*fast
             if edge and not legato and boost[k]:

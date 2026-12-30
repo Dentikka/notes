@@ -169,6 +169,8 @@ def build():
                       stereo_width=1.4, peak_softening=1.)
     if os.getenv("NOTES_STEEL_LEGATO") == "1":
         colour.update(legato_gap=.165, pull_off_damping=.8)
+    if os.getenv("NOTES_STEEL_BEATING") == "1":
+        colour.update(upper_beating=1.)
     music = Track(
         "steel",
         SteelGuitar.concert(body_coupling=(0.0, 1.0, 1.0), sympathetic=0.28, **colour),
