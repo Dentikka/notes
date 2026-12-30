@@ -143,6 +143,7 @@ class SteelGuitar(Instrument):
     hammer_levels: tuple[tuple[int, int, int, float], ...] = ()
     upper_beating: float = 0.
     pick_spread: float = 0.
+    upper_touch: float = 0.
 
     @classmethod
     def concert(cls, **overrides):
@@ -167,6 +168,8 @@ class SteelGuitar(Instrument):
         on high notes, retaining weak overtones and the pick transient.
         upper_beating (0..1) increases the separation of the two vibration
         planes on upper strings. Linked stops inherit the detuning ratio.
+        upper_touch (0..1, also per note) separates the first three strings' pitched attack
+        from the pick scrape and the low air pulse. Legato bypasses it.
         pick_spread (0..100 microseconds, also per note) models a gradual
         string release. Left-hand legato bypasses this right-hand control.
         pull_off_damping (0..1) unloads the old stop and limits the
@@ -198,6 +201,7 @@ class SteelGuitar(Instrument):
         validate_sympathetic(self)
         _check('peak_softening', self.peak_softening, 0., 1.)
         _check('upper_beating', self.upper_beating, 0., 1.)
+        _check('upper_touch', self.upper_touch, 0., 1.)
         _check('pick_spread', self.pick_spread, 0., 100.)
         _check('pull_off_damping', self.pull_off_damping, 0., 1.)
         _check('legato_gap', self.legato_gap, 0., .25)
@@ -320,6 +324,8 @@ class SteelGuitar(Instrument):
             spec.pop('peak_softening')
         if not self.upper_beating:
             spec.pop('upper_beating')
+        if not self.upper_touch:
+            spec.pop('upper_touch')
         if not self.pick_spread:
             spec.pop('pick_spread')
         if not self.pull_off_damping:
@@ -393,6 +399,7 @@ class SteelGuitar(Instrument):
         pick = _check('pick_position', p.get('pick_position', self.pick_position), .01, .5)
         hardness = _check('pick_hardness', p.get('pick_hardness', self.pick_hardness), 0., 1.)
         spread = _check('pick_spread', p.get('pick_spread', self.pick_spread), 0., 100.)
+        upper_touch = _check('upper_touch', p.get('upper_touch', self.upper_touch), 0., 1.)
         tension = _check('tension', p.get('tension', self.tension), 0., 2.)
         fast = None
         if 'attack_cents' in p:
@@ -500,6 +507,19 @@ class SteelGuitar(Instrument):
             scrape_db = friction * scrape
             u = np.clip((t-.05)/.21, 0., 1.)
             early = edge * (1. - u*u*(3. - 2.*u))
+        upper = upper_touch*np.clip((v.pitch-55.)/6., 0., 1.) if string <= 3 and not legato else 0.
+        air_db = 0.
+        if upper:
+            # Measured Meta Steel strokes have a stronger pitched middle
+            # and less friction on hard attacks. Do not lift ringing peaks
+            # above the usual soft knee or change the long-term decay.
+            soft = np.clip((.63-v.vel)/.28, 0., 1.)
+            center = (3.4, 2.2, 1.7)[string-1] + hard*(-.2, -.6, 1.)[string-1]
+            boost_db = upper*(1.-soft)*center*np.interp(freq, (1550., 2200., 3700., 4900.), (0., 1., 1., 0.))
+            u = np.clip((t-.05)/.26, 0., 1.)
+            body_attack = 1.-u*u*(3.-2.*u)
+            scrape_db -= upper*hard*(4., 5., 5.)[string-1]
+            air_db = -5.*upper if string == 1 else 0.
         y = np.zeros(n)
         beating = self.upper_beating*np.clip((v.pitch-55.)/6., 0., 1.) if string <= 3 else 0.
         for k, f in enumerate(freq):
@@ -542,6 +562,8 @@ class SteelGuitar(Instrument):
             envelope = .055*rate[k]+lift[k]*fast
             if edge and not legato and boost[k]:
                 envelope += boost[k]*early
+            if upper and boost_db[k]:
+                envelope += boost_db[k]*body_attack
             if concert and k < 29:
                 envelope += burst[k]*front+late[k]*tail
             if k < len(losses):
@@ -573,7 +595,7 @@ class SteelGuitar(Instrument):
                 # The number of noise draws at release depends on gate
                 # length. Give the earlier gesture its own random stream.
                 hand = np.random.default_rng(rng.integers(0, 2**63))
-                y += self.contact*release_contact(n, sr, v.vel, v.pitch, rng, scrape_db=scrape_db)
+                y += self.contact*release_contact(n, sr, v.vel, v.pitch, rng, scrape_db=scrape_db, air_db=air_db)
                 sampled = preparation(v.vel, hand)
                 tension = np.linalg.norm(gain)*self.contact*self.level
                 lead = loading(sr, sampled if length is None else length, v.freq, tension, v.vel, string, hand)

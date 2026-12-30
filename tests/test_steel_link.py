@@ -27,6 +27,27 @@ def strength(x):
     return np.sqrt(np.mean(x * x))
 
 
+def test_upper_touch_affects_only_the_pick_and_not_the_sustain():
+    model = SteelGuitar.concert(upper_beating=1., peak_softening=1.)
+    tuned = replace(model, upper_touch=1.)
+    assert 'upper_touch' not in model.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    note = Note(69, .6, .9).param(string=1)
+    np.testing.assert_array_equal(stem(model, [(0, note)]), stem(tuned, [(0, note.param(upper_touch=0.))]))
+    np.testing.assert_array_equal(stem(tuned, [(0, note)]), stem(model, [(0, note.param(upper_touch=1.))]))
+    for bad in (True, 1.1, -.1, np.nan):
+        with pytest.raises(ValueError, match='upper_touch'):
+            replace(model, upper_touch=bad)
+    for wire, key, legato in [(5, 48, False), (1, 69, True), (1, 69, False), (3, 64, False)]:
+        v = LinkedPluck(440.*2**((key-69)/12), key, .7, .9, dict(string=wire, legato=legato))
+        a, b = [m.voice(v, RenderContext(SR, 90), np.random.default_rng(42)) for m in (model, tuned)]
+        if wire > 3 or legato:
+            np.testing.assert_array_equal(a, b)
+        else:
+            assert not np.array_equal(a, b)
+            np.testing.assert_array_equal(a[SR//2:], b[SR//2:])
+
+
 def test_upper_beating_preserves_low_strings_and_linked_detuning():
     model = SteelGuitar.concert()
     tuned = replace(model, upper_beating=1.)

@@ -75,7 +75,7 @@ def pick_edge(string, velocity, freq):
     return lift * band, scrape
 
 
-def release_contact(n, sr, velocity, pitch, rng, *, scrape_db=0.):
+def release_contact(n, sr, velocity, pitch, rng, *, scrape_db=0., air_db=0.):
     """Short freely decaying modes of the box and band-limited pick scrape."""
     out = np.zeros(n)
     m = min(n, int(.4*sr))
@@ -85,6 +85,8 @@ def release_contact(n, sr, velocity, pitch, rng, *, scrape_db=0.):
     soft, hard = _touch(velocity)
     treble = np.clip((pitch-48.)/24., 0., 1.)
     air = (.008+.017*soft+.008*hard)*1.23
+    if air_db:
+        air *= 10.**(air_db/20.)
     top = (.026+.015*soft+.022*hard)*1.21
     # A shared excitation aligns part of the low-frequency pressure pulse.
     # The high modes and the friction burst disappear sooner.
