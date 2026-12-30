@@ -9,6 +9,25 @@ def song(track):
                 loudness=None, seed=852)
 
 
+@pytest.mark.parametrize("tight", [False, True])
+def test_rhythm_body_precedes_drive(tight):
+    base = rock_guitar("L", "left", tight=tight)
+    body = rock_guitar("L", "left", tight=tight, rhythm_body=.7)
+    assert "rhythm_body" not in base.instrument.to_spec()
+    pickup, mid, top, *rest = body.instrument.inserts()
+    assert (pickup, *rest) == base.instrument.inserts()
+    assert mid.gain_db == pytest.approx(6.3) and top.gain_db == -7.
+    assert body.fx == base.fx
+    chord = place([(0, Note(45, .35)), (.012, Note(52, .34))])
+    s = Song(body(chord), sample_rate=24000, seed=82).compile()
+    np.testing.assert_array_equal(render_score(s).audio, render_score(Score.from_json(s.to_json())).audio)
+    for bad in (True, 1.1, -.1, np.nan):
+        with pytest.raises((ValueError, TypeError)):
+            rock_guitar("L", "left", rhythm_body=bad)
+    with pytest.raises(ValueError, match="rhythm_body"):
+        rock_guitar("solo", rhythm_body=1.)
+
+
 def test_lead_compiles_to_portable_score(tmp_path):
     s = song(rock_guitar("lead")).compile()
     assert [e.param("legato") for e in s.events] == [False, True, True]

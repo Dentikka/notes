@@ -182,7 +182,7 @@ class _RockTrack(Track):
 
 
 def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., finger=0., dynamics=0., tight=False,
-                fret_levels=None):
+                fret_levels=None, rhythm_body=0.):
     """Make a lead, harmony, left or right guitar track for Song.
 
     The rock style lets long notes decay. The ballad style sustains them.
@@ -198,12 +198,16 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
     fret_level_db on an individual note always takes priority.
     tight=True routes rhythm guitars through one bass-compensated
     amp per take before panning, keeping drive independent of stereo position.
+    rhythm_body (0..1) fills the midrange and rolls off the pickup top
+    before the rhythm drive. It can be used with or without tight.
     """
     if not isinstance(role, str) or role not in _ROLES or style not in ("rock", "ballad"):
         raise ValueError("expected lead/harmony/left/right and rock/ballad")
     if isinstance(output_db, bool) or not isinstance(output_db, (int, float)) or not -120 <= output_db <= 24:
         raise ValueError("output_db must be in [-120,24]")
     lead = role in ("lead", "harmony")
+    if lead and rhythm_body:
+        raise ValueError("rhythm_body requires a rhythm role")
     if fret_levels is not None and (not lead or not isinstance(fret_levels, FretDynamics)):
         raise ValueError('fret_levels requires FretDynamics and a melodic role')
     if type(tight) is not bool or (tight and lead):
@@ -215,6 +219,7 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
     ballad, right = style == "ballad", role == "right"
     gain, default_pan = _ROLES[role]
     guitar = SingleCoilGuitar.dual_pick(
+        rhythm_body=rhythm_body,
         match_fret_level=fret_levels is not None,
         amplified=False, linked_stops=True, fret_response=1., pick_softness=1.,
         pick_focus=1., length_loss=1., wire_dispersion=1., wound_loss=1., b_string_loss=1.,
