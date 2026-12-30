@@ -41,6 +41,53 @@ def test_gap_and_chain(rate, wide):
     np.testing.assert_array_equal(b, stem(Score.from_json(s.to_json())))
 
 
+def test_plain_string_decay_preserves_fundamental_and_other_strings():
+    base = SingleCoilGuitar.wide_pick(amplified=False, pick_noise=0., polarization=0.)
+    tuned = replace(base, wide_decay=1.)
+    assert 'wide_decay' not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    with pytest.raises(ValueError, match='wide_decay'):
+        SingleCoilGuitar.dual_pick(wide_decay=.5)
+    for bad in (True, 1.1, -.1, np.nan):
+        with pytest.raises(ValueError, match='wide_decay'):
+            replace(base, wide_decay=bad)
+    low = [(0, Note(52, .6, .75).param(string=4))]
+    np.testing.assert_array_equal(stem(score(base, low)), stem(score(tuned, low)))
+    high = [(0, Note(69, .6, .75).param(string=1))]
+    power = []
+    for model in (base, tuned):
+        wave = stem(score(model, high))[0, 4800:9600]
+        power.append(np.abs(np.fft.rfft(wave*np.hanning(len(wave))))**2)
+    a, b = power
+    assert b[83:94].sum() == pytest.approx(a[83:94].sum(), rel=.001)
+    assert b[171:183].sum() < a[171:183].sum()
+    assert b[430:455].sum() > a[430:455].sum()
+
+
+def test_mode_beating_keeps_polarization_through_bends_and_stops():
+    base = SingleCoilGuitar.wide_pick(amplified=False, linked_stops=True)
+    model = replace(base, mode_beating=1.)
+    assert 'mode_beating' not in base.to_spec()
+    assert build_instrument(model.to_spec()) == model
+    for bad in (-1., True, 1.1, np.nan):
+        with pytest.raises(ValueError, match='mode_beating'):
+            replace(base, mode_beating=bad)
+    ctx = RenderContext(24000, 60.)
+    a, b = Stop(4200, 170, .7), Stop(4200, 170, .75)
+    v = LinkedPluck(220., 57., .22, .7, dict(string=3, bend=.6, bend_time=.11), outgoing=a)
+    w = LinkedPluck(246.94165, 59., .22, .75, dict(string=3, legato=True), incoming=a, outgoing=b)
+    model.voice(v, ctx, np.random.default_rng(16))
+    model.voice(w, ctx, np.random.default_rng(37))
+    assert len(a.electric_modes) >= 8
+    for k in range(8):
+        split = a.electric_modes[k][2]
+        assert 0. < abs(split-1.) <= .004501 and b.electric_modes[k][2] == split
+    part = [(0, Note(59, .5, .7).param(string=3))]
+    assert not np.array_equal(stem(score(base, part)), stem(score(model, part)))
+    np.testing.assert_array_equal(stem(score(replace(base, polarization=0.), part)),
+                                  stem(score(replace(model, polarization=0.), part)))
+
+
 def test_fret_response_only_changes_linked_notes():
     base = SingleCoilGuitar.dual_pick(amplified=False, linked_stops=True)
     model = replace(base, fret_response=1.)

@@ -104,6 +104,8 @@ class SingleCoilGuitar(Instrument):
     ringing notes. Muted notes can use the separate contact model.
     wide_pick() has two sensing regions. For these two profiles,
     harmonic_motion controls relative phase and stiffness correction.
+    mode_beating (0..1) widens slow polarization beats on the first eight
+    modes. A linked left-hand change retains the split of the picked note.
     wire_response (0..1) adjusts the flex pick's treble loss and the
     initial tension rise for each string and speaking length.
     nickel_neck() has separate excitation and loss curves for ringing
@@ -183,6 +185,8 @@ class SingleCoilGuitar(Instrument):
     fret_losses: tuple[tuple[float, ...], ...] = ()
     pickup_balance: tuple[tuple[float, ...], ...] = ()
     wide_colour: float | tuple[float, ...] = 0.
+    mode_beating: float = 0.
+    wide_decay: float = 0.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -271,6 +275,8 @@ class SingleCoilGuitar(Instrument):
         For the fixed pluck, wide_colour (0..1) adjusts modal pickup gain
         by string and frequency before clipping, leaving the scrape alone.
         Pass six amounts from high E to low E for independent control.
+        wide_decay (0..1) reshapes early losses on strings 1–3 while
+        preserving the fundamental and the late decay rate.
         """
         return cls.round_pick(**{'voicing': 'wide', **overrides})
 
@@ -294,6 +300,10 @@ class SingleCoilGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
+        object.__setattr__(self, 'mode_beating', _control('mode_beating', self.mode_beating, 0., 1.))
+        object.__setattr__(self, 'wide_decay', _control('wide_decay', self.wide_decay, 0., 1.))
+        if self.wide_decay and (self.voicing != 'wide' or self.pick_model != 'fixed'):
+            raise ValueError('wide_decay requires wide_pick with fixed pick_model')
         colour = self.wide_colour
         if isinstance(colour, (tuple, list)):
             if len(colour) != 6:
@@ -475,6 +485,10 @@ class SingleCoilGuitar(Instrument):
         spec = super().to_spec()
         if not self.wide_colour:
             spec.pop('wide_colour')
+        if not self.mode_beating:
+            spec.pop('mode_beating')
+        if not self.wide_decay:
+            spec.pop('wide_decay')
         if not self.linked_stops:
             spec.pop('linked_stops')
         if not self.fret_response:
@@ -733,6 +747,14 @@ class SingleCoilGuitar(Instrument):
         edge_time = np.exp(-17.*t)
         lift *= self.attack_colour*(.23 if legato else 1.)
         slow = slope/self.sustain
+        decay_shape = self.wide_decay if i < 3 else 0.
+        if decay_shape:
+            # Differential losses in dB/s on the plain strings. Ease back
+            # to the original decay rate between 400 and 500 ms.
+            loss_delta = np.array([0., 2.8, 3.2, -3.4, -4., -3., -6., -5.3])
+            loss_delta = np.maximum(loss_delta, -.65*slope[:8])
+            ramp = np.clip(t-.4, 0., .1)
+            decay_clock = decay_shape*(np.minimum(t, .5)-5.*ramp**2)/self.sustain
         position = (i+1, v.pitch-OPEN[i])
         losses = next((r[2:] for r in self.fret_losses if r[:2] == position), ())
         plain = self.b_string_loss if i == 1 else 0.
@@ -828,6 +850,8 @@ class SingleCoilGuitar(Instrument):
                 if prior is not None:
                     detune = prior[2]
                     cross = prior[1] - sign - theta[0]*detune
+                elif self.mode_beating and k < 8:
+                    detune = round_pick.split_ratio(i, k+1, freq, detune, self.mode_beating)
                 if outgoing is not None:
                     secondary = (theta[outgoing.offset]*detune + cross + sign) % (2*np.pi)
                     outgoing.electric_modes[k] = (saved, secondary, detune)
@@ -841,6 +865,8 @@ class SingleCoilGuitar(Instrument):
                 if self.polarization:
                     wave += other
                 decay_db = slow[k]*t
+                if decay_shape and 0 < k < 8:
+                    decay_db += loss_delta[k]*decay_clock
                 if self.length_loss:
                     decay_db += change_rate[k]*elapsed
                     if plain:
