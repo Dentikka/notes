@@ -132,3 +132,46 @@ def mellow_positions(events, levels, *, preview=None, minimum_db=2., max_fret=19
                 params = tuple((k, target if k == 'string' else v) for k, v in line[q].params)
                 line[q] = replace(line[q], params=params)
     return tuple(line)
+
+
+def verify_positions(original, proposed, tempo, before, after, sr, *, minimum_db=1., level_limit=3.):
+    """Keep only moves confirmed on aligned mono renders of the full melody.
+
+    Both stems start at score time zero. Measure each changed note over
+    the first 140 ms, rejecting a whole slur if any stop brightens or
+    the level changes too much. Re-render the returned events for playback.
+    """
+    a, b = tuple(original), tuple(proposed)
+    if len(a) != len(b) or type(sr) is not int or sr < 12000:
+        raise ValueError("expected matching events and a sample rate of at least 12 kHz")
+    if not (0 < minimum_db <= 100 and 0 <= level_limit <= 100):
+        raise ValueError("invalid verification limits")
+    signals = [np.asarray(x, dtype=float) for x in (before, after)]
+    if any(x.ndim != 1 or not np.isfinite(x).all() for x in signals):
+        raise ValueError("expected finite mono renders")
+    result = list(b)
+    start = 0
+    for i, (old, new) in enumerate(zip(a, b, strict=True)):
+        stripped = tuple(replace(e, params=tuple(p for p in e.params if p[0] != 'string')) for e in (old, new))
+        if stripped[0] != stripped[1]:
+            raise ValueError("only string changes are allowed")
+        if not old.param("legato"):
+            start = i
+        if old == new:
+            continue
+        offset = round(tempo.seconds(old.time)*sr)
+        size = round(.14*sr)
+        x, y = (u[offset:offset+size] for u in signals)
+        if len(x) != size or len(y) != size:
+            raise ValueError("render does not cover changed note")
+        try:
+            change = pick_brightness(x, sr)-pick_brightness(y, sr)
+        except ValueError:
+            change = -np.inf
+        level = 10.*np.log10((y@y+1.e-15)/(x@x+1.e-15))
+        if change < (minimum_db if i == start else 0.) or abs(level) > level_limit:
+            end = i+1
+            while end < len(a) and a[end].param("legato"):
+                end += 1
+            result[start:end] = a[start:end]
+    return tuple(result)

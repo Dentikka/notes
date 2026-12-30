@@ -31,7 +31,9 @@ rows for recordings and optionally the same measurements for the renderer.
 `pick_brightness(mono, sr)` measures the attack's 1.8–5.2 kHz power share.
 Moves are limited to adjacent strings. Linked stops move together, and
 overlaps keep their written fingering. The return value is a tuple of
-events with the same timing and dynamics.
+events with the same timing and dynamics. Use `verify_positions` from
+the same module on aligned mono stems to discard moves that brighten
+the actual phrase or disturb its dynamics, then render the retained moves.
 
 For rock arrangements, `rock_guitar("solo")` plans string changes and legato
 across a monophonic melody. Use `style="ballad"` for longer sustain,

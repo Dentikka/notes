@@ -2,7 +2,7 @@ from fractions import Fraction
 
 import numpy as np
 import pytest
-from notes.ears.steel_positions import mellow_positions, pick_brightness
+from notes.ears.steel_positions import mellow_positions, pick_brightness, verify_positions
 from notes.ir.score import NoteEvent
 
 
@@ -47,3 +47,19 @@ def test_skip_overlapping_strings_and_unplayable_shifts():
             mellow_positions(bad, LEVELS)
     with pytest.raises(ValueError):
         mellow_positions([event(0)], [(1, 74, .5, np.nan)])
+
+
+def test_render_verification_keeps_links_together():
+    from notes import Note, Song, SteelGuitar, Track
+
+    tempo = Song(Track('solo', SteelGuitar())(Note(74, 2)), bpm=60).compile().tempo_map()
+    line = (event(0), event(1, 76, legato=True))
+    moved = mellow_positions(line, LEVELS)
+    sr = 24000
+    t = np.arange(sr)/sr
+    low, high = np.sin(2*np.pi*500*t), np.sin(2*np.pi*2500*t)
+    x, y = low+.5*high, low+.2*high
+    for last, target in [(y, moved), (low+.8*high, line), (y*.25, line), (0*y, line)]:
+        assert verify_positions(line, moved, tempo, np.r_[x, x], np.r_[y, last], sr) == target
+    with pytest.raises(ValueError):
+        verify_positions(line, moved, tempo, x, y, sr)
