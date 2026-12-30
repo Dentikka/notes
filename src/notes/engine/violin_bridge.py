@@ -46,6 +46,15 @@ def string_path(voice, default):
     ]
 
 
+def response_names(voice, default, tables):
+    """Keep unmeasured written stops on the fallback, even under vibrato."""
+    path = voice.params.get("bow_points") or ((0., 0.),)
+    names = [NAMES[i] for i in string_path(voice, default)]
+    measured = {name: {r[0] for r in rows} for name, rows in tables.items()}
+    return [name if voice.pitch + point[1] in measured.get(name, ()) else None
+            for name, point in zip(names, path, strict=True)]
+
+
 def _weights(voice, default, axis):
     """Choose from written notes, never from vibrato crossing an open string."""
     path = voice.params.get("bow_points")

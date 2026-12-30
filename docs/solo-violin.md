@@ -26,9 +26,9 @@ Only harmonic level corrections in dB enter the score. Repeated takes
 are pooled within each string, key and velocity. Calibrate with the same
 instrument settings that will render the part. On string changes the
 engine interpolates the corrections in dB over the written transition.
-Unlisted strings use the global `bow_response`. A per-note `bow_response`
-overrides both. Check unmeasured pitches separately, particularly when
-calibration notes lie far apart.
+Unlisted strings and unmeasured written pitches use the global
+`bow_response`. Vibrato cannot select a missing stop. A per-note
+`bow_response` overrides both.
 
 `Violin.concert()` adds a new procedural voice alongside the original
 `Violin()`. The example moves the same A4 from the G string to the D

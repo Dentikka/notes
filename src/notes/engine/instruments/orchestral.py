@@ -1153,8 +1153,7 @@ class BowedString(Instrument):
             pitches = v.pitch + (curve[grid] if curve is not None else np.zeros(len(grid)))
             velocities = touch[grid] if moving else np.full(len(grid), touch)
             if tables and isinstance(self, Violin):
-                indices = violin_bridge.string_path(v, self.violin_string)
-                names = [violin_bridge.NAMES[i] for i in indices]
+                names = violin_bridge.response_names(v, self.violin_string, tables)
                 gains = string_response_path(v, names, tables, rows, t[grid], pitches, velocities)
             elif tables:
                 gains = cello_contact.response_path(v, self.cello_string, tables, rows, t[grid], pitches, velocities)

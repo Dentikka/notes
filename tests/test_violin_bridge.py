@@ -48,6 +48,19 @@ def test_string_tables_follow_fingering_and_allow_note_override():
             Violin.concert(string_responses=bad)
 
 
+def test_missing_violin_stop_uses_fallback_even_between_calibrated_notes():
+    from notes.engine.violin_bridge import response_names
+
+    tables = {'E': ((76, .65, 8.), (78, .65, 8.))}
+    v = Violin.chamber(string_responses=tables)
+    np.testing.assert_array_equal(wave(v, 77), wave(Violin.chamber(), 77))
+    fallback = ((77, .65, -4.),)
+    np.testing.assert_array_equal(wave(replace(v, bow_response=fallback), 77),
+                                  wave(Violin.chamber(bow_response=fallback), 77))
+    params = dict(bow_points=((0., 0., .65), (.4, 1., .65), (.8, 2., .65)))
+    assert response_names(Voice(659.25, 76, 1., .65, params), 'auto', tables) == ['E', None, 'E']
+
+
 def test_violin_response_blends_db_across_same_pitch_string_change():
     from notes.engine.bow_phrase import string_response_path
     from notes.engine.violin_bridge import NAMES, string_path
