@@ -44,6 +44,30 @@ def test_string_crossing_preserves_both_pitches_and_leaves_slides_alone(rate):
     assert np.isfinite(y).all()
 
 
+def test_finger_contact_damps_fast_same_string_changes_only():
+    base = Violin.chamber(vibrato=0., bow_grain=0., bow_noise=0., crossing_time=.12)
+    tuned = replace(base, contact_time=.14)
+    assert 'contact_time' not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    for bad in (True, np.nan, -.1, .41):
+        with pytest.raises(ValueError, match='contact_time'):
+            replace(base, contact_time=bad)
+    with pytest.raises(ValueError, match='contact_time'):
+        Violin(contact_time=.12)
+
+    def render(model, wires=('A', 'A'), width=.045, step=7.):
+        params = dict(bow_points=((.5-width/2, 0., .7), (.5+width/2, step, .7)), _violin_strings=wires)
+        return model.voice(Voice(440., 69, 1., .7, params), RenderContext(24000, 90), np.random.default_rng(42))
+
+    for args in [(('D', 'A'),), (('A', 'A'), .2), (('A', 'A'), .045, 1.)]:
+        np.testing.assert_array_equal(render(base, *args), render(tuned, *args))
+    x, y = render(base), render(tuned)
+    np.testing.assert_array_equal(x[:10000], y[:10000])
+    # The downstream body dispersion filter rings past the change.
+    np.testing.assert_allclose(x[14000:], y[14000:], atol=2.e-7, rtol=0.)
+    assert np.std(y[11760:12240]) < .7*np.std(x[11760:12240])
+
+
 def test_crossing_pressure_changes_the_balance_only_during_a_string_change():
     base = Violin.chamber(crossing_time=.14, vibrato=0., bow_grain=0., bow_noise=0.)
     light = replace(base, crossing_pressure=-1.)

@@ -127,7 +127,7 @@ def string_path(voice, default):
     ]
 
 
-def crossings(voice, default, t, seconds):
+def crossings(voice, default, t, seconds, *, contact=False):
     """Windows for adjacent bow knots representing a quick change of string.
 
     Bound the overlap by the neighbouring pitch plateaus, preserving long
@@ -138,7 +138,9 @@ def crossings(voice, default, t, seconds):
     turns = {turn[0] for turn in voice.params.get('_bow_turns', ())}
     windows = []
     for i, (left, right) in enumerate(zip(points[:-1], points[1:], strict=True)):
-        if wires[i] == wires[i+1] or left[1] == right[1] or right[0]-left[0] > .10:
+        if (wires[i] == wires[i+1]) != contact or left[1] == right[1] or right[0]-left[0] > .10:
+            continue
+        if contact and abs(left[1]-right[1]) < 2:
             continue
         center = (left[0]+right[0])/2.
         if any(abs(turn-center) < 1.e-8 for turn in turns):
@@ -152,8 +154,25 @@ def crossings(voice, default, t, seconds):
             continue
         u = np.linspace(0., 1., b-a+1)
         mix = u*u*(3.-2.*u)
-        windows.append((a, b, mix))
+        if contact:
+            opened = OPEN[wires[i]] in (voice.pitch+left[1], voice.pitch+right[1])
+            windows.append((a, b, mix, opened))
+        else:
+            windows.append((a, b, mix))
     return windows
+
+
+def contact_partial(partial, amplitude, phase, frequency, sr, windows, order):
+    """Damp the old standing wave as the finger changes the vibrating length."""
+    for a, b, mix, opened in windows:
+        elapsed = np.arange(b-a+1)/sr
+        old = amplitude[a]*np.sin(phase[a]+2.*np.pi*frequency[a]*elapsed)
+        new = amplitude[b]*np.sin(phase[b]+2.*np.pi*frequency[b]*(elapsed-elapsed[-1]))
+        # An open string rings through more of the change. Upper partials
+        # retain a little more bow drive while the fundamental re-locks.
+        exponent = (1.95 if opened else 2.45) - .55*min(1., (order-1)/5.)
+        residual = .15*4.*mix*(1.-mix)
+        partial[a:b+1] = old*(1.-mix)**exponent + new*mix**exponent + partial[a:b+1]*residual
 
 
 def crossing_pressure(value):
