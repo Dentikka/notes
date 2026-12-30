@@ -41,6 +41,29 @@ def test_gap_and_chain(rate, wide):
     np.testing.assert_array_equal(b, stem(Score.from_json(s.to_json())))
 
 
+def test_plain_string_decay_preserves_fundamental_and_other_strings():
+    base = SingleCoilGuitar.wide_pick(amplified=False, pick_noise=0., polarization=0.)
+    tuned = replace(base, wide_decay=1.)
+    assert 'wide_decay' not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    with pytest.raises(ValueError, match='wide_decay'):
+        SingleCoilGuitar.dual_pick(wide_decay=.5)
+    for bad in (True, 1.1, -.1, np.nan):
+        with pytest.raises(ValueError, match='wide_decay'):
+            replace(base, wide_decay=bad)
+    low = [(0, Note(52, .6, .75).param(string=4))]
+    np.testing.assert_array_equal(stem(score(base, low)), stem(score(tuned, low)))
+    high = [(0, Note(69, .6, .75).param(string=1))]
+    power = []
+    for model in (base, tuned):
+        wave = stem(score(model, high))[0, 4800:9600]
+        power.append(np.abs(np.fft.rfft(wave*np.hanning(len(wave))))**2)
+    a, b = power
+    assert b[83:94].sum() == pytest.approx(a[83:94].sum(), rel=.001)
+    assert b[171:183].sum() < a[171:183].sum()
+    assert b[430:455].sum() > a[430:455].sum()
+
+
 def test_mode_beating_keeps_polarization_through_bends_and_stops():
     base = SingleCoilGuitar.wide_pick(amplified=False, linked_stops=True)
     model = replace(base, mode_beating=1.)
