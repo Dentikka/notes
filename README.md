@@ -33,6 +33,11 @@ For more contrast between a pick attack and its sustain, try
 `rock_guitar("west", "left", dynamics=.65)`. The drive compares clean
 and clipped levels in 48 ms windows and applies one gain curve to both
 channels before the cabinet. Zero keeps the unmodified pedal output.
+For power chords try `rock_guitar("west", "left", tight=True, dynamics=.65)`.
+This puts one amplifier before the pan control, reduces bass drive,
+and restores the low end after clipping. It also narrows the post-cabinet
+bandwidth. The pedal alone exposes the paired shelves as
+`TwoStageDrive.rodent(low_relief=1.)` with no automatic input boost.
 Mark a new pick with `.param(pick_again=True)` or preserve a written rest
 with `.param(hold=False)` on its preceding note. The default lead can
 bridge gaps up to 150 ms (280 ms for ballads).

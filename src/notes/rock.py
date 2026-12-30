@@ -115,7 +115,7 @@ class _RockTrack(Track):
         return tuple(_lead(events, tempo, self.ballad, reset, self.finger))
 
 
-def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., finger=0., dynamics=0.):
+def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., finger=0., dynamics=0., tight=False):
     """Make a lead, harmony, left or right guitar track for Song.
 
     The rock style lets long notes decay. The ballad style sustains them.
@@ -127,12 +127,16 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
     notes. Pass a FingerStyle for measured timing and excursion instead.
     Explicit vibrato on a note takes precedence.
     dynamics (0..1) restores string accents and decay after clipping.
+    tight=True routes rhythm guitars through one bass-compensated
+    amp per take before panning, keeping drive independent of stereo position.
     """
     if not isinstance(role, str) or role not in _ROLES or style not in ("rock", "ballad"):
         raise ValueError("expected lead/harmony/left/right and rock/ballad")
     if isinstance(output_db, bool) or not isinstance(output_db, (int, float)) or not -120 <= output_db <= 24:
         raise ValueError("output_db must be in [-120,24]")
     lead = role in ("lead", "harmony")
+    if type(tight) is not bool or (tight and lead):
+        raise ValueError("tight requires a boolean and a rhythm role")
     if ((not isinstance(finger, (FingerStyle, FingerHand))
          and (type(finger) not in (float, int) or not 0 <= finger <= 2))
             or (finger and not lead)):
@@ -158,6 +162,13 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
               Filter(kind="highpass", cutoff=118.), Filter(cutoff=3390.),
               Filter(kind="peak", cutoff=225., gain_db=-5., q=.74),
               Filter(kind="peak", cutoff=2230., gain_db=-5., q=.86), Room(decay=.72, mix=.067))
+        if tight:
+            # Move the gain reference with the amp. The shelves straddle
+            # the clipper, with 8 dB less bass drive and 8 dB more treble.
+            stage = replace(fx[0], input_db=fx[0].input_db+gain+8., trim_db=fx[0].trim_db-gain-7.5,
+                            low_relief=1.)
+            guitar = replace(guitar, amplified=True, drive_stage=stage, cabinet=fx[1].model, tone=fx[1].tone)
+            fx = (fx[2], Filter(cutoff=2550.), *fx[4:])
     if output_db:
         fx += (Fader(points=((0, output_db),)),)
     return _RockTrack(name, guitar, fx, gain, default_pan if pan is None else pan,

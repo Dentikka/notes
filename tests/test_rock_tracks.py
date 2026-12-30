@@ -43,6 +43,26 @@ def test_upgrading_leaves_non_guitar_parts_alone():
         revoice_rock_guitars(s, {"keys": "lead"})
 
 
+def test_tight_rhythm_pan_is_downstream_of_amp(tmp_path):
+    from dataclasses import replace
+
+    def play(pan):
+        strip = rock_guitar("west", "left", pan=pan, tight=True, dynamics=.65)
+        assert strip.instrument.drive_stage.low_relief == 1.
+        score = song(replace(strip, fx=strip.fx[:-1])).compile()
+        path = tmp_path / "rhythm.json"
+        score.to_json(path)
+        return render_score(Score.from_json(path)).audio
+
+    center, left = play(0.), play(-.8)
+    n = min(center.shape[1], left.shape[1])-1200
+    assert np.max(abs(center)) > .001
+    for ch, level in enumerate((np.cos(.05*np.pi), np.sin(.05*np.pi))):
+        np.testing.assert_allclose(left[ch, :n], center[0, :n]*np.sqrt(2)*level, atol=1e-6)
+    with pytest.raises(ValueError, match="tight"):
+        rock_guitar("lead", tight=True)
+
+
 def test_power_chords_and_muting():
     assert rock_guitar("lead", dynamics=.6).fx[0].dynamics == .6
     assert rock_guitar("west", "left", dynamics=.75).fx[0].dynamics == .75
