@@ -357,6 +357,14 @@ duet, four dry violin takes and a study of unisons on different strings.
 The [bow texture and reversal controls](docs/bow-texture.md) add irregular
 motion to both instruments. [Tide Lines](examples/tide_lines.py) pairs
 `Cello.chamber()` and `Violin.concert(bow_texture=1.)`.
+To vary overtone motion with the strength of the stroke, fit one
+`notes.ears.fit_bow_variation` table per velocity. For example,
+`Cello.arco(bow_variation_layers=((.65, medium), (.9, strong)))` blends
+two tables along slurs. Use the same harmonic count in both tables.
+Outside the velocity range the closest layer applies. This replaces
+`bow_variation` and scales only random partial motion from `bow_texture`
+and `bow_fluctuation`. Written vibrato and mean spectral corrections
+remain independent.
 
 [`BassGuitar.studio()` and `BassGuitar.roundwound()`](docs/bass-impact.md)
 add a modal bass, delayed fret impacts and velocity-sensitive buzz. Fit
