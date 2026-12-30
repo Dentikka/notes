@@ -945,6 +945,8 @@ class BowedString(Instrument):
     bow_balance: tuple[float, ...] = field(default=(), kw_only=True)
     # (Hz, dB) on a log-frequency axis, including vibrato and slides.
     body_curve: tuple[tuple[float, float], ...] = field(default=(), kw_only=True)
+    # Optional MIDI pitches where body_curve starts and finishes fading in.
+    body_curve_fade: tuple[float, ...] = field(default=(), kw_only=True)
     bow_variation: tuple[tuple[float, ...], ...] = field(default=(), kw_only=True)
     bow_variation_layers: tuple = field(default=(), kw_only=True)
     finger_drift: float = field(default=0., kw_only=True)
@@ -986,6 +988,12 @@ class BowedString(Instrument):
         if curve and (curve[0][1] or curve[-1][1]):
             raise ValueError("body_curve needs zero gain at both boundaries")
         object.__setattr__(self, 'body_curve', tuple(curve) if any(db for _, db in curve) else ())
+        fade = self.body_curve_fade
+        if not isinstance(fade, (tuple, list)) or (len(fade) and (
+                len(fade) != 2 or not self.body_curve or any(type(p) not in (int, float) for p in fade)
+                or not 0 <= fade[0] < fade[1] <= 127)):
+            raise ValueError("body_curve_fade requires a body_curve and two increasing MIDI pitches")
+        object.__setattr__(self, 'body_curve_fade', tuple(map(float, fade)))
         for key in ('finger_drift', 'quiet_finger', 'finger_smoothing', 'bow_swell'):
             object.__setattr__(self, key, bow_sensitivity(key, getattr(self, key)))
         object.__setattr__(self, 'shift_vibrato', bow_sensitivity('shift_vibrato', self.shift_vibrato))
@@ -1031,6 +1039,8 @@ class BowedString(Instrument):
             spec.pop('bow_balance')
         if not self.body_curve:
             spec.pop('body_curve')
+        if not self.body_curve_fade:
+            spec.pop('body_curve_fade')
         if not self.bow_variation:
             spec.pop('bow_variation')
         if not self.bow_variation_layers:
@@ -1296,6 +1306,11 @@ class BowedString(Instrument):
                 body_axis = np.log2(body_hz)
             body_grid = np.unique(np.r_[np.arange(0, n, max(1, ctx.samples(.001))), n-1])
             log_pitch = np.log2(freq[body_grid])
+            if self.body_curve_fade:
+                # Follow the sounding note through a slur at the score's tuning.
+                pitch_grid = v.pitch+12.*(log_pitch-np.log2(v.freq))
+                blend = np.interp(pitch_grid, self.body_curve_fade, (0., 1.))
+                body_mix = blend*blend*(3.-2.*blend)
             if presence:
                 # The same harmonic crosses the bridge band at different
                 # stops. Follow the bowed pitch continuously through slurs.
@@ -1398,6 +1413,8 @@ class BowedString(Instrument):
                 if (self.body_curve or presence) and n:
                     log_mode = log_pitch + np.log2(k)
                     correction = np.interp(log_mode, body_axis, body_db) if self.body_curve else 0.
+                    if self.body_curve_fade:
+                        correction *= body_mix
                     if presence:
                         band = np.interp(log_mode, bridge_axis, (0., .14, .8, 1., .85, 0.))
                         correction = correction + presence*register*band
