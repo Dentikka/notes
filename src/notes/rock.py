@@ -1,6 +1,6 @@
 """Playable rock guitar strips. The complete performance is baked into the IR."""
 from dataclasses import dataclass, replace
-from math import isfinite
+from math import isfinite, log10
 from random import Random
 
 from notes.engine import Cabinet, Delay, Fader, Filter, Room, SingleCoilGuitar, TwoStageDrive
@@ -39,6 +39,40 @@ class FretDynamics:
         steps = min(3., abs(current-previous))
         value = row[string-1]+row[6]*(fret-9.)/6.+row[7]*(steps-2.)
         return max(-8., min(2. if current > previous else 0., value))
+
+    def apply(self, events, *, overwrite=False, max_drop_db=7.):
+        """Set targets on a single fingered lead, keeping explicit levels by default.
+
+        Bound accumulated transfer loss relative to the last pick. Written
+        velocity changes remain independent of that budget. Hand-written
+        targets reset the budget and become the new reference.
+        """
+        if (type(overwrite) is not bool or type(max_drop_db) not in (int, float)
+                or not 0 <= max_drop_db <= 24):
+            raise ValueError("invalid overwrite or max_drop_db")
+        result = []
+        transfer = 0.
+        for note in events:
+            if not note.pitched or (result and (note.track != result[-1].track or note.time <= result[-1].time)):
+                raise ValueError("expected an ordered, monophonic guitar line")
+            if note.param("legato"):
+                string = note.param("string")
+                if not result or string != result[-1].param("string") or not note.vel or not result[-1].vel:
+                    raise ValueError("expected a linked note on the previous string")
+                if overwrite or note.param("fret_level_db") is None:
+                    prev = result[-1]
+                    level = self.level(string, prev.pitch, note.pitch)
+                    step = max(-max_drop_db-transfer, min(2.-transfer, level))
+                    transfer += step
+                    accent = max(-6., min(6., 20.*log10(note.vel/prev.vel)))
+                    params = dict(note.params, fret_level_db=max(-24., min(6., step+accent)))
+                    note = replace(note, params=tuple(sorted(params.items())))
+                else:
+                    transfer = 0.
+            else:
+                transfer = 0.
+            result.append(note)
+        return tuple(result)
 
 
 def _rhythm(events, right):
@@ -104,10 +138,8 @@ def _lead(events, tempo, ballad, reset, finger, fret_levels):
         if params["legato"]:
             params.pop("slide", None)
             params.pop("slide_time", None)
-            if "fret_level_db" not in params:
-                previous = line[i-1].pitch
-                params["fret_level_db"] = (fret_levels.level(params["string"], previous, note.pitch)
-                                           if fret_levels else (.9 if note.pitch > previous else -.45))
+            if fret_levels is None:
+                params.setdefault("fret_level_db", .9 if note.pitch > line[i-1].pitch else -.45)
         elif reset and params.get("slide"):
             params["slide"] *= .64
             params["slide_time"] = min(duration*.24, .105)
@@ -145,7 +177,8 @@ class _RockTrack(Track):
     def phrase(self, events, tempo, *, reset=False):
         if self.role in ("left", "right"):
             return tuple(_rhythm(events, self.role == "right"))
-        return tuple(_lead(events, tempo, self.ballad, reset, self.finger, self.fret_levels))
+        line = tuple(_lead(events, tempo, self.ballad, reset, self.finger, self.fret_levels))
+        return self.fret_levels.apply(line) if self.fret_levels else line
 
 
 def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., finger=0., dynamics=0., tight=False,

@@ -43,6 +43,21 @@ def test_fret_dynamics_fits_two_directions_and_preserves_explicit_controls():
     np.testing.assert_array_equal(render_score(s).audio, render_score(Score.from_json(s.to_json())).audio)
 
 
+def test_linked_chain_bounds_transfer_loss_but_keeps_touch_and_pick_resets():
+    from notes.rock import FretDynamics
+
+    levels = FretDynamics((0.,)*8, (-5.,)*6+(0., 0.))
+    line = cat(*(Note(key, .5, vel).param(string=1) for key, vel in
+                 [(74, .6), (73, .6), (72, .6), (71, .3)]))
+    s = Song(rock_guitar("lead", fret_levels=levels)(line), bpm=100).compile()
+    assert [n.param("fret_level_db") for n in s.events[1:]] == pytest.approx([-5., -2., -6.])
+    assert levels.apply(s.events) == s.events
+    tight = levels.apply(s.events, overwrite=True, max_drop_db=3.)
+    assert [n.param("fret_level_db") for n in tight[1:]] == pytest.approx([-3., 0., -6.])
+    with pytest.raises(ValueError):
+        levels.apply(s.events[1:])
+
+
 def test_upgrading_leaves_non_guitar_parts_alone():
     piano = Track("keys", instrument=Piano())
     guitar = Track("solo", ElectricGuitar(), pan=-.25)

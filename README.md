@@ -53,6 +53,10 @@ rows to `fit_fret_dynamics` in the same module. Supply the result as
 pull-offs independently and bakes the levels into the score. Individual
 `fret_level_db` overrides are preserved. On very short notes the engine
 falls back to the available audio around the transition.
+Automatic chains limit cumulative transfer loss to 7 dB per picked group.
+Written velocity accents are applied separately. For an existing fingered
+line use `profile.apply(events, overwrite=True)` to replace previous
+targets, with `match_fret_level=True` on the linked electric instrument.
 For more contrast between a pick attack and its sustain, try
 `rock_guitar("west", "left", dynamics=.65)`. The drive compares clean
 and clipped levels in 48 ms windows and applies one gain curve to both
