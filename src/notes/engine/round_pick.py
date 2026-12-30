@@ -93,6 +93,20 @@ def wide_colour(wire, hz, amount):
     return 10.**(amount*offset/20.)
 
 
+def split_ratio(wire, order, frequency, ratio, amount):
+    """Lift very slow polarization beats on the first eight modes.
+
+    Lower wound strings have smaller residual excursions. Preserve the
+    sign and scatter of the original split, with a relative bound for
+    low fundamentals. The ratio follows the string through a bend.
+    """
+    floor = (.72, 1., 1.37, 1.72, 1.95, 2.15, 2.2, 2.25)[order-1]
+    floor *= (.93, .95, 1.15, 1., .83, .72)[wire]
+    delta = ratio-1.
+    split = min(.0045, np.hypot(delta, floor/frequency))
+    return ratio+amount*np.copysign(split-abs(delta), delta)
+
+
 def motion(h, ratio, *, wide=False):
     """Analytic differential phase at release and during tension relaxation.
 

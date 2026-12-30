@@ -104,6 +104,8 @@ class SingleCoilGuitar(Instrument):
     ringing notes. Muted notes can use the separate contact model.
     wide_pick() has two sensing regions. For these two profiles,
     harmonic_motion controls relative phase and stiffness correction.
+    mode_beating (0..1) widens slow polarization beats on the first eight
+    modes. A linked left-hand change retains the split of the picked note.
     wire_response (0..1) adjusts the flex pick's treble loss and the
     initial tension rise for each string and speaking length.
     nickel_neck() has separate excitation and loss curves for ringing
@@ -183,6 +185,7 @@ class SingleCoilGuitar(Instrument):
     fret_losses: tuple[tuple[float, ...], ...] = ()
     pickup_balance: tuple[tuple[float, ...], ...] = ()
     wide_colour: float | tuple[float, ...] = 0.
+    mode_beating: float = 0.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -294,6 +297,7 @@ class SingleCoilGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
+        object.__setattr__(self, 'mode_beating', _control('mode_beating', self.mode_beating, 0., 1.))
         colour = self.wide_colour
         if isinstance(colour, (tuple, list)):
             if len(colour) != 6:
@@ -475,6 +479,8 @@ class SingleCoilGuitar(Instrument):
         spec = super().to_spec()
         if not self.wide_colour:
             spec.pop('wide_colour')
+        if not self.mode_beating:
+            spec.pop('mode_beating')
         if not self.linked_stops:
             spec.pop('linked_stops')
         if not self.fret_response:
@@ -828,6 +834,8 @@ class SingleCoilGuitar(Instrument):
                 if prior is not None:
                     detune = prior[2]
                     cross = prior[1] - sign - theta[0]*detune
+                elif self.mode_beating and k < 8:
+                    detune = round_pick.split_ratio(i, k+1, freq, detune, self.mode_beating)
                 if outgoing is not None:
                     secondary = (theta[outgoing.offset]*detune + cross + sign) % (2*np.pi)
                     outgoing.electric_modes[k] = (saved, secondary, detune)
