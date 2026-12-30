@@ -19,6 +19,26 @@ def stem(s):
     return _render_track(s, "lead")[1]
 
 
+def test_plain_response_only_on_picked_dual_plain_strings():
+    base = SingleCoilGuitar.dual_pick(amplified=False, length_loss=1.)
+    model = replace(base, plain_response=1.)
+    assert "plain_response" not in base.to_spec()
+    assert build_instrument(model.to_spec()) == model
+    for bad in (True, np.nan, 1.1, -.1):
+        with pytest.raises(ValueError, match="plain_response"):
+            replace(base, plain_response=bad)
+    for other in (LIVE, replace(base, neck_only=True), replace(base, bridge_only=True)):
+        with pytest.raises(ValueError, match="plain_response"):
+            replace(other, plain_response=.5)
+    for wire, key, legato in [(4, 56, False), (1, 76, True), (1, 76, False), (3, 60, False)]:
+        part = [(0, Note(key, .85, .75).param(string=wire, legato=legato, pick_hardness=.38))]
+        a, b = [stem(score(g, part)) for g in (base, model)]
+        if wire > 3 or legato:
+            np.testing.assert_array_equal(a, b)
+        else:
+            assert np.linalg.norm(b[:, 14400:]) < np.linalg.norm(a[:, 14400:])
+
+
 @pytest.mark.parametrize("rate", [16000, 24000, 44100])
 def test_fret_contact_only_shapes_linked_notes(rate):
     base = SingleCoilGuitar.dual_pick(amplified=False, linked_stops=True)
