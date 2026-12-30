@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from notes.engine.bow_phrase import bow_response, response_gains
+from notes.engine import bow_phrase
 
 # Relative colour on the same pitch, fit to 31 pairs in the University
 # of Iowa mf arco scales. Rows are C, G, D, A, and the original response.
@@ -96,21 +96,7 @@ def _fingering_gain(name, velocity, pitch, amount, relative):
 
 
 def string_responses(value):
-    """Canonical per-string tables, also accepting JSON key/value pairs."""
-    entries = value.items() if isinstance(value, dict) else value
-    if not isinstance(value, (tuple, list, dict)):
-        raise ValueError("string_responses requires pairs of strings and tables")
-    tables = {}
-    for pair in entries:
-        if not isinstance(pair, (tuple, list)) or len(pair) != 2:
-            raise ValueError("string_responses requires pairs of strings and tables")
-        name, rows = pair
-        if name not in _NAMES[:4] or name in tables or not rows:
-            raise ValueError("string_responses requires unique C, G, D or A with nonempty tables")
-        tables[name] = bow_response(rows)
-        for pitch, *_ in tables[name]:
-            _wire(name, pitch)
-    return tuple(sorted(tables.items()))
+    return bow_phrase.string_responses(value, _NAMES[:4], _wire)
 
 
 def string_path(voice, default):
@@ -124,28 +110,8 @@ def string_path(voice, default):
 
 
 def response_path(voice, default, tables, fallback, t, pitches, velocities):
-    """Blend in dB over the written transition, never switching on vibrato."""
     names = string_path(voice, default)
-    selected = [tables.get(name, fallback) for name in names]
-    if all(rows == selected[0] for rows in selected):
-        return response_gains(selected[0], pitches, velocities) if selected[0] else np.empty((len(t), 0))
-    knots = np.array([p[0] for p in voice.params["bow_points"]])
-    right = np.clip(np.searchsorted(knots, t), 1, len(knots)-1)
-    u = np.clip((t-knots[right-1])/(knots[right]-knots[right-1]), 0., 1.)
-    weight = u*u*(3.-2.*u)
-    width = max(len(rows[0])-2 for rows in selected if rows)
-    db = np.zeros((len(t), width))
-    for name in dict.fromkeys(names):
-        rows = tables.get(name, fallback)
-        if not rows:
-            continue
-        use = np.array([n == name for n in names])
-        mix = (1.-weight)*use[right-1] + weight*use[right]
-        active = mix > 0.
-        if np.any(active):
-            gain = response_gains(rows, pitches[active], velocities[active])
-            db[active, :gain.shape[1]] += mix[active, None]*np.log(gain)
-    return np.exp(db)
+    return bow_phrase.string_response_path(voice, names, tables, fallback, t, pitches, velocities)
 
 
 def string_gains(voice, default, t, amount=0., *, relative=False, calibrated=()):

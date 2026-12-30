@@ -398,6 +398,8 @@ def fit_bow_response(instrument, notes, sr, *, count=12, min_rate=3., seed=784, 
     if type(pool_repeats) is not bool:
         raise ValueError("pool_repeats must be a boolean")
     source = replace(instrument, bow_response=(), partial_gain_points=())
+    if isinstance(source, Violin) and source.string_responses:
+        source = replace(source, string_responses=())
     if isinstance(source, Cello) and source.string_responses:
         source = replace(source, string_responses=(), cello_string="neutral")
     rows = []
@@ -427,6 +429,28 @@ def fit_bow_response(instrument, notes, sr, *, count=12, min_rate=3., seed=784, 
             groups.setdefault((key, touch), []).append(correction)
         rows = [(*key, *np.median(group, axis=0)) for key, group in groups.items()]
     return bow_response(rows)
+
+
+def fit_violin_strings(instrument, notes, sr, *, count=12, steady=True, seed=784):
+    """Fit (string, MIDI key, velocity, mono sustain) rows separately per string.
+
+    Repeats at the same touch and pitch are pooled by median. The output
+    replaces string_responses, retaining the global fallback for other strings.
+    """
+    if not isinstance(instrument, Violin) or instrument.violin_model != 'concert':
+        raise TypeError("expected a concert violin")
+    groups = {}
+    for name, key, velocity, audio in notes:
+        if name not in ('G', 'D', 'A', 'E'):
+            raise ValueError("expected an explicit violin string")
+        groups.setdefault(name, []).append((key, velocity, audio))
+    if not groups:
+        raise ValueError("expected at least one held note")
+    return tuple(
+        (name, fit_bow_response(replace(instrument, violin_string=name), group, sr, count=count,
+                                steady=steady, seed=seed, pool_repeats=True))
+        for name, group in sorted(groups.items())
+    )
 
 
 def measure_vibrato_cycles(audio, sr, hz, *, min_rate=3.):

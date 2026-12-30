@@ -74,6 +74,7 @@ from notes.ears.vibrato import (
     fit_finger_hand,
     fit_finger_pulses,
     fit_finger_style,
+    fit_violin_strings,
 )
 from notes.ears.vocab import TEMPLATES, VOCABULARY
 
@@ -86,6 +87,7 @@ __all__ = [
     "fit_grand_balance",
     "fit_grand_pair",
     "fit_bow_response",
+    "fit_violin_strings",
     "fit_bow_variation",
     "fit_finger_pulses",
     "fit_finger_hand",
