@@ -3,8 +3,43 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from notes import Cello, Violin
-from notes.ears import fit_bow_balance, fit_bow_body, select_bow_body
+from notes.ears import fit_bow_balance, fit_bow_body, fit_bow_rolloff, select_bow_body
 from notes.engine import RenderContext, Voice, build_instrument
+
+
+def test_rolloff_ignores_gain_sparse_treble_and_repeated_outliers():
+    keys = np.array([62, 64, 66, 68, 68, 68, 68])
+    hz = 440.*np.exp2((keys[:, None]-69)/12.)*np.arange(1, 17)
+    dry = np.broadcast_to(-2.*np.arange(16), hz.shape)
+    ref = dry - 8.*np.clip(np.log2(hz/3000.), 0., 1.)
+    ref[3:] = dry[3:]
+    curve = fit_bow_rolloff(keys, ref+keys[:, None], dry)
+    assert curve[1][1] == pytest.approx(-8.)
+    assert Cello.sostenuto(body_curve=curve).body_curve == curve
+    assert fit_bow_rolloff(keys, dry, ref) == ()
+    assert fit_bow_rolloff(keys, ref[:, :5], dry[:, :5]) == ()
+    with pytest.raises(ValueError, match="corner_hz"):
+        fit_bow_rolloff(keys, ref, dry, corner_hz=np.nan)
+
+
+def test_body_curve_follows_register_with_nonstandard_tuning():
+    curve = ((3000., 0.), (6000., -9.), (18000., 0.))
+    plain = Cello.sostenuto()
+    full = replace(plain, body_curve=curve)
+    upper = replace(full, body_curve_fade=[62, 67])
+    assert build_instrument(upper.to_spec()) == upper
+    assert "body_curve_fade" not in full.to_spec()
+    for bad in ((1,), (65, 65), (62, True), (60, np.nan), (60, 128)):
+        with pytest.raises(ValueError, match="body_curve_fade"):
+            replace(full, body_curve_fade=bad)
+    with pytest.raises(ValueError, match="body_curve_fade"):
+        replace(plain, body_curve_fade=(62, 67))
+    v = Voice(432.*2**((60-69)/12.), 60, .95, .65,
+              dict(bow_points=((.4, 0., .65), (.55, 9., .65))))
+    x, y, z = [g.voice(v, RenderContext(24000, 60.), np.random.default_rng(42)) for g in (plain, full, upper)]
+    np.testing.assert_array_equal(x[:8000], z[:8000])
+    np.testing.assert_allclose(y[17000:], z[17000:], atol=1.e-7)
+    assert np.std(x[17000:22000]-z[17000:22000]) > 1.e-5
 
 
 def test_balance_independent_levels_and_repeats():
