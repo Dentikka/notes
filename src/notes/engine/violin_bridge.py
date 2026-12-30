@@ -69,6 +69,44 @@ def string_path(voice, default):
     ]
 
 
+def crossings(voice, default, t, seconds):
+    """Windows for adjacent bow knots representing a quick change of string.
+
+    Bound the overlap by the neighbouring pitch plateaus, preserving long
+    written slides, same-string shifts, repeated notes and separate strokes.
+    """
+    points = voice.params['bow_points']
+    wires = string_path(voice, default)
+    turns = {turn[0] for turn in voice.params.get('_bow_turns', ())}
+    windows = []
+    for i, (left, right) in enumerate(zip(points[:-1], points[1:], strict=True)):
+        if wires[i] == wires[i+1] or left[1] == right[1] or right[0]-left[0] > .10:
+            continue
+        center = (left[0]+right[0])/2.
+        if any(abs(turn-center) < 1.e-8 for turn in turns):
+            continue
+        lower = (points[i-1][0]+left[0])/2. if i else 0.
+        upper = (points[i+2][0]+right[0])/2. if i+2 < len(points) else voice.dur
+        half = max(seconds/2., center-left[0])
+        a = max(0, int(np.searchsorted(t, max(lower, center-half))))
+        b = min(len(t)-1, int(np.searchsorted(t, min(upper, center+half))))
+        if b-a < 3:
+            continue
+        u = np.linspace(0., 1., b-a+1)
+        mix = u*u*(3.-2.*u)
+        windows.append((a, b, mix))
+    return windows
+
+
+def cross_partial(partial, amplitude, phase, frequency, sr, windows):
+    """Continue both endpoint oscillators in phase, with no intervening sweep."""
+    for a, b, mix in windows:
+        elapsed = np.arange(b-a+1)/sr
+        first = amplitude[a]*np.sin(phase[a]+2.*np.pi*frequency[a]*elapsed)
+        second = amplitude[b]*np.sin(phase[b]+2.*np.pi*frequency[b]*(elapsed-elapsed[-1]))
+        partial[a:b+1] = first*(1.-mix)+second*mix
+
+
 def response_names(voice, default, tables):
     """Keep unmeasured written stops on the fallback, even under vibrato."""
     path = voice.params.get("bow_points") or ((0., 0.),)
