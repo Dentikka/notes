@@ -18,6 +18,27 @@ def test_bow_rise_level_and_leading_silence(sr):
             bow_rise(bad, sr)
 
 
+def test_upper_resonance_crosses_into_thumb_position_in_one_stroke():
+    from dataclasses import replace
+
+    from notes.engine import build_instrument
+
+    base = Cello.sostenuto(vibrato=0., bow_noise=0., bridge_presence=1.)
+    tuned = replace(base, upper_resonance=1.)
+    assert 'upper_resonance' not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    for bad in (True, np.nan, -.1, 1.1):
+        with pytest.raises(ValueError, match='upper_resonance'):
+            replace(base, upper_resonance=bad)
+    v = Voice(440.*np.exp2(-5./12.), 64, 1., .65,
+              dict(bow_points=((.36, 0., .65), (.44, 12., .65))))
+    x, y = [m.voice(v, RenderContext(24000, 60.), np.random.default_rng(42)) for m in (base, tuned)]
+    np.testing.assert_array_equal(x[:8000], y[:8000])
+    a, b = [abs(np.fft.rfft(z[14400:22800]*np.hanning(8400), 24000)) for z in (x, y)]
+    assert b[1980]/b[660] > 2.*a[1980]/a[660]
+    assert .8 < np.std(y[14400:22800])/np.std(x[14400:22800]) < 1.2
+
+
 def test_bridge_presence_tracks_register_and_preserves_level():
     from dataclasses import replace
 
