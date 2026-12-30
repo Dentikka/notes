@@ -263,7 +263,34 @@ def _air_filter(sr, hz, q):
     return b, a, np.sqrt(np.sum(y*y))
 
 
-def friction(white, t, profile, sr, *, air=(), freq=None, touch=None):
+def entry_profile(rows):
+    """Velocity, four common levels and four low-band offsets, in dB."""
+    if not isinstance(rows, (tuple, list)) or len(rows) > 16:
+        raise ValueError("entry_profile expects up to 16 rows")
+    result = []
+    for row in rows:
+        if (not isinstance(row, (tuple, list)) or len(row) != 9
+                or any(isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, float, np.integer, np.floating))
+                       for v in row)
+                or not 0 < row[0] <= 1 or (result and row[0] <= result[-1][0])
+                or any(not -8 <= v <= 8 for v in row[1:5]) or any(not -12 <= v <= 12 for v in row[5:])):
+            raise ValueError("entry_profile needs increasing velocities and bounded dB offsets")
+        result.append(tuple(map(float, row)))
+    return tuple(result)
+
+
+def entry_gains(rows, t, gate, attack, pitch, velocity):
+    """One pressure gesture per stroke, with no reset on a string crossing."""
+    table = np.asarray(rows).T
+    levels = np.array([np.interp(velocity, table[0], row) for row in table[1:]])
+    strength = np.clip((pitch-69.)/5., 0., 1.)
+    clock = t/onset_scale(gate, attack)
+    anchors = (.020, .060, .115, .200, .500)
+    return tuple(10.**(strength*np.interp(clock, anchors, np.r_[curve, 0.])/20.)
+                 for curve in levels.reshape(2, 4))
+
+
+def friction(white, t, profile, sr, *, air=(), freq=None, touch=None, low_gain=None):
     result = np.zeros_like(white)
     for i, (kernel, levels) in enumerate(zip(_friction_filters(sr), profile.levels.T, strict=True)):
         band = oaconvolve(white, kernel, mode="same") * np.interp(t, profile.t, levels)
@@ -276,6 +303,8 @@ def friction(white, t, profile, sr, *, air=(), freq=None, touch=None):
             # path continuously during a slur into the upper register.
             mix = np.clip((freq-400.)/180., 0., 1.)
             band += mix*(.025/.016*10.**(level/20.)*mode)
+        if i == 0 and low_gain is not None:
+            band *= low_gain
         result += band
     return result
 
