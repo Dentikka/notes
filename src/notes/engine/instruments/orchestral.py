@@ -932,6 +932,8 @@ class BowedString(Instrument):
     partial_gain_points: tuple[tuple[float, ...], ...] = ()
 
     bow_fluctuation: float = field(default=0., kw_only=True)
+    # Relative dB by harmonic, applied alongside the pitch-dependent response.
+    bow_balance: tuple[float, ...] = field(default=(), kw_only=True)
     bow_variation: tuple[tuple[float, ...], ...] = field(default=(), kw_only=True)
     bow_variation_layers: tuple = field(default=(), kw_only=True)
     finger_drift: float = field(default=0., kw_only=True)
@@ -952,6 +954,13 @@ class BowedString(Instrument):
         object.__setattr__(self, 'partial_gain_points', _partial_gain_points(self.partial_gain_points))
         self._validate_noise_seed(self.bow_noise_seed)
         object.__setattr__(self, 'bow_fluctuation', bow_sensitivity('bow_fluctuation', self.bow_fluctuation))
+        balance = self.bow_balance
+        if not isinstance(balance, (list, tuple)) or len(balance) > 27 or any(
+            isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, float, np.integer, np.floating))
+            or not -12. <= v <= 12. for v in balance
+        ):
+            raise ValueError("bow_balance needs up to 27 harmonic gains in [-12,12] dB")
+        object.__setattr__(self, 'bow_balance', tuple(map(float, balance)) if any(balance) else ())
         for key in ('finger_drift', 'quiet_finger', 'finger_smoothing', 'bow_swell'):
             object.__setattr__(self, key, bow_sensitivity(key, getattr(self, key)))
         object.__setattr__(self, 'shift_vibrato', bow_sensitivity('shift_vibrato', self.shift_vibrato))
@@ -993,6 +1002,8 @@ class BowedString(Instrument):
             spec.pop('vibrato_wander')
         if not self.bow_fluctuation:
             spec.pop('bow_fluctuation')
+        if not self.bow_balance:
+            spec.pop('bow_balance')
         if not self.bow_variation:
             spec.pop('bow_variation')
         if not self.bow_variation_layers:
@@ -1073,7 +1084,7 @@ class BowedString(Instrument):
         if tilt_curve is not None:
             tilt_curve = tilt_curve + db*tilt if use_tilt else tilt_curve
             use_tilt = True
-        shape = use_tilt or string_gain is not None
+        shape = use_tilt or string_gain is not None or bool(self.bow_balance)
         if shape:
             original_power = np.zeros(n)
             tilted_power = np.zeros(n)
@@ -1317,6 +1328,8 @@ class BowedString(Instrument):
                     factor = 10.**(np.clip(slope, -18., 18.)/20.)
                 if string_gain is not None:
                     factor = factor * string_gain(k)
+                if k <= len(self.bow_balance):
+                    factor = factor * 10.**(self.bow_balance[k-1]/20.)
                 original_power += np.square(amp)
                 tilted_power += np.square(amp*factor)
                 partial *= factor
