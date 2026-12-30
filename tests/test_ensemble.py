@@ -29,6 +29,27 @@ def test_studio_lineup_roundtrip_without_calibration_files():
     np.testing.assert_array_equal(render_score(replay).audio, original)
 
 
+@pytest.mark.parametrize("pickup", ["neck", "couple", "bridge"])
+def test_chamber_rock_overrides(pickup):
+    tracks = studio_ensemble(profile="chamber_rock", electric_pickup=pickup)
+    assert tracks["drums"].instrument.wire_bloom == 1.
+    assert tracks["bass"].instrument.stop_response == 1.
+    assert tracks["piano"].instrument.frame_softness == 1.
+    assert tracks["violin"].instrument.quiet_finger == .85
+    assert tracks["cello"].instrument.finger_smoothing == 1.
+    assert tracks["acoustic"].instrument.upper_touch == .5
+    assert tracks["electric"].instrument.fret_contact == 1.
+    custom = studio_ensemble(profile="chamber_rock", drive={"dynamics": .2},
+                             piano=Piano.grand(damper_model="graded").to_spec(),
+                             controls={"drums": {"snare_model": "club"}, "bass": {"stop_response": 0.}})
+    assert custom["drums"].instrument.wire_bloom == 0.
+    assert custom["bass"].instrument.stop_response == 0.
+    assert custom["piano"].instrument.frame_softness == 0.
+    assert custom["electric"].fx[0].dynamics == .2
+    with pytest.raises(ValueError, match="profile"):
+        studio_ensemble(profile="missing")
+
+
 def test_defaults_and_invalid_profile():
     tracks = studio_ensemble()
     assert tracks["electric"].instrument.bridge_attack == 1.

@@ -21,7 +21,7 @@ from notes.lang.song import Track
 
 def studio_ensemble(*, piano=None, violin=(), cello=(), electric=(), acoustic=(), bass=(), pedal=(),
                     string_motion=0., cello_tuning=(), electric_treble=(), drive=None, electric_fader=(),
-                    electric_pickup="bridge", controls=None):
+                    electric_pickup="bridge", controls=None, profile="studio"):
     """Return fresh playable Track objects with relative levels, pan and effects.
 
     Optional inputs are numeric calibration outputs. Pass a graded grand
@@ -36,12 +36,20 @@ def studio_ensemble(*, piano=None, violin=(), cello=(), electric=(), acoustic=()
     the room, so moving a fader does not change the clipping threshold.
     electric_pickup selects bridge, neck or couple. controls maps track
     names to optional instrument fields, applied after the studio defaults.
+    profile="chamber_rock" combines restrained bowed motion, legato fret
+    contact and technique-specific bass releases with a softer grand and
+    a studio snare. Explicit piano specs and drive settings take precedence.
     """
+    if profile not in ("studio", "chamber_rock"):
+        raise ValueError("profile must be studio or chamber_rock")
+    chamber = profile == "chamber_rock"
     if piano is None:
         grand = Piano.grand(register_model="balanced", damper_model="graded", stretch_tuning=1.,
                             unison_motion=1., key_return=.86, restrike=1., repetition_damping=1.,
                             touch_voicing=1., fundamental_loss=(2.907323, -2.30848), stereo_width=.85,
                             ring_method="blocks")
+        if chamber:
+            grand = replace(grand, frame_softness=1., treble_catch=1.)
     else:
         grand = build_instrument(piano)
         if not isinstance(grand, Piano) or grand.damper_model != "graded":
@@ -66,6 +74,14 @@ def studio_ensemble(*, piano=None, violin=(), cello=(), electric=(), acoustic=()
         pick_treble=electric_treble,
     )
     settings = {"input_db": -35., "filter_position": .73}
+    if chamber:
+        settings["dynamics"] = .65
+        lead = replace(lead, fret_contact=1., b_string_loss=1., sustain=1.2)
+        steel = replace(steel, upper_beating=1., upper_touch=.5, peak_softening=1.)
+        high = Violin.chamber(bow_response=violin, quiet_finger=.85, bow_release=1.,
+                              shift_vibrato=.8, finger_drift=string_motion)
+        low = Cello.sostenuto(string_responses=cello, open_tuning=cello_tuning,
+                              finger_drift=string_motion, bow_release=1.)
     if drive is not None:
         settings.update(drive)
     amp = (TwoStageDrive.rodent(**settings),
@@ -75,6 +91,9 @@ def studio_ensemble(*, piano=None, violin=(), cello=(), electric=(), acoustic=()
         amp += (Fader(points=electric_fader),)
     bottom = BassGuitar.studio(strike_model="travel", open_stiffness=bass, palm_response=1., palm_attack=1.)
     kit = RockKit.acoustic(kick_rebound=.5, floor_contact=1., shell_overheads=.45, shell_ambience=.15, snare_settle=1.)
+    if chamber:
+        bottom = replace(bottom, stop_response=1.)
+        kit = replace(kit, stick_pulse=1., snare_low_mode=1., wire_bloom=1.)
     room = Room(decay=1.27, size=.56, damp=.56, mix=.11)
     tracks = {
         "piano": Track("piano", grand, gain=14., pan=-.09, sustain_pedal=pedal),
@@ -90,5 +109,7 @@ def studio_ensemble(*, piano=None, violin=(), cello=(), electric=(), acoustic=()
             if name not in tracks:
                 raise ValueError(f"unknown ensemble track {name}")
             track = tracks[name]
+            if chamber and name == "drums" and changes.get("snare_model", "studio") != "studio":
+                changes = {"wire_bloom": 0., "snare_low_mode": 0., **changes}
             tracks[name] = replace(track, instrument=replace(track.instrument, **changes))
     return tracks
