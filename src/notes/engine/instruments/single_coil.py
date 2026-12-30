@@ -195,6 +195,7 @@ class SingleCoilGuitar(Instrument):
     fret_colour: float = 0.
     trill_response: float = 0.
     partial_beats: float = 0.
+    pick_decay: float = 0.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -254,6 +255,8 @@ class SingleCoilGuitar(Instrument):
         upper modes at a linked stop, independently of the pick attack.
         pull_off_level (0..1) varies the strength of a linked release
         with its destination fret, string and interval.
+        pick_decay (0..1) adds up to 8 dB of early energy loss on ringing
+        picked strings. Palm mutes and linked continuations keep their envelopes.
         partial_beats (0..1) increases the motion of H3/H4 on plain strings
         with both pickups, preserving fundamental and second-mode beating.
         trill_response (0..1) lets one- or two-fret trills on strings 1–3
@@ -355,6 +358,9 @@ class SingleCoilGuitar(Instrument):
         _control('fret_colour', self.fret_colour, 0., 1.)
         _control('trill_response', self.trill_response, 0., 1.)
         _control('partial_beats', self.partial_beats, 0., 1.)
+        _control('pick_decay', self.pick_decay, 0., 1.)
+        if self.pick_decay and self.pick_model != 'dual':
+            raise ValueError('pick_decay requires dual pick_model')
         if self.partial_beats and (self.pick_model != 'dual' or self.bridge_only or self.neck_only
                                    or not self.polarization):
             raise ValueError('partial_beats requires dual_pick with both pickups and polarization')
@@ -562,6 +568,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('fret_colour')
         if not self.partial_beats:
             spec.pop('partial_beats')
+        if not self.pick_decay:
+            spec.pop('pick_decay')
         if not self.trill_response:
             spec.pop('trill_response')
         if not self.bridge_attack:
@@ -1014,6 +1022,11 @@ class SingleCoilGuitar(Instrument):
         if self.voicing == 'flatwound':
             y = flatwound_load(y, i, ctx.sr)
         sound = self.level*vel_gain(v.vel)*y*_gate(gate, n, ctx.sr, self.release)
+        if self.pick_decay and not legato and incoming is None:
+            # Keep the pick transient intact. Let the fast component die
+            # on each string's own clock before mixing into the shared amp.
+            loss = -np.expm1(-np.maximum(t-.022, 0.)/.14)
+            sound *= np.exp((-8.*np.log(10.)/20.)*self.pick_decay*loss)
         if incoming is not None:
             target = .94 if v.pitch > incoming.previous_pitch else .70
             if self.pull_off_level and v.pitch < incoming.previous_pitch:

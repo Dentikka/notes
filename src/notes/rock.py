@@ -235,7 +235,7 @@ class _RockTrack(Track):
 
 
 def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., finger=0., dynamics=0., tight=False,
-                fret_levels=None, rhythm_body=0., drive_trim_db=0., trill_response=0.):
+                fret_levels=None, rhythm_body=0., drive_trim_db=0., trill_response=0., pick_decay=0.):
     """Make a lead, harmony, left or right guitar track for Song.
 
     The rock style lets long notes decay. The ballad style sustains them.
@@ -256,6 +256,7 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
     amp per take before panning, keeping drive independent of stereo position.
     rhythm_body (0..1) fills the midrange and rolls off the pickup top
     before the rhythm drive. It can be used with or without tight.
+    pick_decay (0..1) lets ringing rhythm chords fall away faster after each stroke.
     drive_trim_db (-24..0) backs off the input of the distortion stage.
     Use output_db independently to level the resulting track in the mix.
     """
@@ -270,6 +271,8 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
         raise ValueError("drive_trim_db must be in [-24,0]")
     if lead and rhythm_body:
         raise ValueError("rhythm_body requires a rhythm role")
+    if lead and pick_decay:
+        raise ValueError("pick_decay requires a rhythm role")
     if fret_levels is not None and (not lead or not isinstance(fret_levels, FretDynamics)):
         raise ValueError('fret_levels requires FretDynamics and a melodic role')
     if type(tight) is not bool or (tight and lead):
@@ -282,6 +285,7 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
     gain, default_pan = _ROLES[role]
     guitar = SingleCoilGuitar.dual_pick(
         rhythm_body=rhythm_body,
+        pick_decay=pick_decay,
         trill_response=trill_response,
         match_fret_level=fret_levels is not None,
         amplified=False, linked_stops=True, fret_response=1., pick_softness=1.,

@@ -54,6 +54,28 @@ def test_drive_trim_does_not_change_fader(role, tight):
             rock_guitar("g", role, tight=tight, drive_trim_db=bad)
 
 
+def test_pick_decay_preserves_attack_and_muted_notes():
+    from notes.engine import RenderContext, Voice, build_instrument
+
+    base = rock_guitar("L", "left").instrument
+    tuned = rock_guitar("L", "left", pick_decay=1.).instrument
+    assert "pick_decay" not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    for bad in (True, 1.1, -.1, np.nan):
+        with pytest.raises((ValueError, TypeError)):
+            rock_guitar("R", "right", pick_decay=bad)
+    with pytest.raises(ValueError, match="pick_decay"):
+        rock_guitar("solo", pick_decay=.5)
+    for params in ({}, {"palm_mute": True}, {"legato": True}):
+        voice = Voice(110., 45, .6, .75, dict(string=5, **params))
+        x, y = [m.voice(voice, RenderContext(24000, 90), np.random.default_rng(42)) for m in (base, tuned)]
+        if params:
+            np.testing.assert_array_equal(x, y)
+        else:
+            np.testing.assert_array_equal(x[:480], y[:480])
+            assert .39 < np.std(y[12000:14000])/np.std(x[12000:14000]) < .43
+
+
 @pytest.mark.parametrize("tight", [False, True])
 def test_rhythm_body_precedes_drive(tight):
     base = rock_guitar("L", "left", tight=tight)
