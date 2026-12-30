@@ -29,7 +29,7 @@ def test_floor_impact_delays_the_loud_peak_and_preserves_ring_shape():
         hits = [stroke("tom_floor", kit=kit, vel=vel, seed=i, floor_impact=1.) for i in range(6)]
         peaks.append(np.median([np.argmax(np.abs(y[:2400])) for y in hits]))
         original = stroke("tom_floor", kit=kit, vel=vel, seed=0)
-        assert np.corrcoef(hits[0][6000:], original[6000:])[0, 1] > .99999
+        np.testing.assert_allclose(hits[0][2400:], original[2400:], rtol=1e-10, atol=1e-12)
     assert peaks[1] > peaks[0] + 24
 
 
