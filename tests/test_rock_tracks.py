@@ -9,6 +9,18 @@ def song(track):
                 loudness=None, seed=852)
 
 
+@pytest.mark.parametrize("role,tight", [("lead", False), ("left", True), ("right", False)])
+def test_drive_trim_does_not_change_fader(role, tight):
+    a = rock_guitar("g", role, tight=tight)
+    b = rock_guitar("g", role, tight=tight, drive_trim_db=-14.)
+    before, after = [g.instrument.drive_stage if tight else g.fx[0] for g in (a, b)]
+    assert after.input_db == pytest.approx(before.input_db-14.)
+    assert after.trim_db == before.trim_db and a.gain == b.gain
+    for bad in (False, -25., 1., np.nan):
+        with pytest.raises(ValueError, match="drive_trim_db"):
+            rock_guitar("g", role, tight=tight, drive_trim_db=bad)
+
+
 @pytest.mark.parametrize("tight", [False, True])
 def test_rhythm_body_precedes_drive(tight):
     base = rock_guitar("L", "left", tight=tight)
