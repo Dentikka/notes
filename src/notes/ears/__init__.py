@@ -71,6 +71,7 @@ from notes.ears.vibrato import (
     fit_bow_response,
     fit_bow_variation,
     fit_bowed_note,
+    fit_finger_hand,
     fit_finger_pulses,
     fit_finger_style,
 )
@@ -87,6 +88,7 @@ __all__ = [
     "fit_bow_response",
     "fit_bow_variation",
     "fit_finger_pulses",
+    "fit_finger_hand",
     "fit_finger_style",
     "bow_spread",
     "fit_bowed_note",

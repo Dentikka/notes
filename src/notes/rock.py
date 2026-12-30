@@ -4,7 +4,7 @@ from random import Random
 
 from notes.engine import Cabinet, Delay, Fader, Filter, Room, SingleCoilGuitar, TwoStageDrive
 from notes.engine.dsp import stable_seed
-from notes.engine.finger import FingerStyle
+from notes.engine.finger import FingerHand, FingerStyle
 from notes.engine.instruments.strings import _STANDARD_TUNING
 from notes.lang.guitar import guitar_legato
 from notes.lang.song import Track
@@ -87,7 +87,9 @@ def _lead(events, tempo, ballad, reset, finger):
             touch["expression_points"] = ((0., 1.), (.16, 1.), (.58*duration, .79), (duration, .46))
         if finger and (reset or "vibrato" not in params) and "vibrato_pulses" not in params:
             seed = stable_seed(note.track, str(note.time), note.pitch)
-            if isinstance(finger, FingerStyle):
+            if isinstance(finger, FingerHand):
+                pulses = finger.pulses(min(duration, 20.), wire=params["string"], seed=seed)
+            elif isinstance(finger, FingerStyle):
                 pulses = finger.pulses(min(duration, 20.), seed=seed)
             else:
                 pulses = finger_vibrato(min(duration, 20.), wire=params["string"], seed=seed, strength=finger)
@@ -105,7 +107,7 @@ def _lead(events, tempo, ballad, reset, finger):
 class _RockTrack(Track):
     role: str
     ballad: bool
-    finger: float | FingerStyle
+    finger: float | FingerStyle | FingerHand
 
     def phrase(self, events, tempo, *, reset=False):
         if self.role in ("left", "right"):
@@ -130,7 +132,8 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
     if isinstance(output_db, bool) or not isinstance(output_db, (int, float)) or not -120 <= output_db <= 24:
         raise ValueError("output_db must be in [-120,24]")
     lead = role in ("lead", "harmony")
-    if ((not isinstance(finger, FingerStyle) and (type(finger) not in (float, int) or not 0 <= finger <= 2))
+    if ((not isinstance(finger, (FingerStyle, FingerHand))
+         and (type(finger) not in (float, int) or not 0 <= finger <= 2))
             or (finger and not lead)):
         raise ValueError("finger requires a melodic role and strength in [0,2]")
     ballad, right = style == "ballad", role == "right"
