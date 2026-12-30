@@ -1623,7 +1623,10 @@ class Violin(BowedString):
         """Enable string-aware radiation, friction and pitch microvariation.
 
         Choose violin_string per note, including within a slur. Auto selects
-        the highest available string. bow_capture (0..1) adds a short
+        the highest available string. With violin_string="phrase", plan
+        the whole slur to limit hand shifts and unnecessary crossings.
+        Notes outside a slur retain automatic selection. Explicit string
+        names on individual notes take precedence. bow_capture (0..1) adds a short
         velocity-dependent friction transient once per bow phrase.
         air_mode (frequency, Q per section, soft dB, loud dB) adds a low
         resonance on high stops. Levels refer to bow_noise=.016 at

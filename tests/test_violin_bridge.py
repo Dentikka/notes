@@ -13,7 +13,7 @@ from notes.ears.bow_entry import (
 from notes.engine import build_instrument, render_score
 from notes.engine.base import RenderContext, Voice
 from notes.engine.bow_phrase import bow_phrases
-from notes.engine.violin_bridge import _weights, envelope, phase_motion
+from notes.engine.violin_bridge import _weights, envelope, phase_motion, string_path
 from notes.export.midi import write_midi
 
 
@@ -67,6 +67,37 @@ def test_crossing_pressure_changes_the_balance_only_during_a_string_change():
     power = abs(np.fft.rfft(np.stack([a, b])[:, 11520:12480]*np.hanning(960), 24000))**2
     assert power[1, 440] > power[0, 440]*4
     assert power[1, 880] == pytest.approx(power[0, 880], rel=.05)
+
+
+def test_phrase_fingering_keeps_stops_and_respects_explicit_strings():
+    points = ((.2, 0., .6), (.245, 5., .6), (.52, 5., .6), (.565, 0., .6))
+    v = Voice(493.88, 71, .8, .6, dict(bow_points=points))
+    assert string_path(v, 'auto') == [2, 3, 3, 2]
+    assert string_path(v, 'phrase') == [2, 2, 2, 2]
+    forced = replace(v, params=dict(bow_points=points, _violin_strings=(None, 'E', 'E', None)))
+    assert string_path(forced, 'phrase') == [2, 3, 3, 2]
+    separate = replace(v, params=dict(bow_points=points, _violin_strings=(None, 'auto', 'auto', None)))
+    assert string_path(separate, 'phrase') == [2, 3, 3, 2]
+    with pytest.raises(ValueError, match='calibrated range'):
+        string_path(replace(v, pitch=40), 'phrase')
+
+
+def test_phrase_mode_roundtrip_and_single_stroke():
+    kit = Violin.chamber(violin_string='phrase', crossing_time=.12, open_vibrato=.05, shift_vibrato=.7)
+    assert build_instrument(kit.to_spec()) == kit
+    with pytest.raises(ValueError, match='concert'):
+        Violin(violin_string='phrase')
+    voice = Voice(440., 69, .3, .7, {})
+    a, b = [m.voice(voice, RenderContext(24000, 60), np.random.default_rng(42))
+            for m in (kit, replace(kit, violin_string='auto'))]
+    np.testing.assert_array_equal(a, b)
+
+    def render(model, notes):
+        song = Song(Track('line', model)(cat(notes).slur()), bpm=60, sample_rate=24000, loudness=None)
+        return render_score(Score.from_json(song.compile().to_json())).audio
+
+    notes = [Note(k, .3, .7) for k in (71, 76, 71)]
+    np.testing.assert_array_equal(render(kit, notes), render(kit, [n.param(violin_string='A') for n in notes]))
 
 
 def test_velocity_attack_times_and_continuous_bow():
