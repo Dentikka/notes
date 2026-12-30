@@ -61,6 +61,18 @@ def test_violin_response_blends_db_across_same_pitch_string_change():
     np.testing.assert_allclose(20*np.log10(gains), [[-8., 4.], [-1., 2.], [6., 0.]], atol=1e-10)
 
 
+def test_short_period_with_dominant_fifth_partial_keeps_pitch_validation():
+    from notes.ears.vibrato import steady_levels
+
+    sr = 24000
+    phase = 2*np.pi*1760*np.arange(sr)/sr
+    x = np.sin(phase) + 1.4*np.sin(5*phase)
+    levels = steady_levels(x, sr, 1760., count=6)
+    assert levels[4]-levels[0] == pytest.approx(20*np.log10(1.4), abs=.5)
+    with pytest.raises(ValueError):
+        steady_levels(x, sr, 1550., count=6)
+
+
 def test_fit_violin_strings_discards_old_corrections_and_pools_repeats():
     from notes.ears import fit_violin_strings
 
