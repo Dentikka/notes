@@ -36,6 +36,21 @@ def test_fret_contact_only_shapes_linked_notes(rate):
     np.testing.assert_array_equal(b, stem(score(model, part, rate)))
 
 
+@pytest.mark.parametrize("descending", [True, False])
+def test_neck_contact_preserves_low_modes_and_plain_treble(descending):
+    from notes.engine.dual_pickup import fret_damping
+
+    hz = np.array([82., 164., 410., 1600., 6000.])
+    for wire in range(6):
+        baseline = fret_damping(wire, hz, descending)
+        neck = fret_damping(wire, hz, descending, neck_only=True)
+        np.testing.assert_array_equal(neck[[0, 1, 2, 4]], baseline[[0, 1, 2, 4]])
+        if wire < 2:
+            np.testing.assert_array_equal(neck, baseline)
+        else:
+            assert neck[3] > baseline[3]
+
+
 def test_fret_contact_controls():
     base = SingleCoilGuitar.dual_pick(amplified=False, linked_stops=True)
     for bad in (True, -.1, 1.1, np.nan):

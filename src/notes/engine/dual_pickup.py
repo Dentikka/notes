@@ -209,7 +209,7 @@ def fret_gains(gain, h, ratio, interval, amount, pick=None, *, neck_profile="sta
     return shaped * (np.linalg.norm(gain) / max(np.linalg.norm(shaped), 1.e-12))
 
 
-def fret_damping(wire, hz, descending):
+def fret_damping(wire, hz, descending, *, neck_only=False):
     """Modal level change in dB as the fretting hand takes over excitation."""
     if descending:
         mid = (0., 0., -1., -1.5, -.5, -2.)[wire]
@@ -219,7 +219,16 @@ def fret_damping(wire, hz, descending):
         mid = (0., 0., -1., -2.5, -1., .5)[wire]
         high = (.5, -3., -2.5, .5, -1.5, 3.)[wire]
         edge = (-1., -1., -1., -3., -3., 2.)[wire]
-    return np.interp(hz, (480., 800., 1600., 2700., 5000., 7800.), (0., mid, high, edge, edge, 0.))
+    db = np.interp(hz, (480., 800., 1600., 2700., 5000., 7800.), (0., mid, high, edge, edge, 0.))
+    if neck_only:
+        # HB-neck loses too much of the newly excited upper modes on low
+        # strings. Restore the midrange briefly, without boosting pick noise.
+        body = (0., 0., 2., 0., 2., 3.)[wire]
+        presence = ((0., 0., 2., 4., 8., 10.) if descending else (0., 0., 4., 4., 7., 6.))[wire]
+        air = (0., 0., 2., 0., 3., 2.)[wire]
+        db += np.interp(hz, (480., 800., 1450., 2100., 3100., 5200.),
+                        (0., body, presence, presence, air, 0.))
+    return db
 
 
 def fret_tap(wire, sr, length, descending):
