@@ -1182,6 +1182,15 @@ class BowedString(Instrument):
                                             detail=getattr(self,'bow_detail',0.))
             freq *= np.exp2(np.interp(t, stroke.time, stroke.pitch)/1200.)
         ending = v.params.get('bow_end')
+        violin_lift = 0.
+        if bridge is not None and n and self.bow_release:
+            last_pitch = v.pitch+offsets[-1] if moving else v.pitch
+            violin_lift = self.bow_release*np.clip((last_pitch-69.)/5., 0., 1.)
+        if violin_lift:
+            lift_start = ctx.samples(v.dur)
+            final_touch = touch[-1] if moving else v.vel
+            age = violin_bridge.release_clock(t[lift_start:], lift_start/ctx.sr, release)
+            upper_tail, low_tail = violin_bridge.release_gains(age, final_touch, violin_lift)
         amount = (1. if ending else self.bow_release) if isinstance(self, Cello) else 0.
         lifting = amount and n and ctx.samples(v.dur)
         if lifting:
@@ -1305,6 +1314,8 @@ class BowedString(Instrument):
                 partial *= factor
             if lifting:
                 tail.damp(partial, k*final)
+            if violin_lift and k > 1:
+                partial[lift_start:] *= upper_tail
             y += partial
         if shape:
             y *= np.sqrt(np.divide(original_power, tilted_power, out=np.ones(n), where=tilted_power > 0))
@@ -1321,6 +1332,10 @@ class BowedString(Instrument):
         if bridge is not None:
             if self.entry_profile and v.pitch > 69 and not v.params.get('legato'):
                 entry, low_gain = violin_bridge.entry_gains(self.entry_profile, t, v.dur, attack, v.pitch, v.vel)
+            if violin_lift:
+                if low_gain is None:
+                    low_gain = np.ones(n)
+                low_gain[lift_start:] *= low_tail
             y = violin_bridge.disperse(y,ctx.sr)
             noise = violin_bridge.friction(excitation, t, bridge, ctx.sr, air=self.air_mode,
                                            freq=freq, touch=touch, low_gain=low_gain)/.025
@@ -1385,7 +1400,7 @@ class BowedString(Instrument):
             env = violin_bridge.envelope(t, ctx.samples(v.dur)/ctx.sr, attack, self.release,
                                          v.vel, touch[-1] if moving else v.vel,
                                          soft_entry=0. if v.params.get('legato') else softness,
-                                         pressure_rise=0. if v.params.get('legato') else rise)
+                                         pressure_rise=0. if v.params.get('legato') else rise, lift=violin_lift)
             if entry is not None:
                 env *= entry
         if n:
@@ -1439,6 +1454,7 @@ class Violin(BowedString):
     pressure_rise: float = 0.
     air_mode: tuple = ()
     entry_profile: tuple = ()
+    bow_release: float = 0.
 
     def __post_init__(self):
         super().__post_init__()
@@ -1451,6 +1467,9 @@ class Violin(BowedString):
         object.__setattr__(self, 'entry_profile', violin_bridge.entry_profile(self.entry_profile))
         if self.entry_profile and self.violin_model != 'concert':
             raise ValueError('entry_profile requires the concert model')
+        bow_sensitivity('bow_release', self.bow_release)
+        if self.bow_release and self.violin_model != 'concert':
+            raise ValueError('bow_release requires the concert model')
         tables = string_responses(self.string_responses, violin_bridge.NAMES, violin_bridge._index)
         if tables and self.violin_model != 'concert':
             raise ValueError('string_responses requires the concert model')
@@ -1483,6 +1502,8 @@ class Violin(BowedString):
             spec.pop('air_mode')
         if not self.entry_profile:
             spec.pop('entry_profile')
+        if not self.bow_release:
+            spec.pop('bow_release')
         if not self.string_responses:
             spec.pop('string_responses')
         return spec
@@ -1497,6 +1518,8 @@ class Violin(BowedString):
         air_mode (frequency, Q per section, soft dB, loud dB) adds a low
         resonance on high stops. Levels refer to bow_noise=.016 at
         velocities .35 and .9, respectively. Empty keeps the broad band.
+        bow_release (0..1) lets the fundamental outlast the overtones
+        at the end of a high stroke, using the final written velocity.
         soft_entry (0..1) eases in the whole stroke by up to 5 dB below
         mf (velocity .65). A note can override it with .param(soft_entry=...).
         pressure_rise (0..1, also per note) blends from the existing entry
