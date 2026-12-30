@@ -77,11 +77,11 @@ def studio_ensemble(*, piano=None, violin=(), cello=(), electric=(), acoustic=()
     if chamber:
         settings["dynamics"] = .65
         lead = replace(lead, fret_contact=1., b_string_loss=1., sustain=1.2)
-        steel = replace(steel, upper_beating=1., upper_touch=.5, peak_softening=1.)
+        steel = replace(steel, upper_beating=1., upper_touch=.75)
         high = Violin.chamber(bow_response=violin, quiet_finger=.85, bow_release=1.,
                               shift_vibrato=.8, finger_drift=string_motion)
         low = Cello.sostenuto(string_responses=cello, open_tuning=cello_tuning,
-                              finger_drift=string_motion, bow_release=1.)
+                              finger_drift=string_motion, bow_release=1., bow_build=0., bow_fluctuation=.8)
     if drive is not None:
         settings.update(drive)
     amp = (TwoStageDrive.rodent(**settings),

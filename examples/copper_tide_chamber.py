@@ -1,5 +1,6 @@
 """Copper Tide. A sixteen-bar chamber rock study in E minor."""
 import os
+from dataclasses import replace
 from fractions import Fraction as Q
 
 from notes import Note, Song, cat, hit, place
@@ -40,6 +41,7 @@ THEME = (
 
 def build(profile="chamber_rock"):
     band = studio_ensemble(profile=profile, electric_pickup="couple")
+    band["acoustic"] = replace(band["acoustic"], gain=-2.)
     events = {name: [] for name in band}
     for i, symbol in enumerate(FORM):
         start = 3*i
@@ -73,7 +75,7 @@ def build(profile="chamber_rock"):
                 add("piano", 9, Note(83, .09, .30))
                 add("piano", 10, Note(79, .085, .27))
             if i == 15:
-                add("piano", 6, Note(76, 1.65, .34))
+                add("piano", 6, Note(76, 1.5, .34))
         if 3 <= i < 14:
             wires = [(6-j, p+int(f)) for j, (p, f) in enumerate(zip((40, 45, 50, 55, 59, 64), frets, strict=True))
                      if f != "x"]

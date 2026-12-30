@@ -37,7 +37,7 @@ def test_chamber_rock_overrides(pickup):
     assert tracks["piano"].instrument.frame_softness == 1.
     assert tracks["violin"].instrument.quiet_finger == .85
     assert tracks["cello"].instrument.finger_smoothing == 1.
-    assert tracks["acoustic"].instrument.upper_touch == .5
+    assert tracks["acoustic"].instrument.upper_touch == .75
     assert tracks["electric"].instrument.fret_contact == 1.
     custom = studio_ensemble(profile="chamber_rock", drive={"dynamics": .2},
                              piano=Piano.grand(damper_model="graded").to_spec(),
