@@ -34,6 +34,28 @@ def test_render_captures_script_and_revision_before_audio(tmp_path, monkeypatch)
     assert cli.Score.from_json((out / "song.ir.json").read_text()).events[0].pitch == 60
 
 
+def test_stereo_stems_sum_back_to_the_mix(tmp_path):
+    import numpy as np
+    from notes.engine.audio import read_wav
+
+    script = tmp_path / "duet.py"
+    script.write_text("from notes import Song, Track, Note, Piano\n"
+                      "song=Song(Track('L/keys', Piano(), pan=-.6)(Note(60, .4)) | "
+                      "Track('L:keys', Piano(), pan=.5)(Note(67, .5)), bpm=100)\n")
+    assert cli.main(["render", str(script), "--stems", "--workers", "1", "--no-roll", "--bits", "24"]) == 0
+    mix, sr = read_wav(tmp_path / "duet.wav")
+    info = json.loads((tmp_path / "duet.meta.json").read_text())["stems"]
+    assert set(info["files"]) == {"L/keys", "L:keys"}
+    assert len(set(info["files"].values())) == 2
+    total = np.zeros_like(mix)
+    for path in info["files"].values():
+        assert (tmp_path / path).parent == tmp_path / "duet.stems"
+        audio, rate = read_wav(tmp_path / path)
+        assert rate == sr
+        total += audio
+    np.testing.assert_allclose(total/info["scale"], mix, atol=1.e-6)
+
+
 def test_source_changed_during_load_is_rejected(tmp_path, monkeypatch):
     script = tmp_path / "song.py"
     script.write_bytes(SOURCE)

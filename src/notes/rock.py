@@ -236,7 +236,7 @@ class _RockTrack(Track):
 
 def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., finger=0., dynamics=0., tight=False,
                 fret_levels=None, rhythm_body=0., drive_trim_db=0., trill_response=0., pick_decay=0.,
-                pick_rounding=0.):
+                pick_rounding=0., partial_beats=0., tail_dynamics=0.):
     """Make a lead, harmony, left or right guitar track for Song.
 
     The rock style lets long notes decay. The ballad style sustains them.
@@ -259,6 +259,8 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
     before the rhythm drive. It can be used with or without tight.
     pick_decay (0..1) lets ringing rhythm chords fall away faster after each stroke.
     pick_rounding (0..1) reduces the initial upper partials of each picked string.
+    partial_beats (0..1) varies H3/H4 polarization beating by string and fret.
+    tail_dynamics (0..1) restores local decay at the output of the pedal.
     drive_trim_db (-24..0) backs off the input of the distortion stage.
     Use output_db independently to level the resulting track in the mix.
     """
@@ -291,6 +293,7 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
         rhythm_body=rhythm_body,
         pick_decay=pick_decay,
         pick_rounding=pick_rounding,
+        partial_beats=partial_beats,
         trill_response=trill_response,
         match_fret_level=fret_levels is not None,
         amplified=False, linked_stops=True, fret_response=1., pick_softness=1.,
@@ -300,13 +303,15 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
         pick_noise=.21 if lead else .24)
     if lead:
         trim = -24.9 if role == "harmony" else -24.25 if ballad else -23.75
-        fx = (TwoStageDrive.rodent(input_db=-25.5 if ballad else -28.5, trim_db=trim, dynamics=dynamics),
+        fx = (TwoStageDrive.rodent(input_db=-25.5 if ballad else -28.5, trim_db=trim, dynamics=dynamics,
+                                   tail_dynamics=tail_dynamics),
               Cabinet(model="stack_mic", tone=.16, room=0.),
               Filter(cutoff=3850.), Filter(kind="peak", cutoff=2300., gain_db=-6., q=.92),
               Filter(kind="highpass", cutoff=124.),
               Delay(time=.75, feedback=.20, mix=.135, tone=2350.), Room(decay=1.45, mix=.122))
     else:
-        fx = (TwoStageDrive.rodent(input_db=-19.5 if right else -18.5, trim_db=-23.75, dynamics=dynamics),
+        fx = (TwoStageDrive.rodent(input_db=-19.5 if right else -18.5, trim_db=-23.75, dynamics=dynamics,
+                                   tail_dynamics=tail_dynamics),
               Cabinet(model="stack_mic", tone=.34 if right else .31, room=0.),
               Filter(kind="highpass", cutoff=118.), Filter(cutoff=3390.),
               Filter(kind="peak", cutoff=225., gain_db=-5., q=.74),
@@ -330,14 +335,20 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
                       role=role, ballad=ballad, finger=finger, fret_levels=fret_levels)
 
 
-def revoice_rock_guitars(score, roles, *, style="rock", reset_touch=False, finger=0.):
+def revoice_rock_guitars(score, roles, *, style="rock", reset_touch=False, finger=0., track_options=None):
     """Replace named guitar strips and plan their notes, preserving the original pans.
 
     Use reset_touch=True to replace older vibrato and expression settings.
     New chains replace the selected tracks' inserts, including ambience.
+    track_options maps selected names to rock_guitar keyword arguments.
+    Track settings override the global style and finger defaults. Names,
+    roles and pan remain controlled by the score and roles mapping.
     """
     tracks = []
     events = score.events
+    options = {} if track_options is None else track_options
+    if not isinstance(options, dict) or options.keys() - roles.keys():
+        raise ValueError("track_options must be keyed by selected guitar names")
     for name in roles:
         score.track(name)
     for track in score.tracks:
@@ -347,8 +358,11 @@ def revoice_rock_guitars(score, roles, *, style="rock", reset_touch=False, finge
         if track.instrument["type"] not in ("electric_guitar", "single_coil_guitar"):
             raise ValueError("expected an electric guitar track")
         role = roles[track.name]
-        strip = rock_guitar(track.name, role, style=style, pan=track.pan,
-                            finger=finger if role in ("lead", "harmony") else 0.)
+        local = options.get(track.name, {})
+        if not isinstance(local, dict) or local.keys() & {"name", "role", "pan"}:
+            raise ValueError("track_options cannot change name, role or pan")
+        settings = dict(style=style, finger=finger if role in ("lead", "harmony") else 0.)
+        strip = rock_guitar(track.name, role, pan=track.pan, **(settings | local))
         tracks.append(strip.spec())
         events = strip.phrase_events(events, score.tempo_map(), reset=reset_touch)
     return replace(score, tracks=tuple(tracks), events=events)
