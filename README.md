@@ -374,6 +374,13 @@ duet, four dry violin takes and a study of unisons on different strings.
 The [bow texture and reversal controls](docs/bow-texture.md) add irregular
 motion to both instruments. [Tide Lines](examples/tide_lines.py) pairs
 `Cello.chamber()` and `Violin.concert(bow_texture=1.)`.
+Use `notes.ears.fit_bow_voice(source, probes)` with a concert violin or
+an arco cello and sustained `TimbreProbe` notes from one player and mic.
+Include the attack and at least four distinct pitches. Select the string
+on each note when known. The returned `.instrument` holds the selected
+body and attack settings. Repeated notes share one pitch vote and a
+single influential pitch cannot force a change. Check the result on
+different pitches before using it for an entire part.
 To vary overtone motion with the strength of the stroke, fit one
 `notes.ears.fit_bow_variation` table per velocity. For example,
 `Cello.arco(bow_variation_layers=((.65, medium), (.9, strong)))` blends
