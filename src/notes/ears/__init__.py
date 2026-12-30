@@ -56,7 +56,7 @@ from notes.ears.texture import (
     fit_roughness,
     interharmonic_energy,
 )
-from notes.ears.timbre import TimbreError, TimbreProbe, TimbreRanking, rank_instruments
+from notes.ears.timbre import TimbreError, TimbreProbe, TimbreRanking, rank_instruments, timbre_onset
 from notes.ears.timbre_diagnostics import (
     TimbreChange,
     TimbreDiagnosis,
@@ -114,6 +114,7 @@ __all__ = [
     "paired_timbre_test",
     "diagnose_timbre",
     "timbre_signature",
+    "timbre_onset",
     "CelloBodyMatch",
     "CelloReference",
     "compare_cello_bodies",

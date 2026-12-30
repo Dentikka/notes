@@ -1,6 +1,24 @@
 import numpy as np
 import pytest
-from notes.ears import diagnose_timbre, paired_timbre_change, paired_timbre_test, timbre_signature
+from notes.ears import diagnose_timbre, paired_timbre_change, paired_timbre_test, timbre_onset, timbre_signature
+
+
+def test_clean_onset_ignores_amplified_noise_without_realigning_wet_channel():
+    sr = 24000
+    t = np.arange(sr//2)/sr
+    tone = np.sin(2*np.pi*440*t)
+    dry = np.r_[np.zeros(2400), tone]
+    wet = np.r_[np.full(2400, .4), tone]
+    start = timbre_onset(np.stack((dry, -dry)), sr, fraction=.12)
+    assert start == 2400 and timbre_onset(wet, sr) == 0
+    expected = timbre_signature(tone, sr)
+    assert timbre_signature(wet, sr) != expected
+    assert timbre_signature(wet, sr, onset_sample=start) == expected
+    delayed = np.r_[np.zeros(480), tone]
+    assert timbre_signature(delayed, sr, onset_sample=0) != timbre_signature(delayed, sr)
+    for bad in (True, -1, 1.2, 2401, len(wet)):
+        with pytest.raises(ValueError):
+            timbre_signature(wet, sr, onset_sample=bad)
 
 
 def test_grouped_change_resamples_whole_pitches_and_pairs():
