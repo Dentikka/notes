@@ -19,7 +19,7 @@ from notes.engine.cymbals import RING_SECONDS, bronze, choke
 from notes.engine.cymbals import controls as cymbal_controls
 from notes.engine.drum_physics import _membrane_upper_modes, impact, membrane, metal, resonate, wash
 from notes.engine.dsp import fade, filt, stable_seed, vel_gain
-from notes.engine.hi_hat import opening, plate_hat, unit
+from notes.engine.hi_hat import opening, plate_hat, stick_gain, unit
 from notes.engine.instruments.drums import _clap, _cowbell
 from notes.engine.registry import register_instrument
 from notes.engine.shell_mics import LENGTH as MIC_TAIL
@@ -251,6 +251,8 @@ class RockKit(Instrument):
     the spectral balance of the cymbal pair. All controls are procedural.
     hat_contact (0..1) adds a short low response and softens high modes
     on closed and part-open stick hits. It leaves pedal hits alone.
+    hat_touch (0..1, also per hit) changes the velocity curve with plate
+    opening. Softer open strokes retain more level at equal velocity.
     With cymbal_model="bronze" the ride and crash use fixed resonance families.
     Ride notes accept ride_position from 0 (bell) to 1 (bow) in this mode.
     cymbal_focus (0..1) emphasizes the upper bands on the kit or a single
@@ -334,6 +336,7 @@ class RockKit(Instrument):
     # Delay the high wire response relative to the stick on studio hits.
     wire_bloom: float = 0.
     hat_contact: float = 0.
+    hat_touch: float = 0.
     floor_ring: float = 0.
     floor_impact: float = 0.
 
@@ -388,6 +391,9 @@ class RockKit(Instrument):
         object.__setattr__(self, 'hat_contact', unit(self.hat_contact, 'hat_contact'))
         if self.hat_contact and self.hat_model == 'legacy':
             raise ValueError('hat_contact requires plates or long_ring')
+        object.__setattr__(self, 'hat_touch', unit(self.hat_touch, 'hat_touch'))
+        if self.hat_touch and self.hat_model == 'legacy':
+            raise ValueError('hat_touch requires plates or long_ring')
         if self.hat_diffusion and self.hat_model != 'long_ring':
             raise ValueError('hat_diffusion requires long_ring')
         if self.hat_color and self.hat_model == 'legacy':
@@ -424,7 +430,7 @@ class RockKit(Instrument):
             spec.pop('shell_model')
         for key in ('shell_overheads', 'shell_ambience', 'kick_rebound', 'floor_contact', 'floor_ring', 'floor_impact',
                     'floor_strike', 'floor_rebound', 'snare_settle', 'stick_pulse', 'rim_response', 'snare_low_mode',
-                    'wire_bloom', 'hat_contact'):
+                    'wire_bloom', 'hat_contact', 'hat_touch'):
             if not getattr(self, key):
                 spec.pop(key)
         return spec
@@ -512,6 +518,8 @@ class RockKit(Instrument):
 
     def voice(self, v: Voice, ctx: RenderContext, rng: np.random.Generator) -> np.ndarray:
         name = v.params.get("sound") or GM_DRUM_NAMES.get(int(round(v.pitch)))
+        if 'hat_touch' in v.params and (name not in ('hat', 'open_hat') or self.hat_model == 'legacy'):
+            raise ValueError('hat_touch requires a stick hit on plates or long_ring')
         snare = v.params.get('snare_model', self.snare_model)
         if 'snare_model' in v.params and (name != 'snare' or snare not in ('legacy', 'studio', 'club')):
             raise ValueError('snare_model requires a snare and legacy, studio or club')
@@ -575,6 +583,9 @@ class RockKit(Instrument):
                           kit.decay, gap, kit.hat_color, pedal=name == 'pedal_hat',
                           loose=kit.hat_model == 'long_ring', diffusion=kit.hat_diffusion, contact=kit.hat_contact)
             peak = .22 if name == 'pedal_hat' else .28+.02*gap
+            if name != 'pedal_hat':
+                touch = unit(v.params.get('hat_touch', kit.hat_touch), 'hat_touch')
+                peak *= stick_gain(v.vel, gap, touch)
         elif name in CYMBALS and (kit.cymbal_model == 'bronze' or name in ('ride_bell', 'china')):
             y = bronze(ctx.sr, rng, name, float(np.clip(v.vel, 0., 1.)), 2.**(kit.tune/12.),
                        kit.decay, v.params.get('ride_position'), focus=v.params.get('cymbal_focus', kit.cymbal_focus))

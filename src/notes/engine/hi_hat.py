@@ -17,6 +17,21 @@ def unit(value, name):
     return float(value)
 
 
+def stick_gain(velocity, gap, amount):
+    """Relative gain on top of vel_gain, from MuldjordKit stick dynamics.
+
+    Interpolating dB on log velocity keeps the combined response monotone.
+    Below the softest layer hold the correction, so silence stays silent.
+    """
+    if not amount or velocity <= 0. or velocity >= 1.:
+        return 1.
+    knots = np.log((.03, .10, .21, .35, .50, .70, .90, 1.))
+    v = np.log(velocity)
+    closed = np.interp(v, knots, (17., 9.5, 5., 1.6, .3, .2, .15, 0.))
+    opened = np.interp(v, knots, (23., 17., 13., 9.5, 6., 2.7, .55, 0.))
+    return 10.**(amount*(closed+gap*(opened-closed))/20.)
+
+
 def opening(pitch, params):
     """Effective gap at a hit. Unrelated sounds do not move the pedal."""
     name = params.get('sound') or GM_DRUM_NAMES.get(int(round(pitch)))
