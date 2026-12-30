@@ -168,6 +168,27 @@ def test_linked_chain_bounds_transfer_loss_but_keeps_touch_and_pick_resets():
         levels.apply(s.events[1:])
 
 
+def test_independent_rock_settings_survive_revoicing_and_serialization():
+    lead = Track("solo", ElectricGuitar(), pan=.1)
+    rhythm = Track("west", ElectricGuitar(), pan=-.7)
+    s = Song(lead(Note(71, 2)) | rhythm(Note(45, 2)), bpm=120).compile()
+    roles = {"solo": "lead", "west": "left"}
+    opts = {"solo": dict(partial_beats=1., tail_dynamics=.65),
+            "west": dict(tight=True, pick_rounding=.6, tail_dynamics=.2, drive_trim_db=-10.)}
+    out = revoice_rock_guitars(s, roles, track_options=opts)
+    assert revoice_rock_guitars(s, roles) == revoice_rock_guitars(s, roles, track_options={})
+    for name, role in roles.items():
+        assert out.track(name) == rock_guitar(name, role, pan=s.track(name).pan, **opts[name]).spec()
+    assert out.track("west").instrument["drive_stage"]["tail_dynamics"] == .2
+    assert out.track("solo").fx[0]["tail_dynamics"] == .65
+    assert out.track("solo").instrument["partial_beats"] == 1.
+    assert "partial_beats" not in out.track("west").instrument
+    assert Score.from_json(out.to_json()).to_json() == out.to_json()
+    for bad in [{"ghost": {}}, {"west": {"pan": .8}}, {"solo": {"role": "right"}}, {"solo": None}]:
+        with pytest.raises(ValueError, match="track_options"):
+            revoice_rock_guitars(s, roles, track_options=bad)
+
+
 def test_upgrading_leaves_non_guitar_parts_alone():
     piano = Track("keys", instrument=Piano())
     guitar = Track("solo", ElectricGuitar(), pan=-.25)
