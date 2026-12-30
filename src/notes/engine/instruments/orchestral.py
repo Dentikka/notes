@@ -934,6 +934,8 @@ class BowedString(Instrument):
     bow_fluctuation: float = field(default=0., kw_only=True)
     # Relative dB by harmonic, applied alongside the pitch-dependent response.
     bow_balance: tuple[float, ...] = field(default=(), kw_only=True)
+    # (Hz, dB) on a log-frequency axis, including vibrato and slides.
+    body_curve: tuple[tuple[float, float], ...] = field(default=(), kw_only=True)
     bow_variation: tuple[tuple[float, ...], ...] = field(default=(), kw_only=True)
     bow_variation_layers: tuple = field(default=(), kw_only=True)
     finger_drift: float = field(default=0., kw_only=True)
@@ -961,6 +963,20 @@ class BowedString(Instrument):
         ):
             raise ValueError("bow_balance needs up to 27 harmonic gains in [-12,12] dB")
         object.__setattr__(self, 'bow_balance', tuple(map(float, balance)) if any(balance) else ())
+        if not isinstance(self.body_curve, (tuple, list)) or len(self.body_curve) > 96:
+            raise ValueError("body_curve needs up to 96 frequency and gain pairs")
+        curve = []
+        for pair in self.body_curve:
+            if (not isinstance(pair, (tuple, list)) or len(pair) != 2 or any(
+                isinstance(x, (bool, np.bool_)) or not isinstance(x, (int, float, np.integer, np.floating))
+                for x in pair
+            ) or not 1. <= pair[0] <= 96000. or not -12. <= pair[1] <= 12.
+                    or (curve and pair[0] <= curve[-1][0])):
+                raise ValueError("body_curve needs increasing frequencies in Hz and gains in [-12,12] dB")
+            curve.append(tuple(map(float, pair)))
+        if curve and (curve[0][1] or curve[-1][1]):
+            raise ValueError("body_curve needs zero gain at both boundaries")
+        object.__setattr__(self, 'body_curve', tuple(curve) if any(db for _, db in curve) else ())
         for key in ('finger_drift', 'quiet_finger', 'finger_smoothing', 'bow_swell'):
             object.__setattr__(self, key, bow_sensitivity(key, getattr(self, key)))
         object.__setattr__(self, 'shift_vibrato', bow_sensitivity('shift_vibrato', self.shift_vibrato))
@@ -1004,6 +1020,8 @@ class BowedString(Instrument):
             spec.pop('bow_fluctuation')
         if not self.bow_balance:
             spec.pop('bow_balance')
+        if not self.body_curve:
+            spec.pop('body_curve')
         if not self.bow_variation:
             spec.pop('bow_variation')
         if not self.bow_variation_layers:
@@ -1084,7 +1102,7 @@ class BowedString(Instrument):
         if tilt_curve is not None:
             tilt_curve = tilt_curve + db*tilt if use_tilt else tilt_curve
             use_tilt = True
-        shape = use_tilt or string_gain is not None or bool(self.bow_balance)
+        shape = use_tilt or string_gain is not None or bool(self.bow_balance or self.body_curve)
         if shape:
             original_power = np.zeros(n)
             tilted_power = np.zeros(n)
@@ -1253,6 +1271,11 @@ class BowedString(Instrument):
         else:
             bound = max(v.freq, float(np.max(freq, initial=v.freq)))
         count = bridge.gain.shape[1] if bridge is not None else min(80, int(ctx.sr * 0.47 / bound))
+        if self.body_curve and n:
+            body_hz, body_db = np.asarray(self.body_curve).T
+            body_axis = np.log2(body_hz)
+            body_grid = np.unique(np.r_[np.arange(0, n, max(1, ctx.samples(.001))), n-1])
+            log_pitch = np.log2(freq[body_grid])
         amount = bow_sensitivity('bow_fluctuation', v.params.get('bow_fluctuation', self.bow_fluctuation))
         if amount and n:
             clock, levels = bow_fluctuations(t, min(count, 24), amount, rng)
@@ -1330,6 +1353,10 @@ class BowedString(Instrument):
                     factor = factor * string_gain(k)
                 if k <= len(self.bow_balance):
                     factor = factor * 10.**(self.bow_balance[k-1]/20.)
+                if self.body_curve and n:
+                    correction = np.interp(log_pitch + np.log2(k), body_axis, body_db)
+                    if correction.any():
+                        factor = factor * np.interp(t, t[body_grid], 10.**(correction/20.))
                 original_power += np.square(amp)
                 tilted_power += np.square(amp*factor)
                 partial *= factor

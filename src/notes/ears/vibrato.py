@@ -361,6 +361,47 @@ def bow_spread(audio, sr, pitch, *, count=3):
     return db.std(axis=1)
 
 
+def fit_bow_body(keys, recorded, rendered):
+    """Estimate a body_curve from paired harmonic levels in dB, fundamental first.
+
+    Render the calibration notes without a body_curve. A separate unknown
+    loudness per note absorbs the difference in recording gain. The residual
+    response is shared across partial orders and pitches at 1/4 octave spacing.
+    """
+    keys = np.asarray(keys)
+    ref, dry = (np.asarray(x, dtype=float) for x in (recorded, rendered))
+    if (keys.ndim != 1 or keys.dtype.kind not in 'iu' or np.any((keys < 0) | (keys > 127))
+            or ref.ndim != 2 or dry.shape != ref.shape or len(ref) != len(keys)
+            or not 4 <= ref.shape[1] <= 27 or not np.isfinite(ref).all() or not np.isfinite(dry).all()
+            or len(np.unique(keys)) < 3):
+        raise ValueError("expected paired levels of 4..27 harmonics across at least three MIDI pitches")
+    semitones = keys.astype(float)[:, None] - 69. + 12.*np.log2(np.arange(1, ref.shape[1]+1))
+    grid = np.arange(-72., 94., 3.)
+    basis = np.maximum(0., 1.-np.abs(semitones[..., None]-grid)/3.)
+    scale = np.log(10.)/10.
+
+    def relative(levels):
+        return levels - np.logaddexp.reduce(levels*scale, axis=1, keepdims=True)/scale
+
+    ref, dry = relative(ref), relative(dry)
+    confidence = np.interp(np.minimum(ref, dry), (-48., -32.), (0., 1.))
+    delta = ref - dry
+    gains = np.zeros(len(grid))
+    for _ in range(8):
+        # Robust least squares. Centering per note eliminates its gain term.
+        residual = delta - basis @ gains
+        residual -= np.median(residual, axis=1, keepdims=True)
+        weights = confidence / np.maximum(1., np.abs(residual)/4.)
+        norm = weights / np.maximum(weights.sum(axis=1, keepdims=True), 1.e-10)
+        centered = basis - (norm[..., None]*basis).sum(axis=1, keepdims=True)
+        design = centered.reshape(-1, len(grid))
+        target = delta - (norm*delta).sum(axis=1, keepdims=True)
+        weighted = design.T * weights.ravel()
+        gains = np.linalg.solve(weighted @ design + 3.*np.eye(len(grid)), weighted @ target.ravel())
+    gains[[0, -1]] = 0.
+    return tuple((float(hz), float(db)) for hz, db in zip(440.*np.exp2(grid/12.), gains.clip(-10., 10.), strict=True))
+
+
 def fit_bow_balance(keys, recorded, rendered):
     """Pool paired harmonic levels (dB, fundamental first) into a bow_balance.
 

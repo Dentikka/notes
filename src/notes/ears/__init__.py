@@ -74,6 +74,7 @@ from notes.ears.tuning import KnownNoteTuning, fit_open_tuning, known_note_tunin
 from notes.ears.vibrato import (
     bow_spread,
     fit_bow_balance,
+    fit_bow_body,
     fit_bow_response,
     fit_bow_variation,
     fit_bowed_note,
@@ -96,6 +97,7 @@ __all__ = [
     "fit_violin_strings",
     "fit_bow_variation",
     "fit_bow_balance",
+    "fit_bow_body",
     "fit_finger_pulses",
     "fit_finger_hand",
     "fit_finger_style",
