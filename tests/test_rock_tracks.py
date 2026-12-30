@@ -9,6 +9,39 @@ def song(track):
                 loudness=None, seed=852)
 
 
+@pytest.mark.parametrize("measured", [False, True])
+def test_trill_response_survives_phrase_planning(measured):
+    from notes.rock import FretDynamics
+
+    levels = FretDynamics((0.,)*8, (-3.,)*6+(0., 0.)) if measured else None
+    track = rock_guitar("lead", trill_response=1., fret_levels=levels)
+    notes = [Note(69+2*(i%2), .1, .7) for i in range(12)]
+    notes[2] = notes[2].param(string=2)
+    notes[3] = notes[3].param(fret_level_db=-2.)
+    s = Song(track(cat(notes)), bpm=60, sample_rate=24000, seed=91).compile()
+    assert [n.param("legato") for n in s.events] == [False]+[True]*11
+    assert {n.param("string") for n in s.events} == {2}
+    assert [n.param("fret_level_db") for n in s.events] == [None]*3+[-2.]+[None]*8
+    np.testing.assert_array_equal(render_score(s).audio, render_score(Score.from_json(s.to_json())).audio)
+    notes[6] = notes[6].param(pick_again=True)
+    notes[8] = notes[8].param(hold=False)
+    s = Song(track(cat(notes)), bpm=60).compile()
+    assert not s.events[6].param("legato") and not s.events[9].param("legato")
+
+
+def test_trill_planner_leaves_other_phrases_alone():
+    with pytest.raises(ValueError, match="trill_response"):
+        rock_guitar("g", "left", trill_response=1.)
+    for pitch, interval, step, wire in [(69, 3, .1, 1), (69, 2, .4, 1), (55, 1, .1, 4)]:
+        line = cat(*(Note(pitch+interval*(i%2), step, .8).param(string=wire) for i in range(9)))
+        a, b = [Song(rock_guitar("g", trill_response=x)(line), bpm=60).compile() for x in (0., 1.)]
+        assert a.events == b.events
+    line = cat(*(Note(69+i%2, .1, .8).param(string=1 if i < 5 else 2) for i in range(10)))
+    s = Song(rock_guitar("g", trill_response=1.)(line), bpm=60).compile()
+    assert [n.param("string") for n in s.events] == [1]*5+[2]*5
+    assert not s.events[5].param("legato")
+
+
 @pytest.mark.parametrize("role,tight", [("lead", False), ("left", True), ("right", False)])
 def test_drive_trim_does_not_change_fader(role, tight):
     a = rock_guitar("g", role, tight=tight)
