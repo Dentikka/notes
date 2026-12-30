@@ -194,6 +194,7 @@ class SingleCoilGuitar(Instrument):
     plain_response: float = 0.
     fret_colour: float = 0.
     trill_response: float = 0.
+    partial_beats: float = 0.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -253,6 +254,8 @@ class SingleCoilGuitar(Instrument):
         upper modes at a linked stop, independently of the pick attack.
         pull_off_level (0..1) varies the strength of a linked release
         with its destination fret, string and interval.
+        partial_beats (0..1) increases the motion of H3/H4 on plain strings
+        with both pickups, preserving fundamental and second-mode beating.
         trill_response (0..1) lets one- or two-fret trills on strings 1–3
         lose energy beyond the normal legato floor from the fourth note.
         Explicit fret_level_db overrides it. A new pick resets the count.
@@ -351,6 +354,10 @@ class SingleCoilGuitar(Instrument):
         _control('plain_response', self.plain_response, 0., 1.)
         _control('fret_colour', self.fret_colour, 0., 1.)
         _control('trill_response', self.trill_response, 0., 1.)
+        _control('partial_beats', self.partial_beats, 0., 1.)
+        if self.partial_beats and (self.pick_model != 'dual' or self.bridge_only or self.neck_only
+                                   or not self.polarization):
+            raise ValueError('partial_beats requires dual_pick with both pickups and polarization')
         if self.trill_response and not self.linked_stops:
             raise ValueError('trill_response requires linked_stops')
         if self.fret_colour and (self.pick_model != 'dual' or self.bridge_only or self.neck_only
@@ -553,6 +560,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('plain_response')
         if not self.fret_colour:
             spec.pop('fret_colour')
+        if not self.partial_beats:
+            spec.pop('partial_beats')
         if not self.trill_response:
             spec.pop('trill_response')
         if not self.bridge_attack:
@@ -924,15 +933,24 @@ class SingleCoilGuitar(Instrument):
             if self.polarization:
                 detune = 2.**(rng.uniform(-1.6, 1.6)/1200.)
                 cross = rng.uniform(-np.pi, np.pi)
+                strength = self.polarization
+                beating = self.mode_beating
+                if self.partial_beats and i < 3 and k in (2, 3):
+                    # The B string has the most pronounced H3/H4 beating.
+                    # Preserve the high E's H3 and the split carried across frets.
+                    target = ((0., .17), (.25, .23), (.13, .13))[i][k-2]
+                    if target:
+                        strength += self.partial_beats*max(0., target-strength)
+                        beating = max(beating, self.partial_beats)
                 if prior is not None:
                     detune = prior[2]
                     cross = prior[1] - sign - theta[0]*detune
-                elif self.mode_beating and k < 8:
-                    detune = round_pick.split_ratio(i, k+1, freq, detune, self.mode_beating)
+                elif beating and k < 8:
+                    detune = round_pick.split_ratio(i, k+1, freq, detune, beating)
                 if outgoing is not None:
                     secondary = (theta[outgoing.offset]*detune + cross + sign) % (2*np.pi)
                     outgoing.electric_modes[k] = (saved, secondary, detune)
-                other = self.polarization*np.sin(theta*detune+cross)
+                other = strength*np.sin(theta*detune+cross)
             if bloom and bloom_weight[k]:
                 factor = np.exp(bloom_weight[k]*bloom_db)
                 wave *= factor
