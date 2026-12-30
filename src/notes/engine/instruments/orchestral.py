@@ -1316,6 +1316,11 @@ class BowedString(Instrument):
         rotation = 0.
         build = 0.
         crossings = ()
+        pressure = 0.
+        if isinstance(self, Violin):
+            pressure = violin_bridge.crossing_pressure(v.params.get('crossing_pressure', self.crossing_pressure))
+            if pressure and not self.crossing_time:
+                raise ValueError('crossing_pressure requires crossing_time')
         if bridge is not None and moving and self.crossing_time:
             crossings = violin_bridge.crossings(v, self.violin_string, t, self.crossing_time)
         if isinstance(self, Cello):
@@ -1348,7 +1353,7 @@ class BowedString(Instrument):
                 angle += rotation
             partial = amp * np.sin(angle)
             if crossings:
-                violin_bridge.cross_partial(partial, amp, angle, hz, ctx.sr, crossings)
+                violin_bridge.cross_partial(partial, amp, angle, hz, ctx.sr, crossings, pressure, k)
             if onset:
                 # The bright slip precedes the stable low-frequency motion.
                 partial *= 1. + bite * np.interp(hz, (480., 1250., 2700.), (0., .24, 1.46))
@@ -1412,6 +1417,8 @@ class BowedString(Instrument):
             y = violin_bridge.disperse(y,ctx.sr)
             noise = violin_bridge.friction(excitation, t, bridge, ctx.sr, air=self.air_mode,
                                            freq=freq, touch=touch, low_gain=low_gain)/.025
+            if crossings and pressure:
+                violin_bridge.crossing_friction(noise, crossings, pressure)
             if highpass is not None:
                 noise = filt(noise, "highpass", highpass, ctx.sr, 0.7)
         elif chamber:
@@ -1532,6 +1539,7 @@ class Violin(BowedString):
     rosin_balance: float = 0.
     attack_times: tuple[tuple[float, float], ...] = ()
     crossing_time: float = 0.
+    crossing_pressure: float = 0.
 
     def __post_init__(self):
         super().__post_init__()
@@ -1541,6 +1549,9 @@ class Violin(BowedString):
         if (type(self.crossing_time) not in (int, float) or not 0 <= self.crossing_time <= .4
                 or (self.crossing_time and self.violin_model != 'concert')):
             raise ValueError('crossing_time needs a concert violin and 0..0.4 seconds')
+        object.__setattr__(self, 'crossing_pressure', violin_bridge.crossing_pressure(self.crossing_pressure))
+        if self.crossing_pressure and not self.crossing_time:
+            raise ValueError('crossing_pressure requires crossing_time')
         object.__setattr__(self, 'attack_times', violin_bridge.attack_times(self.attack_times))
         if self.attack_times and self.violin_model != 'concert':
             raise ValueError('attack_times requires the concert model')
@@ -1591,6 +1602,8 @@ class Violin(BowedString):
             spec.pop('attack_times')
         if not self.crossing_time:
             spec.pop('crossing_time')
+        if not self.crossing_pressure:
+            spec.pop('crossing_pressure')
         if not self.soft_entry:
             spec.pop('soft_entry')
         if not self.pressure_rise:
@@ -1617,6 +1630,8 @@ class Violin(BowedString):
         velocities .35 and .9, respectively. Empty keeps the broad band.
         crossing_time (0..0.4 seconds) overlaps two sounding strings for
         quick string changes within a slur. Zero keeps the pitch glide.
+        crossing_pressure (-1..1, also per slur) ranges from a light
+        sweep to a firmly supported crossing. Zero preserves the blend.
         attack_times pairs initial velocity with attack time in seconds.
         The curve replaces attack for fresh strokes and clamps at each end.
         rosin_balance (0..1, also per note) softens high harmonics while

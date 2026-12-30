@@ -44,6 +44,31 @@ def test_string_crossing_preserves_both_pitches_and_leaves_slides_alone(rate):
     assert np.isfinite(y).all()
 
 
+def test_crossing_pressure_changes_the_balance_only_during_a_string_change():
+    base = Violin.chamber(crossing_time=.14, vibrato=0., bow_grain=0., bow_noise=0.)
+    light = replace(base, crossing_pressure=-1.)
+    firm = replace(base, crossing_pressure=1.)
+    assert 'crossing_pressure' not in base.to_spec()
+    assert build_instrument(light.to_spec()) == light
+    with pytest.raises(ValueError, match='crossing_pressure'):
+        Violin.chamber(crossing_pressure=.5)
+    for bad in (True, np.nan, -1.1, 1.1):
+        with pytest.raises(ValueError, match='crossing_pressure'):
+            replace(base, crossing_pressure=bad)
+
+    def render(model, wires=('D', 'A'), **extra):
+        params = dict(bow_points=((.48, 0., .7), (.52, 7., .7)), _violin_strings=wires, **extra)
+        return model.voice(Voice(440., 69, 1., .7, params), RenderContext(24000, 90), np.random.default_rng(42))
+
+    np.testing.assert_array_equal(render(light), render(base, crossing_pressure=-1.))
+    np.testing.assert_array_equal(render(light, ('A', 'A')), render(firm, ('A', 'A')))
+    a, b = render(light), render(firm)
+    np.testing.assert_array_equal(a[:10000], b[:10000])
+    power = abs(np.fft.rfft(np.stack([a, b])[:, 11520:12480]*np.hanning(960), 24000))**2
+    assert power[1, 440] > power[0, 440]*4
+    assert power[1, 880] == pytest.approx(power[0, 880], rel=.05)
+
+
 def test_velocity_attack_times_and_continuous_bow():
     base = Violin.chamber()
     tuned = replace(base, attack_times=[[.4, .24], [.8, .08]])
