@@ -200,6 +200,12 @@ def _tom(kit, name, sr, rng, v, k, d, position):
         * envelope
         * _alias((f + a + b) * k * 1.04, sr)
     )
+    if bottom and kit.floor_ring:
+        # A soft stroke transfers more of its late energy out of the
+        # fundamental. Keep the attack and its frequency glide intact.
+        transfer = np.clip((u-.1)/.42, 0., 1.)
+        loss_db = np.interp(x, (0., .3, .65, 1.), (3.8, 2.4, .45, 0.))
+        y *= 10.**(-kit.floor_ring*loss_db*transfer**2*(3.-2.*transfer)/20.)
     # Damping changes the upper partials without speeding up the fundamental.
     for j, (freq, level, life, share) in enumerate(RESONANCES[name]):
         hz = freq * rng.uniform(0.995, 1.005)
