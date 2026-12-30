@@ -15,6 +15,7 @@ from notes.engine.coil_palm import palm_voice
 from notes.engine.coil_response import CoilResponse
 from notes.engine.dsp import filt, vel_gain
 from notes.engine.effects.pedal import PedalDrive
+from notes.engine.effects.tone import Filter
 from notes.engine.effects.two_stage import TwoStageDrive
 from notes.engine.flatwound import flatwound_load
 from notes.engine.instruments.strings import ElectricGuitar, _gate, _pick_click, fret_scale
@@ -189,6 +190,7 @@ class SingleCoilGuitar(Instrument):
     wide_decay: float = 0.
     match_fret_level: bool = False
     fret_contact: float = 0.
+    rhythm_body: float = 0.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -306,6 +308,9 @@ class SingleCoilGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
+        object.__setattr__(self, 'rhythm_body', _control('rhythm_body', self.rhythm_body, 0., 1.))
+        if self.rhythm_body and self.pick_model != 'dual':
+            raise ValueError('rhythm_body requires dual pick_model')
         object.__setattr__(self, 'fret_contact', _control('fret_contact', self.fret_contact, 0., 1.))
         if self.fret_contact and not (self.linked_stops and self.pick_model == 'dual'):
             raise ValueError('fret_contact requires dual pick_model and linked_stops')
@@ -506,6 +511,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('match_fret_level')
         if not self.fret_contact:
             spec.pop('fret_contact')
+        if not self.rhythm_body:
+            spec.pop('rhythm_body')
         if not self.fret_response:
             spec.pop('fret_response')
         if not self.neck_only:
@@ -592,7 +599,15 @@ class SingleCoilGuitar(Instrument):
         return _string_group(params.get('string')) if self.damp_replucks else None
 
     def inserts(self) -> tuple[Effect, ...]:
-        return self._chain().inserts()
+        chain = self._chain().inserts()
+        if not self.rhythm_body:
+            return chain
+        # Guitar-TECHS P1 low triads. Restore the string midrange before
+        # clipping mixes the partials. Keep both DI and amp paths identical.
+        return (chain[0],
+                Filter(kind='peak', cutoff=1020., q=1.05, gain_db=9.*self.rhythm_body),
+                Filter(kind='highshelf', cutoff=1900., q=.707, gain_db=-10.*self.rhythm_body),
+                *chain[1:])
 
     def lead_time(self) -> float:
         return self.pick_lead
