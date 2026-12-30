@@ -938,9 +938,11 @@ class BowedString(Instrument):
     shift_vibrato: float = field(default=0., kw_only=True)
     open_vibrato: float = field(default=1., kw_only=True)
     open_tuning: tuple[float, ...] = field(default=(), kw_only=True)
+    body_phase: tuple = field(default=(), kw_only=True)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, 'body_eq', _body_eq_bands(self.body_eq))
+        object.__setattr__(self, 'body_phase', bow_texture.phase_section(self.body_phase))
         object.__setattr__(self, 'partial_gain_points', _partial_gain_points(self.partial_gain_points))
         self._validate_noise_seed(self.bow_noise_seed)
         object.__setattr__(self, 'bow_fluctuation', bow_sensitivity('bow_fluctuation', self.bow_fluctuation))
@@ -998,6 +1000,8 @@ class BowedString(Instrument):
             spec.pop('open_vibrato')
         if not self.open_tuning:
             spec.pop('open_tuning')
+        if not self.body_phase:
+            spec.pop('body_phase')
         if not self.vibrato_colour:
             spec.pop('vibrato_colour')
         return spec
@@ -1402,6 +1406,11 @@ class BowedString(Instrument):
         if moving and '_bow_dips' in v.params:
             soften_changes(y, ctx.sr, v.params['_bow_dips'])
         wave = _body_equalize(self.level * gain * y * env, ctx.sr, body_eq, release)
+        if self.body_phase:
+            wave = bow_texture.rotate(wave, ctx.sr, self.body_phase)
+            fade = min(len(wave), ctx.samples(.002))
+            if fade:
+                wave[-fade:] *= np.linspace(1., 0., fade)
         return damp_turns(wave, ctx.sr, drive, damping) if turns and damping and n else wave
 
     @staticmethod

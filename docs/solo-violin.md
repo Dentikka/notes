@@ -29,6 +29,13 @@ and four additional low friction offsets in dB. The anchors are 20, 60,
 115 and 200 ms at nominal attack. The gesture fades out by 500 ms and
 does not restart at a legato transition. It fades in from MIDI 69 to 74.
 
+To adjust waveform asymmetry, `notes.ears.fit_bow_phase(notes, sr)`
+compares peak levels and absolute skewness across at least four pitches.
+Supply (MIDI key, recording, preview) triples with 500 ms of mono audio
+aligned to each attack. Pass the result to `body_phase` on violin or cello.
+The optional all-pass section changes phase while preserving its magnitude
+response. Check a different set of pitches before adopting a profile.
+
 Use mono sustains at a common sample rate, with explicit fingering. Each
 item contains a string name, MIDI key, velocity in (0, 1] and a mono array.
 
