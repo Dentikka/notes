@@ -6,6 +6,83 @@ from scipy.signal import butter, sosfilt
 from notes.ears.timbre import _aligned
 
 
+def bow_engagement(audio, sr, hz):
+    """Measure an isolated upper-string stroke against its pitched plateau.
+
+    Return seconds from a sustained -20 dB crossing to -6 dB, then
+    five harmonic levels in dB over 0–25, 25–60, 60–120, 120–240 and
+    240–400 ms. Require at least 750 ms of sound after onset. The
+    first four partials locate the attack; the first six measure it.
+    """
+    x = np.asarray(audio)
+    if (type(sr) is not int or not 22050 <= sr <= 96000 or x.ndim != 1
+            or x.dtype.kind != 'f' or not np.isfinite(x).all() or len(x) < .75*sr
+            or isinstance(hz, (bool, np.bool_)) or not isinstance(hz, (int, float, np.integer, np.floating))
+            or not 450 <= hz <= min(.079*sr, 2000.)):
+        raise ValueError("expected a mono sustain and six resolved upper-string harmonics")
+    width = round(.020*sr)
+    size = 1 << (2*width-1).bit_length()
+    segment = np.r_[np.zeros(width), x[:round(1.35*sr)]]
+    frames = np.lib.stride_tricks.sliding_window_view(segment, width)
+    grid = np.rint(np.arange(271)*(.005*sr)).astype(int)
+    frames = frames[grid[grid < len(frames)]]
+    freq = np.fft.rfftfreq(size, 1./sr)
+    power = abs(np.fft.rfft(frames*np.hanning(width), size))**2
+    modes = np.stack([power[:, abs(freq-j*hz) < max(90., j*hz*.035)].sum(1) for j in range(1, 7)], axis=1)
+    energy = modes[:, :4].sum(1)
+    scale = np.percentile(energy, 85)
+    hits = np.flatnonzero(np.convolve((energy > .01*scale).astype(int), np.ones(5), "valid") >= 4)
+    if (not len(hits) or hits[0]+144 > len(energy) or scale < 1.e-14
+            or scale < .02*np.percentile(power.sum(1), 85)):
+        raise ValueError("no sustained pitched onset")
+    start = hits[0]
+    plateau = np.median(energy[start+84:start+144])
+    rise = np.flatnonzero(np.convolve((energy[start:] > .25*plateau).astype(int), np.ones(6), "valid") >= 5)
+    if not len(rise) or plateau < .01*scale:
+        raise ValueError("no stable pitched plateau")
+    level = modes[start:].sum(1)
+    anchor = level[84:144].mean()
+    edges = (0, 5, 12, 24, 48, 80)
+    db = [10.*np.log10(max(1.e-8, level[a:b].mean()/anchor)) for a, b in zip(edges[:-1], edges[1:], strict=True)]
+    return (float(rise[0])*.005, *map(float, db))
+
+
+def fit_violin_attack_times(rows, times, *, default=.12):
+    """Choose one attack per velocity from matched bow_engagement measurements.
+
+    Rows are (MIDI key, velocity, reference, previews), with one preview
+    per candidate time. Give each pitch equal weight. Require improvement
+    of at least one 5 ms frame and lower level error on a majority of
+    pitches before selecting the lowest mean level error.
+    """
+    times = tuple(times)
+    if (not times or default not in times or len(set(times)) != len(times)
+            or any(type(t) not in (int, float) or not .01 <= t <= .5 for t in times)):
+        raise ValueError("expected distinct candidate times in [.01,.5] including the default")
+    groups = {}
+    for key, velocity, reference, previews in rows:
+        if type(key) is not int or not 0 <= key <= 127 or type(velocity) not in (int, float) or not 0 < velocity <= 1:
+            raise ValueError("expected MIDI key and normalized velocity")
+        x = np.asarray([reference, *previews], dtype=float)
+        if x.shape != (len(times)+1, 6) or not np.isfinite(x).all() or np.any(x[:, 0] < 0):
+            raise ValueError("expected six measurements for reference and each preview")
+        groups.setdefault(velocity, {}).setdefault(key, []).append(abs(x[1:]-x[0]))
+    if not groups or len(groups) > 16 or any(len(group) < 3 for group in groups.values()):
+        raise ValueError("need 1..16 velocities with at least three pitches each")
+    selected = []
+    for velocity, group in sorted(groups.items()):
+        losses = np.stack([np.mean(takes, axis=0) for takes in group.values()])
+        error = losses.mean(axis=0)
+        base = times.index(default)
+        levels = losses[:, :, 1:].mean(axis=2)
+        improved = (levels < levels[:, base:base+1]).mean(axis=0) > .5
+        eligible = np.flatnonzero(improved & (error[base, 0]-error[:, 0] >= .005-1.e-12))
+        eligible = np.append(eligible, base)
+        best = min(eligible, key=lambda i: (error[i, 1:].mean(), abs(times[i]-default)))
+        selected.append((float(velocity), float(times[best])))
+    return tuple(selected)
+
+
 def _violin_entry(audio, sr, key):
     x = np.asarray(audio, dtype=float)
     if x.ndim != 1 or len(x) < round(.75*sr) or not np.isfinite(x).all():

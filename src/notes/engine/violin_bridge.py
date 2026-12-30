@@ -113,6 +113,21 @@ class Bridge:
     amplitude: np.ndarray
 
 
+def attack_times(rows):
+    """Initial velocity and attack clock in seconds, one lookup per stroke."""
+    if not isinstance(rows, (tuple, list)) or len(rows) > 16:
+        raise ValueError("attack_times needs up to 16 velocity/time pairs")
+    result = []
+    for row in rows:
+        if (not isinstance(row, (tuple, list)) or len(row) != 2 or any(
+                isinstance(x, (bool, np.bool_)) or not isinstance(x, (int, float, np.integer, np.floating))
+                for x in row) or not 0 < row[0] <= 1 or not .01 <= row[1] <= .5
+                or (result and row[0] <= result[-1][0])):
+            raise ValueError("attack_times needs increasing velocities in (0,1] and times in [.01,.5]")
+        result.append(tuple(map(float, row)))
+    return tuple(result)
+
+
 def onset_scale(gate, attack):
     return max(0.001, attack) / 0.12 * np.clip(gate / 0.95, 0.06, 1.0)
 
