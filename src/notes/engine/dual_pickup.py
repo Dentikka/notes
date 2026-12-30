@@ -209,6 +209,33 @@ def fret_gains(gain, h, ratio, interval, amount, pick=None, *, neck_profile="sta
     return shaped * (np.linalg.norm(gain) / max(np.linalg.norm(shaped), 1.e-12))
 
 
+def fret_damping(wire, hz, descending):
+    """Modal level change in dB as the fretting hand takes over excitation."""
+    if descending:
+        mid = (0., 0., -1., -1.5, -.5, -2.)[wire]
+        high = (-.5, -.5, -1.5, -5., -4., -4.)[wire]
+        edge = (0., 1., -.5, -7., -7., -5.)[wire]
+    else:
+        mid = (0., 0., -1., -2.5, -1., .5)[wire]
+        high = (.5, -3., -2.5, .5, -1.5, 3.)[wire]
+        edge = (-1., -1., -1., -3., -3., 2.)[wire]
+    return np.interp(hz, (480., 800., 1600., 2700., 5000., 7800.), (0., mid, high, edge, edge, 0.))
+
+
+def fret_tap(wire, sr, length, descending):
+    """Short damped wire impact at the new stop, before the pickup filter."""
+    t = np.arange(min(round(.013*sr), length))/sr
+    wave = np.zeros_like(t)
+    for hz, strength in ((1620., .4), (2530., 1.), (3460., .66), (4970., .24)):
+        if hz < .43*sr:
+            wave += strength*np.sin(2.*np.pi*hz*t)
+    gain = (.021, .025, .017, .011, .009, .008)[wire]
+    if descending:
+        gain *= .6
+    fade = np.clip(((len(t)-1)/sr-t)/.003, 0., 1.)
+    return gain*wave*(-np.expm1(-t/.00025))*np.exp(-t/.003)*fade
+
+
 def high_e_attack(amount, hz):
     """High E bridge humbucker, dB offsets relative to the stock picked voice.
 

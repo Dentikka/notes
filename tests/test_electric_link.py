@@ -20,6 +20,33 @@ def stem(s):
 
 
 @pytest.mark.parametrize("rate", [16000, 24000, 44100])
+def test_fret_contact_only_shapes_linked_notes(rate):
+    base = SingleCoilGuitar.dual_pick(amplified=False, linked_stops=True)
+    model = replace(base, fret_contact=1.)
+    assert "fret_contact" not in base.to_spec()
+    assert build_instrument(model.to_spec()) == model
+    part = [(0, Note(69, .3, .75).param(string=1)), (.3, Note(71, .3, .75).param(string=1))]
+    np.testing.assert_array_equal(stem(score(base, part, rate)), stem(score(model, part, rate)))
+    part[1] = (.3, Note(71, .3, .75).param(string=1, legato=True))
+    part.append((.6, Note(69, .008, .7).param(string=1, legato=True)))
+    a = stem(score(base, part, rate))
+    b = stem(score(model, part, rate))
+    np.testing.assert_array_equal(a[:, :rate//4], b[:, :rate//4])
+    assert np.isfinite(b).all() and np.linalg.norm(a-b) > 0.
+    np.testing.assert_array_equal(b, stem(score(model, part, rate)))
+
+
+def test_fret_contact_controls():
+    base = SingleCoilGuitar.dual_pick(amplified=False, linked_stops=True)
+    for bad in (True, -.1, 1.1, np.nan):
+        with pytest.raises((TypeError, ValueError)):
+            replace(base, fret_contact=bad)
+    for invalid in (LIVE, replace(base, linked_stops=False)):
+        with pytest.raises(ValueError, match="fret_contact"):
+            replace(invalid, fret_contact=.4)
+
+
+@pytest.mark.parametrize("rate", [16000, 24000, 44100])
 @pytest.mark.parametrize("wide", [True, False])
 def test_gap_and_chain(rate, wide):
     g = SingleCoilGuitar.flex_pick(amplified=False, wide=wide, wire_response=1.0, pick_return=0.24)

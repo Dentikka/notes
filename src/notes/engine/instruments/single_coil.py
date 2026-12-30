@@ -188,6 +188,7 @@ class SingleCoilGuitar(Instrument):
     mode_beating: float = 0.
     wide_decay: float = 0.
     match_fret_level: bool = False
+    fret_contact: float = 0.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -255,6 +256,8 @@ class SingleCoilGuitar(Instrument):
         This takes precedence over pull_off_level and relative velocity.
         match_fret_level measures the target over the same 40 ms windows
         as the DI analyzer, skipping the initial finger transient.
+        fret_contact (0..1) adds a short wire impact and frequency-dependent
+        damping around connected changes. Requires the dual pickup model.
         """
         options = dict(pick_model='dual', pick_lead=electric_launch.MAX_LEAD, polarization=.12)
         return cls.wide_pick(**{**options, **overrides})
@@ -303,6 +306,9 @@ class SingleCoilGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
+        object.__setattr__(self, 'fret_contact', _control('fret_contact', self.fret_contact, 0., 1.))
+        if self.fret_contact and not (self.linked_stops and self.pick_model == 'dual'):
+            raise ValueError('fret_contact requires dual pick_model and linked_stops')
         if type(self.match_fret_level) is not bool or (self.match_fret_level and not self.linked_stops):
             raise ValueError('match_fret_level requires linked_stops and a boolean')
         object.__setattr__(self, 'mode_beating', _control('mode_beating', self.mode_beating, 0., 1.))
@@ -498,6 +504,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('linked_stops')
         if not self.match_fret_level:
             spec.pop('match_fret_level')
+        if not self.fret_contact:
+            spec.pop('fret_contact')
         if not self.fret_response:
             spec.pop('fret_response')
         if not self.neck_only:
@@ -829,6 +837,19 @@ class SingleCoilGuitar(Instrument):
             if self.wire_response:
                 start_db, late_db = electric_launch.treble(i, mode*v.freq, wide)
                 settle = -np.expm1(-t/(.16*self.sustain))
+        leaving = arriving = None
+        if self.fret_contact and outgoing is not None:
+            # Ease off high modes as the fingertip reaches the next fret.
+            lead = min(round(.032*ctx.sr), outgoing.offset//2)
+            begin = outgoing.offset-lead
+            u = np.clip(np.arange(lead+outgoing.length)/max(1, lead), 0., 1.)
+            leaving = self.fret_contact*u*u*(3.-2.*u)
+            release_db = np.interp(mode*v.freq, (480., 900., 1600., 2700., 6000.),
+                                   (0., -1., -4., -3., 0.))
+        if self.fret_contact and incoming is not None:
+            descending = v.pitch < incoming.previous_pitch
+            change_db = dual_pickup.fret_damping(i, mode*v.freq, descending)
+            arriving = self.fret_contact*np.exp(-t/.11)
         y = np.zeros(n)
         for k, m in enumerate(mode):
             freq = v.freq*m
@@ -894,6 +915,10 @@ class SingleCoilGuitar(Instrument):
                     envelope *= np.interp(t, pluck[:, 0], pluck[:, k+1])
                 if treble and shelf[k]:
                     envelope *= np.exp((np.log(10.)/20.)*shelf[k]*curve_db)
+                if leaving is not None and release_db[k]:
+                    envelope[begin:begin+len(leaving)] *= 10.**(release_db[k]*leaving/20.)
+                if arriving is not None and change_db[k]:
+                    envelope[:len(arriving)] *= 10.**(change_db[k]*arriving/20.)
                 y += (gain[k]*envelope+edge[k]*edge_time)*wave*ceiling
             else:
                 # Scale integrated losses, including the fret correction.
@@ -931,6 +956,9 @@ class SingleCoilGuitar(Instrument):
                                                    self.pull_off_level)
             incoming.arrive(sound, ctx.sr, v.vel, target, level_db=level_db,
                             gate=gate if self.match_fret_level else None)
+            if self.fret_contact:
+                tap = dual_pickup.fret_tap(i, ctx.sr, gate, descending)
+                sound[:len(tap)] += self.fret_contact*incoming.rms*tap
         if outgoing is not None:
             outgoing.depart(sound, ctx.sr, match_level=self.match_fret_level)
         return sound
