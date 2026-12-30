@@ -13,7 +13,7 @@ from notes.engine.articulation import _partial_gains, _string_group, pitch_curve
 from notes.engine.base import Effect, Instrument, RenderContext, Voice
 from notes.engine.bass import STYLES, contact_tone, excitation, length_ratio, technique
 from notes.engine.bass import attack as bass_attack
-from notes.engine.bass_profile import apply_profile, validate_profile
+from notes.engine.bass_profile import apply_profile, validate_profile, validate_string_voicing
 from notes.engine.dsp import adsr, delay, filt, karplus_strong, vel_gain
 from notes.engine.effects.pedal import PedalDrive
 from notes.engine.effects.spectral_guide import SpectralGuide
@@ -567,6 +567,7 @@ class BassGuitar(Instrument):
     palm_attack: float = 0.
     open_stiffness: tuple[float, ...] = ()
     fret_losses: tuple[tuple[float, ...], ...] = ()
+    string_voicing: tuple = ()
 
     @classmethod
     def studio(cls, **overrides):
@@ -574,6 +575,8 @@ class BassGuitar(Instrument):
 
         open_stiffness specifies four open-length coefficients in G, D, A, E
         order. Per-note stiffness still sets the vibrating-length value.
+        string_voicing rows give technique, string (1=G) and ten harmonic
+        offsets in dB, added to bass_profile before power normalization.
         fret_losses rows give string, fret and extra dB/s for H1 to H8.
         Muted notes bypass these corrections.
         palm_attack (0..1) adjusts the first 295 ms of muted travel
@@ -636,6 +639,9 @@ class BassGuitar(Instrument):
             raise ValueError('fret_losses requires studio or roundwound bass')
         object.__setattr__(self, 'fret_losses', tuple(table.values()))
         object.__setattr__(self, 'bass_profile', validate_profile(self.bass_profile))
+        object.__setattr__(self, 'string_voicing', validate_string_voicing(self.string_voicing))
+        if self.string_voicing and self.bass_model != 'studio':
+            raise ValueError('string_voicing requires bass_model=studio')
         if self.bass_profile and self.bass_model != 'studio':
             raise ValueError('bass_profile requires bass_model=studio')
         if self.bass_model != 'waveguide':
@@ -660,6 +666,8 @@ class BassGuitar(Instrument):
             spec.pop('bass_model')
         if not self.bass_profile:
             spec.pop('bass_profile')
+        if not self.string_voicing:
+            spec.pop('string_voicing')
         if self.strike_model == 'fixed':
             spec.pop('strike_model')
         if not self.palm_response:

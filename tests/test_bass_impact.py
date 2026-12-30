@@ -19,6 +19,40 @@ def play(bass=STUDIO, sr=22050, key=33, vel=0.7, duration=0.44, seed=72, **param
     return bass.voice(v, RenderContext(sr, 60), np.random.default_rng(seed))
 
 
+def test_string_voicing_is_sparse_and_follows_the_played_wire():
+    from notes.engine import build_instrument
+
+    row = ('finger', 2, 4., -3., *([0.]*8))
+    tuned = replace(STUDIO, string_voicing=[list(row)])
+    assert build_instrument(tuned.to_spec()) == tuned
+    assert 'string_voicing' not in STUDIO.to_spec()
+    for mode, wire in [('finger', 1), ('finger', 2), ('pick', 2), ('mute', 2)]:
+        args = dict(key=45, string=wire, technique=mode)
+        same = np.array_equal(play(STUDIO, **args), play(tuned, **args))
+        assert same == (mode != 'finger' or wire != 2)
+    with pytest.raises(ValueError, match='string_voicing'):
+        replace(BRIGHT, string_voicing=[row])
+    for bad in ([row, row], [row[:-1]], [('mute', *row[1:])], [('finger', True, *row[2:])],
+                [(*row[:-1], np.nan)], [(*row[:-1], 11)]):
+        with pytest.raises(ValueError, match='string_voicing'):
+            replace(STUDIO, string_voicing=bad)
+
+
+def test_fit_string_voicing_pools_repeated_frets_separately():
+    from notes.ears.bass_ring import fit_string_voicing
+
+    pairs = []
+    for fret in (1, 3, 5):
+        phase = np.arange(16000)*2*np.pi*440*2**((43+fret-69)/12)/16000
+        x = np.sin(phase)
+        pairs.append(('finger', 1, fret, x+.5*np.sin(2*phase), x+.2*np.sin(2*phase)))
+    rows = fit_string_voicing(pairs, 16000)
+    assert rows == fit_string_voicing(pairs+pairs[:1]*4, 16000)
+    assert len(rows) == 1 and rows[0][:2] == ('finger', 1) and rows[0][3] > 4.
+    with pytest.raises(ValueError):
+        fit_string_voicing(pairs+[('finger', 2, *pairs[0][2:])], 16000)
+
+
 @pytest.mark.parametrize("bass", [STUDIO, BRIGHT])
 @pytest.mark.parametrize("mode", list(STYLES))
 @pytest.mark.parametrize("sr", [8000, 44100, 48000])

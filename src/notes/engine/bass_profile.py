@@ -28,6 +28,24 @@ def validate_profile(profile):
     return tuple(result)
 
 
+def validate_string_voicing(rows):
+    """Canonical sparse corrections indexed by technique and physical string."""
+    if not isinstance(rows, (tuple, list)):
+        raise ValueError("string_voicing expects a list of rows")
+    result = {}
+    for row in rows:
+        if not isinstance(row, (tuple, list)) or len(row) != 12:
+            raise ValueError("string_voicing requires technique, string and ten gains")
+        mode, wire, *gains = row
+        if (not isinstance(mode, str) or mode not in STYLES or mode == 'mute'
+                or type(wire) is not int or not 1 <= wire <= 4 or (mode, wire) in result):
+            raise ValueError("string_voicing requires unique unmuted technique and string pairs")
+        if any(isinstance(v, bool) or not isinstance(v, Real) or not -10 <= v <= 10 for v in gains):
+            raise ValueError("string_voicing requires finite gains within ±10 dB")
+        result[mode, wire] = (mode, wire, *map(float, gains))
+    return tuple(sorted(result.values()))
+
+
 def apply_profile(y, sr, row, legato):
     """Match the excitation colour and the sustained spectrum separately."""
     if not len(y) or not any(row[10:]):
