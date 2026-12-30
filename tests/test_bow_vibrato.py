@@ -14,6 +14,27 @@ from notes.engine.bow_phrase import bow_fluctuations, bowed_vibrato, finger_phas
 from notes.ir import Score
 
 
+def test_sustained_cello_motion():
+    model = Cello.sostenuto()
+    assert model == build_instrument(model.to_spec())
+    assert "finger_smoothing" not in Cello.arco().to_spec()
+    with pytest.raises(ValueError, match="finger_smoothing"):
+        Cello.sostenuto(finger_smoothing=-.1)
+
+    def signal(g, **params):
+        v = Voice(220., 57, .9, .7, params)
+        return g.voice(v, RenderContext(24000, 60), np.random.default_rng(7))
+
+    normal = Cello.sostenuto(finger_smoothing=0.)
+    np.testing.assert_array_equal(signal(normal), signal(model, finger_smoothing=0.))
+    np.testing.assert_array_equal(signal(normal, quiet_finger=0.), signal(model, quiet_finger=0.))
+    assert not np.array_equal(signal(normal), signal(model))
+    t = np.arange(72000)/24000
+    def motion(amount):
+        return bowed_vibrato((), t, 3., .035, 5., .2, quiet=1., smoothing=amount, rng=np.random.default_rng(4))
+    assert np.diff(motion(1.)).std() < .75*np.diff(motion(0.)).std()
+
+
 def test_quiet_finger_delay_bounds_and_seed_isolation():
     rng = np.random.default_rng(42)
     t = np.arange(72000)/24000
