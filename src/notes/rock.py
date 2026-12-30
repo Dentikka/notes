@@ -47,19 +47,24 @@ class FretDynamics:
         velocity changes remain independent of that budget. Hand-written
         targets reset the budget and become the new reference.
         """
+        return self._apply(events, overwrite=overwrite, max_drop_db=max_drop_db)
+
+    def _apply(self, events, *, overwrite=False, max_drop_db=7., skip_links=()):
         if (type(overwrite) is not bool or type(max_drop_db) not in (int, float)
                 or not 0 <= max_drop_db <= 24):
             raise ValueError("invalid overwrite or max_drop_db")
         result = []
         transfer = 0.
-        for note in events:
+        for i, note in enumerate(events):
             if not note.pitched or (result and (note.track != result[-1].track or note.time <= result[-1].time)):
                 raise ValueError("expected an ordered, monophonic guitar line")
             if note.param("legato"):
                 string = note.param("string")
                 if not result or string != result[-1].param("string") or not note.vel or not result[-1].vel:
                     raise ValueError("expected a linked note on the previous string")
-                if overwrite or note.param("fret_level_db") is None:
+                if i in skip_links:
+                    transfer = 0.
+                elif overwrite or note.param("fret_level_db") is None:
                     prev = result[-1]
                     level = self.level(string, prev.pitch, note.pitch)
                     step = max(-max_drop_db-transfer, min(2.-transfer, level))
@@ -128,17 +133,59 @@ def finger_vibrato(duration, *, wire=1, seed=0, slow=False, strength=1.):
     return tuple(pulses)
 
 
-def _lead(events, tempo, ballad, reset, finger, fret_levels):
+def _trill_links(events, tempo):
+    """Keep rapid alternations on one playable plain string, without intermediate picks."""
+    links = set()
+    start = 0
+    while start+3 < len(events):
+        first = events[start]
+        wires = {1, 2, 3}
+        end = start
+        while end < len(events):
+            note = events[end]
+            if (not note.pitched or note.param("palm_mute") or note.param("damp_strings")
+                    or tempo.seconds(note.end)-tempo.seconds(note.time) < .007):
+                break
+            if end > start:
+                prev = events[end-1]
+                if (note.param("pick_again") or not prev.param("hold", True)
+                        or tempo.seconds(note.time)-tempo.seconds(prev.end) > .025+1.e-10
+                        or not 0 < abs(note.pitch-prev.pitch) <= 2):
+                    break
+                if end > start+1 and (note.pitch != events[end-2].pitch
+                                      or tempo.seconds(note.time)-tempo.seconds(prev.time) > .25+1.e-10):
+                    break
+            options = {w for w in wires if note.param("string") in (None, w)
+                       and 0 <= note.pitch-_STANDARD_TUNING[6-w] <= 20}
+            if not options:
+                break
+            wires = options
+            end += 1
+        if end-start < 4:
+            start += 1
+            continue
+        wire = min(sorted(wires), key=lambda w: abs(first.pitch-_STANDARD_TUNING[6-w]-9))
+        for i in range(start, end):
+            note = events[i]
+            events[i] = replace(note, params=tuple(sorted(dict(note.params, string=wire).items())))
+        links.update(range(start+1, end))
+        start = end
+    return links
+
+
+def _lead(events, tempo, ballad, reset, finger, fret_levels, trills):
     line = guitar_legato(events, tempo, gap=.28 if ballad else .15, reach=5, group_size=4)
     for i, note in enumerate(line):
         params = dict(note.params)
+        if i in trills:
+            params["legato"] = True
         duration = tempo.seconds(note.end)-tempo.seconds(note.time)
         if params["legato"] and (duration < .007 or tempo.seconds(note.time)-tempo.seconds(line[i-1].time) < .007):
             params["legato"] = False
         if params["legato"]:
             params.pop("slide", None)
             params.pop("slide_time", None)
-            if fret_levels is None:
+            if fret_levels is None and i not in trills:
                 params.setdefault("fret_level_db", .9 if note.pitch > line[i-1].pitch else -.45)
         elif reset and params.get("slide"):
             params["slide"] *= .64
@@ -177,12 +224,18 @@ class _RockTrack(Track):
     def phrase(self, events, tempo, *, reset=False):
         if self.role in ("left", "right"):
             return tuple(_rhythm(events, self.role == "right"))
-        line = tuple(_lead(events, tempo, self.ballad, reset, self.finger, self.fret_levels))
-        return self.fret_levels.apply(line) if self.fret_levels else line
+        events = list(events)
+        trills = _trill_links(events, tempo) if self.instrument.trill_response else set()
+        line = tuple(_lead(events, tempo, self.ballad, reset, self.finger, self.fret_levels, trills))
+        if not self.fret_levels:
+            return line
+        if not trills:
+            return self.fret_levels.apply(line)
+        return self.fret_levels._apply(line, skip_links=trills)
 
 
 def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., finger=0., dynamics=0., tight=False,
-                fret_levels=None, rhythm_body=0., drive_trim_db=0.):
+                fret_levels=None, rhythm_body=0., drive_trim_db=0., trill_response=0.):
     """Make a lead, harmony, left or right guitar track for Song.
 
     The rock style lets long notes decay. The ballad style sustains them.
@@ -196,6 +249,9 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
     dynamics (0..1) restores string accents and decay after clipping.
     fret_levels accepts FretDynamics for lead or harmony. Explicit
     fret_level_db on an individual note always takes priority.
+    trill_response (0..1) keeps fast upper-string trills of four or more
+    notes connected. The instrument controls transfer loss on these links
+    instead of the automatic fret levels. Explicit note targets still win.
     tight=True routes rhythm guitars through one bass-compensated
     amp per take before panning, keeping drive independent of stereo position.
     rhythm_body (0..1) fills the midrange and rolls off the pickup top
@@ -208,6 +264,8 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
     if isinstance(output_db, bool) or not isinstance(output_db, (int, float)) or not -120 <= output_db <= 24:
         raise ValueError("output_db must be in [-120,24]")
     lead = role in ("lead", "harmony")
+    if trill_response and not lead:
+        raise ValueError("trill_response requires a melodic role")
     if type(drive_trim_db) not in (float, int) or not -24. <= drive_trim_db <= 0.:
         raise ValueError("drive_trim_db must be in [-24,0]")
     if lead and rhythm_body:
@@ -224,6 +282,7 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
     gain, default_pan = _ROLES[role]
     guitar = SingleCoilGuitar.dual_pick(
         rhythm_body=rhythm_body,
+        trill_response=trill_response,
         match_fret_level=fret_levels is not None,
         amplified=False, linked_stops=True, fret_response=1., pick_softness=1.,
         pick_focus=1., length_loss=1., wire_dispersion=1., wound_loss=1., b_string_loss=1.,
