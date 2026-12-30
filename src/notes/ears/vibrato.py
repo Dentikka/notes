@@ -10,7 +10,7 @@ from scipy.signal import butter, fftconvolve, find_peaks, sosfiltfilt
 from notes.ears.transcribe import pitch_track
 from notes.engine.base import RenderContext, Voice
 from notes.engine.bow_phrase import bow_response
-from notes.engine.finger import FingerStyle
+from notes.engine.finger import FingerHand, FingerStyle
 from notes.engine.instruments.orchestral import Cello, Violin
 
 
@@ -281,6 +281,39 @@ def fit_finger_style(notes, sr):
     period = float(np.median(periods))
     delay, width, crest, depth, first = np.median(takes, axis=0).tolist()
     return FingerStyle(delay, period, float(np.clip(width/period, .2, 1.)), crest, depth, first)
+
+
+def fit_finger_hand(notes, sr):
+    """Pool (wire, MIDI pitch, mono audio) drills of the same playing style.
+
+    Three complete sequences per string are needed to distinguish the
+    initial interval from subsequent ones. Use pooled timing elsewhere.
+    """
+    grouped = {}
+    for wire, pitch, audio in notes:
+        if type(wire) is not int or not 1 <= wire <= 6:
+            raise ValueError("expected string 1..6")
+        pulses = fit_finger_pulses(audio, sr, pitch)
+        if len(pulses) >= 3:
+            grouped.setdefault(wire, []).append(np.array(pulses))
+    if not any(len(group) >= 3 for group in grouped.values()):
+        raise ValueError("need three notes on one string with at least three pushes each")
+
+    def pool(group):
+        controls = []
+        for rows in group:
+            start, peak, end, depth = rows.T
+            width = end-start
+            controls.append((peak[0], peak[1]-peak[0], np.median(np.diff(peak)[1:]),
+                             np.median(width), np.median((peak-start)/width), np.median(depth[1:]), depth[0]))
+        first, opening, period, width, crest, depth, initial = np.median(controls, axis=0).tolist()
+        duty = float(np.clip(width/period, .2, 1.))
+        delay = max(0., first-duty*period*crest)
+        return FingerStyle(delay, period, duty, crest, depth, initial), max(opening, duty*period)
+
+    fallback, _ = pool([take for group in grouped.values() for take in group])
+    return FingerHand(fallback, tuple((wire, *pool(group)) for wire, group in sorted(grouped.items())
+                                      if len(group) >= 3))
 
 
 def bow_spread(audio, sr, pitch, *, count=3):

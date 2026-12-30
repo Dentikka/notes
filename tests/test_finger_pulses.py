@@ -1,7 +1,9 @@
+import json
+
 import numpy as np
 import pytest
-from notes import FingerStyle, Note, Score, Song, rock_guitar
-from notes.ears import fit_finger_pulses, fit_finger_style
+from notes import FingerHand, FingerStyle, Note, Score, Song, rock_guitar
+from notes.ears import fit_finger_hand, fit_finger_pulses, fit_finger_style
 from notes.engine import render_score
 from notes.engine.articulation import pitch_curve
 from notes.rock import finger_vibrato
@@ -83,3 +85,31 @@ def test_style_boundaries():
     pitch_curve(dict(vibrato_pulses=pulses), 1000, 8000)
     with pytest.raises(ValueError):
         rock_guitar("chords", "right", finger=style)
+
+
+def test_finger_hand_separates_first_and_later_cycles():
+    sr = 24000
+    motion = ((.24, .33, .42, .55), (.54, .63, .72, .5), (.74, .83, .92, .4), (.94, 1.03, 1.12, .5))
+    curve = pitch_curve(dict(vibrato_pulses=motion), round(sr*1.35), sr)
+    takes = [(1, k, np.sin(np.cumsum(440*np.exp2((k-69+curve)/12)*2*np.pi/sr))) for k in (65, 69, 73)]
+    hand = fit_finger_hand(takes, sr)
+    assert FingerHand.from_dict(json.loads(json.dumps(hand.to_dict()))) == hand
+    with pytest.raises(ValueError):
+        FingerHand.from_dict({"strings": []})
+    assert hand.strings[0][1].period == pytest.approx(.2, abs=.015)
+    assert hand.strings[0][2] == pytest.approx(.3, abs=.015)
+    a = hand.pulses(1.5, wire=1, seed=2)
+    assert a[1][1]-a[0][1] == pytest.approx(.3, abs=.015)
+    assert hand.pulses(1.5, wire=3) == hand.fallback.pulses(1.5)
+    s = Song(rock_guitar("lead", finger=hand)(Note(69, 1.5).param(string=1)), bpm=60).compile()
+    assert s.events[0].param("vibrato_pulses")[0][0] == hand.strings[0][1].delay
+    for bad in (takes[:2], [(7, 69, takes[0][2])]):
+        with pytest.raises(ValueError):
+            fit_finger_hand(bad, sr)
+    with pytest.raises(ValueError):
+        FingerHand(hand.fallback, hand.strings*2)
+    for length in (.2, .5, .61, .8, 1.1, 1.8):
+        rows = hand.pulses(length, wire=1)
+        if rows:
+            assert rows[-1][2] <= length
+            pitch_curve(dict(vibrato_pulses=rows), 4000, 24000)

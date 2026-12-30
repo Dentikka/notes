@@ -47,6 +47,14 @@ technique. At least one take must contain multiple pushes. Pass
 `finger=style` to `rock_guitar`. Only six numeric controls are retained
 in the style. Compiled scores store the generated gestures per note.
 
+For fast vibrato with different timing on each string, pass
+`(wire, midi_pitch, mono_audio)` triples to
+`notes.ears.fit_finger_hand(takes, sr)`. Use at least three examples with
+three full pushes per measured string. The first crest interval is
+estimated separately. Unmeasured strings use the pooled style. Save
+`hand.to_dict()` as JSON and load it with `FingerHand.from_dict(data)`.
+Use `rock_guitar("lead", finger=hand)` to apply the profile.
+
 For an existing electric guitar score, `revoice_rock_guitars(score,
 {"solo": "lead", "west": "left", "east": "right"})` returns a new score
 with those instruments and effect chains replaced. Pass `reset_touch=True`

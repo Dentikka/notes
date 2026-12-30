@@ -1,8 +1,10 @@
 """Northbound. A twelve-bar guitar miniature in F-sharp minor."""
+import json
 import os
 from fractions import Fraction as Q
+from pathlib import Path
 
-from notes import BassGuitar, Note, RockKit, Room, Song, Track, hit, place, rock_guitar
+from notes import BassGuitar, FingerHand, Note, RockKit, Room, Song, Track, hit, place, rock_guitar
 
 # Duration in eighth notes. Endings leave a breath before the theme returns.
 LINES = [
@@ -65,6 +67,9 @@ def build():
             for j, sound in enumerate(("tom_hi", "tom_mid", "tom_floor")):
                 drums.append((start+3.25+j*.25, hit(sound, .15, .55+.08*j)))
     finger = float(os.getenv("NOTES_FINGER_VIBRATO", "0"))
+    profile = os.getenv("NOTES_FINGER_HAND")
+    if profile:
+        finger = FingerHand.from_dict(json.loads(Path(profile).read_text(encoding="utf-8")))
     parts = rock_guitar("lead", output_db=-1., finger=finger)(place(lead, length=48))
     parts |= rock_guitar("answer", "harmony", pan=.37, output_db=-2.)(place(answer, length=48))
     for role, part in zip(("left", "right"), sides, strict=True):
