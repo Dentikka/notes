@@ -873,6 +873,8 @@ class BowedString(Instrument):
     finger_drift (0..1) moves the vibrato centre slowly with finger depth.
     quiet_finger (0..1, also per note) blends toward a lightly stopped
     string with irregular pitch movement and little periodic vibrato.
+    finger_smoothing (0..1) attenuates fast and periodic components
+    of quiet_finger without changing the slower excursions.
     bow_swell (0..1) adds separate slow level changes along the stroke.
     bow_colour is a separate curve of (stroke fraction, dB per octave)
     points. Its slope adds to bow_tilt without changing the level curve.
@@ -934,6 +936,7 @@ class BowedString(Instrument):
     bow_variation_layers: tuple = field(default=(), kw_only=True)
     finger_drift: float = field(default=0., kw_only=True)
     quiet_finger: float = field(default=0., kw_only=True)
+    finger_smoothing: float = field(default=0., kw_only=True)
     bow_swell: float = field(default=0., kw_only=True)
     bow_colour: tuple[tuple[float, float], ...] = field(default=(), kw_only=True)
     bow_edge: tuple[tuple[float, float], ...] = field(default=(), kw_only=True)
@@ -949,7 +952,7 @@ class BowedString(Instrument):
         object.__setattr__(self, 'partial_gain_points', _partial_gain_points(self.partial_gain_points))
         self._validate_noise_seed(self.bow_noise_seed)
         object.__setattr__(self, 'bow_fluctuation', bow_sensitivity('bow_fluctuation', self.bow_fluctuation))
-        for key in ('finger_drift', 'quiet_finger', 'bow_swell'):
+        for key in ('finger_drift', 'quiet_finger', 'finger_smoothing', 'bow_swell'):
             object.__setattr__(self, key, bow_sensitivity(key, getattr(self, key)))
         object.__setattr__(self, 'shift_vibrato', bow_sensitivity('shift_vibrato', self.shift_vibrato))
         object.__setattr__(self, 'open_vibrato', bow_sensitivity('open_vibrato', self.open_vibrato))
@@ -994,7 +997,7 @@ class BowedString(Instrument):
             spec.pop('bow_variation')
         if not self.bow_variation_layers:
             spec.pop('bow_variation_layers')
-        for key in ('finger_drift', 'quiet_finger', 'bow_swell', 'bow_edge', 'bow_air'):
+        for key in ('finger_drift', 'quiet_finger', 'finger_smoothing', 'bow_swell', 'bow_edge', 'bow_air'):
             if not getattr(self, key):
                 spec.pop(key)
         if not self.shift_vibrato:
@@ -1080,6 +1083,7 @@ class BowedString(Instrument):
         wander = bow_sensitivity('vibrato_wander', v.params.get('vibrato_wander', self.vibrato_wander))
         drift = bow_sensitivity('finger_drift', v.params.get('finger_drift', self.finger_drift))
         quiet = bow_sensitivity('quiet_finger', v.params.get('quiet_finger', self.quiet_finger))
+        smoothing = bow_sensitivity('finger_smoothing', v.params.get('finger_smoothing', self.finger_smoothing))
         swell = bow_sensitivity('bow_swell', v.params.get('bow_swell', self.bow_swell))
         if swell:
             swell_db = .8*swell*slow_excursion(t, rng, 'bow-swell')
@@ -1095,7 +1099,7 @@ class BowedString(Instrument):
         if profile or wander or drift or quiet:
             motion = bowed_vibrato(profile, t, v.dur, depth, float(params['vibrato_rate']),
                                     float(params.get('vibrato_delay', 0. if profile else .2)),
-                                    wander=wander, drift=drift, quiet=quiet, rng=rng)
+                                    wander=wander, drift=drift, quiet=quiet, smoothing=smoothing, rng=rng)
             curve = motion if curve is None else curve+motion
         elif colour or ease or open_depth != 1.:
             motion = pitch_curve({key: params[key] for key in ('vibrato', 'vibrato_rate', 'vibrato_delay')
@@ -1640,6 +1644,18 @@ class Cello(BowedString):
         if not self.relative_strings:
             spec.pop('relative_strings')
         return spec
+
+    @classmethod
+    def sostenuto(cls, **overrides):
+        """Stopped cello for sustained strokes with minimal periodic vibrato."""
+        settings = dict(
+            cello_string="auto", relative_strings=True, position_colour=1., register_balance=.66,
+            bow_asymmetry=1., bow_build=.8, bow_swell=.7, vibrato=.035, vibrato_rate=4.83,
+            vibrato_wander=.8, vibrato_colour=.65, shift_vibrato=.9, open_vibrato=.05,
+            vibrato_profile=((0., .05, .86), (.36, .8, .97), (.72, 1.1, 1.), (1., .53, .92)),
+            quiet_finger=1., finger_smoothing=1.,
+        )
+        return cls.arco(**{**settings, **overrides})
 
     @classmethod
     def arco(cls, **overrides):
