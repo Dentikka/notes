@@ -249,6 +249,8 @@ class RockKit(Instrument):
     plates. Repeated open strikes can overlap. Lowering the pedal damps the
     previous voices from that instant. hat_color (0 dark to 1 bright) selects
     the spectral balance of the cymbal pair. All controls are procedural.
+    hat_contact (0..1) adds a short low response and softens high modes
+    on closed and part-open stick hits. It leaves pedal hits alone.
     With cymbal_model="bronze" the ride and crash use fixed resonance families.
     Ride notes accept ride_position from 0 (bell) to 1 (bow) in this mode.
     cymbal_focus (0..1) emphasizes the upper bands on the kit or a single
@@ -331,6 +333,7 @@ class RockKit(Instrument):
     snare_low_mode: float = 0.
     # Delay the high wire response relative to the stick on studio hits.
     wire_bloom: float = 0.
+    hat_contact: float = 0.
     floor_ring: float = 0.
     floor_impact: float = 0.
 
@@ -382,6 +385,9 @@ class RockKit(Instrument):
             raise ValueError('hat_model must be legacy, plates or long_ring')
         object.__setattr__(self, 'hat_color', unit(self.hat_color, 'hat_color'))
         object.__setattr__(self, 'hat_diffusion', unit(self.hat_diffusion, 'hat_diffusion'))
+        object.__setattr__(self, 'hat_contact', unit(self.hat_contact, 'hat_contact'))
+        if self.hat_contact and self.hat_model == 'legacy':
+            raise ValueError('hat_contact requires plates or long_ring')
         if self.hat_diffusion and self.hat_model != 'long_ring':
             raise ValueError('hat_diffusion requires long_ring')
         if self.hat_color and self.hat_model == 'legacy':
@@ -418,7 +424,7 @@ class RockKit(Instrument):
             spec.pop('shell_model')
         for key in ('shell_overheads', 'shell_ambience', 'kick_rebound', 'floor_contact', 'floor_ring', 'floor_impact',
                     'floor_strike', 'floor_rebound', 'snare_settle', 'stick_pulse', 'rim_response', 'snare_low_mode',
-                    'wire_bloom'):
+                    'wire_bloom', 'hat_contact'):
             if not getattr(self, key):
                 spec.pop(key)
         return spec
@@ -567,7 +573,7 @@ class RockKit(Instrument):
         if gap is not None:
             y = plate_hat(ctx.sr, rng, float(np.clip(v.vel, 0., 1.)), 2.**(kit.tune/12.),
                           kit.decay, gap, kit.hat_color, pedal=name == 'pedal_hat',
-                          loose=kit.hat_model == 'long_ring', diffusion=kit.hat_diffusion)
+                          loose=kit.hat_model == 'long_ring', diffusion=kit.hat_diffusion, contact=kit.hat_contact)
             peak = .22 if name == 'pedal_hat' else .28+.02*gap
         elif name in CYMBALS and (kit.cymbal_model == 'bronze' or name in ('ride_bell', 'china')):
             y = bronze(ctx.sr, rng, name, float(np.clip(v.vel, 0., 1.)), 2.**(kit.tune/12.),
