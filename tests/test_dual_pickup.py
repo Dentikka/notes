@@ -9,6 +9,27 @@ from notes.engine.coil import OPEN
 from notes.engine.dual_pickup import modes
 
 
+def test_partial_beats_preserve_pitch_and_wound_strings():
+    base = SingleCoilGuitar.dual_pick()
+    tuned = replace(base, partial_beats=1.)
+    assert 'partial_beats' not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    for opts in [dict(polarization=0.), dict(bridge_only=True), dict(neck_only=True),
+                 dict(partial_beats=np.nan), dict(partial_beats=1.1)]:
+        with pytest.raises(ValueError, match='partial_beats'):
+            replace(tuned, **opts)
+    for wire, key in [(2, 69), (4, 55), (2, 60)]:
+        freq = 440.*np.exp2((key-69)/12.)
+        v = Voice(freq, key, 1., .7, dict(string=wire))
+        x, y = [m.voice(v, RenderContext(24000, 90), np.random.default_rng(42)) for m in (base, tuned)]
+        if wire == 4 or key == 60:
+            np.testing.assert_array_equal(x, y)
+        else:
+            diff = (x-y)[4800:21600]
+            peak = np.argmax(abs(np.fft.rfft(diff*np.hanning(len(diff)), 24000)))
+            assert min(abs(peak-freq*k) for k in (3, 4)) < 25
+
+
 def test_pickup_balance_relative_levels_and_string_scope():
     sr = 24000
     pairs = []
