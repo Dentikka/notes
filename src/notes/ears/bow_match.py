@@ -5,13 +5,70 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
 import numpy as np
-from scipy.signal import resample_poly
+from scipy.signal import resample_poly, welch
 
 from notes.ears.timbre import TimbreProbe
 from notes.ears.timbre_diagnostics import timbre_signature
 from notes.engine.instruments.orchestral import Cello, Violin
 from notes.engine.mixer import render_score
 from notes.lang.song import Song, Track
+
+
+def fit_violin_air(notes, sr):
+    """Estimate a concert violin's air_mode, or () without a consistent peak.
+
+    Pass (MIDI key, velocity, mono sustain) triples at four or more different
+    pitches above C#5, with at least half a second of stable tone. The low
+    resonance must remain prominent across keys. No audio or phase is stored.
+    """
+    if type(sr) is not int or not 16000 <= sr <= 192000:
+        raise ValueError("expected sample rate between 16 and 192 kHz")
+    groups = {}
+    for key, velocity, audio in notes:
+        x = np.asarray(audio, dtype=float)
+        if (type(key) is not int or not 74 <= key <= 105 or type(velocity) not in (int, float)
+                or not 0 < velocity <= 1 or x.ndim != 1 or len(x) < sr//2 or not np.isfinite(x).all()):
+            raise ValueError("expected high violin notes with velocity and at least 500 ms of mono sustain")
+        f, power = welch(x, sr, nperseg=round(.25*sr))
+        main = power[(f >= 500) & (f < 7500)].sum()
+        if main < 1.e-14:
+            raise ValueError("silent violin sustain")
+        groups.setdefault(key, []).append((velocity, power[f < 500]/main))
+    if len(groups) < 4:
+        raise ValueError("expected at least four distinct pitches")
+    axis = f[f < 500]
+    spectra = np.array([np.median([p for _, p in takes], axis=0) for takes in groups.values()])
+    db = 10.*np.log10(spectra+1.e-18)
+    center = np.median(db, axis=0)
+    region = (axis >= 220) & (axis <= 360)
+    peak = np.flatnonzero(region)[np.argmax(center[region])]
+    distance = abs(axis-axis[peak])
+    near = distance <= 8.
+    sides = (distance >= 36.) & (distance <= 60.)
+    background = np.maximum(np.median(db[:, sides & (axis < axis[peak])], axis=1),
+                            np.median(db[:, sides & (axis > axis[peak])], axis=1))
+    contrast = np.median(db[:, near], axis=1)-background
+    if np.mean(contrast >= 6.) < .75:
+        return ()
+    # Match the half-power width of two cascaded bandpass sections.
+    half = center[peak]-3.
+    left = right = peak
+    while left > 0 and center[left-1] >= half:
+        left -= 1
+    while right+1 < len(axis) and center[right+1] >= half:
+        right += 1
+    width = axis[right]-axis[left]+axis[1]
+    q = np.clip(np.sqrt(np.sqrt(2.)-1.)*axis[peak]/width, 4., 35.)
+    estimates = []
+    for takes in groups.values():
+        levels = np.array([10.*np.log10(p[distance <= 36.].sum()+1.e-18) for _, p in takes])
+        velocities = np.asarray([v for v, _ in takes])
+        anchors = np.unique(velocities)
+        estimates.append(np.interp([.35, .9], anchors, [np.median(levels[velocities == v]) for v in anchors]))
+    soft, loud = np.median(estimates, axis=0)
+    if max(soft, loud) < -50.:
+        return ()
+    return tuple(map(float, (axis[peak], q, np.clip(soft, -60., -12.), np.clip(loud, -60., -12.))))
 
 
 @dataclass(frozen=True)

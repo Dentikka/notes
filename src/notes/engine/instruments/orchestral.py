@@ -1315,7 +1315,8 @@ class BowedString(Instrument):
         highpass = corners['bow_noise_highpass']
         if bridge is not None:
             y = violin_bridge.disperse(y,ctx.sr)
-            noise = violin_bridge.friction(excitation,t,bridge,ctx.sr)/.025
+            noise = violin_bridge.friction(excitation, t, bridge, ctx.sr, air=self.air_mode,
+                                           freq=freq, touch=touch)/.025
             if highpass is not None:
                 noise = filt(noise, "highpass", highpass, ctx.sr, 0.7)
         elif chamber:
@@ -1422,12 +1423,16 @@ class Violin(BowedString):
     bow_capture: float = 0.
     soft_entry: float = 0.
     pressure_rise: float = 0.
+    air_mode: tuple = ()
 
     def __post_init__(self):
         super().__post_init__()
         if self.violin_model not in ('classic', 'concert'):
             raise ValueError('violin_model needs classic or concert')
         violin_bridge.check_string(self.violin_string)
+        object.__setattr__(self, 'air_mode', violin_bridge.air_mode(self.air_mode))
+        if self.air_mode and self.violin_model != 'concert':
+            raise ValueError('air_mode requires the concert model')
         tables = string_responses(self.string_responses, violin_bridge.NAMES, violin_bridge._index)
         if tables and self.violin_model != 'concert':
             raise ValueError('string_responses requires the concert model')
@@ -1456,6 +1461,8 @@ class Violin(BowedString):
             spec.pop('soft_entry')
         if not self.pressure_rise:
             spec.pop('pressure_rise')
+        if not self.air_mode:
+            spec.pop('air_mode')
         if not self.string_responses:
             spec.pop('string_responses')
         return spec
@@ -1467,6 +1474,9 @@ class Violin(BowedString):
         Choose violin_string per note, including within a slur. Auto selects
         the highest available string. bow_capture (0..1) adds a short
         velocity-dependent friction transient once per bow phrase.
+        air_mode (frequency, Q per section, soft dB, loud dB) replaces
+        low friction on high stops. Levels refer to bow_noise=.016 at
+        velocities .35 and .9, respectively. Empty keeps the broad band.
         soft_entry (0..1) eases in the whole stroke by up to 5 dB below
         mf (velocity .65). A note can override it with .param(soft_entry=...).
         pressure_rise (0..1, also per note) blends from the existing entry

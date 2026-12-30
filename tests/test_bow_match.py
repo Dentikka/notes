@@ -3,9 +3,27 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from notes import Cello, Note, Song, Track, Violin, cat
-from notes.ears import TimbreProbe, fit_bow_voice
+from notes.ears import TimbreProbe, fit_bow_voice, fit_violin_air
 from notes.ears.bow_match import _select
 from notes.engine import build_instrument, render_score
+
+
+def test_common_air_mode_ignores_gain_and_absent_peaks():
+    sr = 24000
+    t = np.arange(sr)/sr
+    rows = []
+    for k in (76, 80, 84, 87):
+        x = np.sin(2*np.pi*440*2**((k-69)/12)*t)
+        for velocity, level in [(.35, .1), (.9, .04)]:
+            rows.append((k, velocity, x+level*np.sin(2*np.pi*284*t)))
+    hz, q, soft, loud = fit_violin_air(rows, sr)
+    assert hz == pytest.approx(284.) and 4 <= q <= 35.
+    np.testing.assert_allclose([soft, loud], [-20., -27.96], atol=.05)
+    assert fit_violin_air(rows[:4]+[(k, v, np.sin(2*np.pi*880*t)) for k, v, _ in rows[4:]], sr) == ()
+    with pytest.raises(ValueError):
+        fit_violin_air(rows[:6], sr)
+    with pytest.raises(ValueError):
+        fit_violin_air([(57, .5, x)], sr)
 
 
 def test_reject_one_lucky_pitch_and_keep_baseline_on_ties():

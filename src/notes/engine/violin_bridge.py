@@ -9,6 +9,7 @@ import numpy as np
 from scipy.signal import firwin2, lfilter, oaconvolve
 
 from notes.engine import violin_response as vr
+from notes.engine.dsp import biquad
 
 NAMES = ("G", "D", "A", "E")
 OPEN = np.array([55.0, 62.0, 69.0, 76.0])
@@ -239,10 +240,43 @@ def _friction_filters(sr):
     return tuple(firwin2(2 * max(8, round(0.008 * sr)) + 1, axis, row, fs=sr) for row in curves.T)
 
 
-def friction(white, t, profile, sr):
+def air_mode(values):
+    """A low body resonance excited by the broadband bow force."""
+    if not isinstance(values, (tuple, list)) or len(values) not in (0, 4):
+        raise ValueError("air_mode expects (Hz, Q, soft dB, loud dB) or ()")
+    bounds = ((220., 360.), (4., 35.), (-60., -12.), (-60., -12.))
+    for v, (lo, hi) in zip(values, bounds, strict=False):
+        if (isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, float, np.integer, np.floating))
+                or not lo <= v <= hi):
+            raise ValueError("invalid air_mode resonance")
+    return tuple(map(float, values))
+
+
+@lru_cache(maxsize=32)
+def _air_filter(sr, hz, q):
+    # Two cascaded sections give the observed steep skirts. Normalize
+    # the impulse energy once, independently of stroke duration and seed.
+    b, a = biquad("bandpass", hz, sr, q)
+    impulse = np.zeros(round(.5*sr))
+    impulse[0] = 1.
+    y = lfilter(b, a, lfilter(b, a, impulse))
+    return b, a, np.sqrt(np.sum(y*y))
+
+
+def friction(white, t, profile, sr, *, air=(), freq=None, touch=None):
     result = np.zeros_like(white)
-    for kernel, levels in zip(_friction_filters(sr), profile.levels.T, strict=True):
-        result += oaconvolve(white, kernel, mode="same") * np.interp(t, profile.t, levels)
+    for i, (kernel, levels) in enumerate(zip(_friction_filters(sr), profile.levels.T, strict=True)):
+        band = oaconvolve(white, kernel, mode="same") * np.interp(t, profile.t, levels)
+        if air and i == 0:
+            hz, q, soft, loud = air
+            b, a, norm = _air_filter(sr, hz, q)
+            mode = lfilter(b, a, lfilter(b, a, white))/norm
+            level = np.interp(touch, (.35, .9), (soft, loud))
+            # Only replace the low band when it lies below the played
+            # pitch. Follow the pitch path continuously during a slur.
+            mix = np.clip((freq-400.)/180., 0., 1.)
+            band += mix*(.025/.016*10.**(level/20.)*mode-band)
+        result += band
     return result
 
 
