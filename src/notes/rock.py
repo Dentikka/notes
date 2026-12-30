@@ -1,5 +1,6 @@
 """Playable rock guitar strips. The complete performance is baked into the IR."""
 from dataclasses import dataclass, replace
+from math import isfinite, log10
 from random import Random
 
 from notes.engine import Cabinet, Delay, Fader, Filter, Room, SingleCoilGuitar, TwoStageDrive
@@ -10,6 +11,68 @@ from notes.lang.guitar import guitar_legato
 from notes.lang.song import Track
 
 _ROLES = {"lead": (14., .035), "harmony": (6.2, .41), "left": (-3.4, -.8), "right": (-3., .8)}
+
+
+@dataclass(frozen=True)
+class FretDynamics:
+    """Arrival dB at fret nine for strings 1–6, then slopes per six frets and semitone."""
+
+    hammer: tuple[float, ...]
+    pull: tuple[float, ...]
+
+    def __post_init__(self):
+        for key in ('hammer', 'pull'):
+            row = getattr(self, key)
+            if (not isinstance(row, (tuple, list)) or len(row) != 8
+                    or any(type(x) not in (int, float) or not isfinite(x) for x in row)):
+                raise ValueError('expected eight finite coefficients per direction')
+            object.__setattr__(self, key, tuple(map(float, row)))
+
+    def level(self, string, previous, current):
+        if type(string) is not int or not 1 <= string <= 6 or not isfinite(previous) or not isfinite(current):
+            raise ValueError('expected string 1..6 and finite pitches')
+        start = _STANDARD_TUNING[6-string]
+        if min(previous, current) < start or previous == current:
+            raise ValueError('expected a playable change of fret')
+        row = self.hammer if current > previous else self.pull
+        fret = min(20., current-start)
+        steps = min(3., abs(current-previous))
+        value = row[string-1]+row[6]*(fret-9.)/6.+row[7]*(steps-2.)
+        return max(-8., min(2. if current > previous else 0., value))
+
+    def apply(self, events, *, overwrite=False, max_drop_db=7.):
+        """Set targets on a single fingered lead, keeping explicit levels by default.
+
+        Bound accumulated transfer loss relative to the last pick. Written
+        velocity changes remain independent of that budget. Hand-written
+        targets reset the budget and become the new reference.
+        """
+        if (type(overwrite) is not bool or type(max_drop_db) not in (int, float)
+                or not 0 <= max_drop_db <= 24):
+            raise ValueError("invalid overwrite or max_drop_db")
+        result = []
+        transfer = 0.
+        for note in events:
+            if not note.pitched or (result and (note.track != result[-1].track or note.time <= result[-1].time)):
+                raise ValueError("expected an ordered, monophonic guitar line")
+            if note.param("legato"):
+                string = note.param("string")
+                if not result or string != result[-1].param("string") or not note.vel or not result[-1].vel:
+                    raise ValueError("expected a linked note on the previous string")
+                if overwrite or note.param("fret_level_db") is None:
+                    prev = result[-1]
+                    level = self.level(string, prev.pitch, note.pitch)
+                    step = max(-max_drop_db-transfer, min(2.-transfer, level))
+                    transfer += step
+                    accent = max(-6., min(6., 20.*log10(note.vel/prev.vel)))
+                    params = dict(note.params, fret_level_db=max(-24., min(6., step+accent)))
+                    note = replace(note, params=tuple(sorted(params.items())))
+                else:
+                    transfer = 0.
+            else:
+                transfer = 0.
+            result.append(note)
+        return tuple(result)
 
 
 def _rhythm(events, right):
@@ -65,7 +128,7 @@ def finger_vibrato(duration, *, wire=1, seed=0, slow=False, strength=1.):
     return tuple(pulses)
 
 
-def _lead(events, tempo, ballad, reset, finger):
+def _lead(events, tempo, ballad, reset, finger, fret_levels):
     line = guitar_legato(events, tempo, gap=.28 if ballad else .15, reach=5, group_size=4)
     for i, note in enumerate(line):
         params = dict(note.params)
@@ -75,7 +138,8 @@ def _lead(events, tempo, ballad, reset, finger):
         if params["legato"]:
             params.pop("slide", None)
             params.pop("slide_time", None)
-            params.setdefault("fret_level_db", .9 if note.pitch > line[i-1].pitch else -.45)
+            if fret_levels is None:
+                params.setdefault("fret_level_db", .9 if note.pitch > line[i-1].pitch else -.45)
         elif reset and params.get("slide"):
             params["slide"] *= .64
             params["slide_time"] = min(duration*.24, .105)
@@ -108,14 +172,17 @@ class _RockTrack(Track):
     role: str
     ballad: bool
     finger: float | FingerStyle | FingerHand
+    fret_levels: FretDynamics | None
 
     def phrase(self, events, tempo, *, reset=False):
         if self.role in ("left", "right"):
             return tuple(_rhythm(events, self.role == "right"))
-        return tuple(_lead(events, tempo, self.ballad, reset, self.finger))
+        line = tuple(_lead(events, tempo, self.ballad, reset, self.finger, self.fret_levels))
+        return self.fret_levels.apply(line) if self.fret_levels else line
 
 
-def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., finger=0., dynamics=0., tight=False):
+def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., finger=0., dynamics=0., tight=False,
+                fret_levels=None):
     """Make a lead, harmony, left or right guitar track for Song.
 
     The rock style lets long notes decay. The ballad style sustains them.
@@ -127,6 +194,8 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
     notes. Pass a FingerStyle for measured timing and excursion instead.
     Explicit vibrato on a note takes precedence.
     dynamics (0..1) restores string accents and decay after clipping.
+    fret_levels accepts FretDynamics for lead or harmony. Explicit
+    fret_level_db on an individual note always takes priority.
     tight=True routes rhythm guitars through one bass-compensated
     amp per take before panning, keeping drive independent of stereo position.
     """
@@ -135,6 +204,8 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
     if isinstance(output_db, bool) or not isinstance(output_db, (int, float)) or not -120 <= output_db <= 24:
         raise ValueError("output_db must be in [-120,24]")
     lead = role in ("lead", "harmony")
+    if fret_levels is not None and (not lead or not isinstance(fret_levels, FretDynamics)):
+        raise ValueError('fret_levels requires FretDynamics and a melodic role')
     if type(tight) is not bool or (tight and lead):
         raise ValueError("tight requires a boolean and a rhythm role")
     if ((not isinstance(finger, (FingerStyle, FingerHand))
@@ -144,6 +215,7 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
     ballad, right = style == "ballad", role == "right"
     gain, default_pan = _ROLES[role]
     guitar = SingleCoilGuitar.dual_pick(
+        match_fret_level=fret_levels is not None,
         amplified=False, linked_stops=True, fret_response=1., pick_softness=1.,
         pick_focus=1., length_loss=1., wire_dispersion=1., wound_loss=1., b_string_loss=1.,
         upper_balance=.38 if lead else 0., pick_return=.26, pull_off_level=.2 if lead else 0.,
@@ -172,7 +244,7 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
     if output_db:
         fx += (Fader(points=((0, output_db),)),)
     return _RockTrack(name, guitar, fx, gain, default_pan if pan is None else pan,
-                      role=role, ballad=ballad, finger=finger)
+                      role=role, ballad=ballad, finger=finger, fret_levels=fret_levels)
 
 
 def revoice_rock_guitars(score, roles, *, style="rock", reset_touch=False, finger=0.):

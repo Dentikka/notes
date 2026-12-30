@@ -187,6 +187,7 @@ class SingleCoilGuitar(Instrument):
     wide_colour: float | tuple[float, ...] = 0.
     mode_beating: float = 0.
     wide_decay: float = 0.
+    match_fret_level: bool = False
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -252,6 +253,8 @@ class SingleCoilGuitar(Instrument):
         For a specific linked hammer-on or pull-off, fret_level_db
         (-24..6 dB) sets the string RMS relative to the preceding note.
         This takes precedence over pull_off_level and relative velocity.
+        match_fret_level measures the target over the same 40 ms windows
+        as the DI analyzer, skipping the initial finger transient.
         """
         options = dict(pick_model='dual', pick_lead=electric_launch.MAX_LEAD, polarization=.12)
         return cls.wide_pick(**{**options, **overrides})
@@ -300,6 +303,8 @@ class SingleCoilGuitar(Instrument):
 
     def __post_init__(self):
         validate_sympathetic(self)
+        if type(self.match_fret_level) is not bool or (self.match_fret_level and not self.linked_stops):
+            raise ValueError('match_fret_level requires linked_stops and a boolean')
         object.__setattr__(self, 'mode_beating', _control('mode_beating', self.mode_beating, 0., 1.))
         object.__setattr__(self, 'wide_decay', _control('wide_decay', self.wide_decay, 0., 1.))
         if self.wide_decay and (self.voicing != 'wide' or self.pick_model != 'fixed'):
@@ -491,6 +496,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('wide_decay')
         if not self.linked_stops:
             spec.pop('linked_stops')
+        if not self.match_fret_level:
+            spec.pop('match_fret_level')
         if not self.fret_response:
             spec.pop('fret_response')
         if not self.neck_only:
@@ -922,7 +929,8 @@ class SingleCoilGuitar(Instrument):
             if self.pull_off_level and v.pitch < incoming.previous_pitch:
                 target = dual_pickup.pull_off_gain(i, v.pitch-OPEN[i], incoming.previous_pitch-v.pitch,
                                                    self.pull_off_level)
-            incoming.arrive(sound, ctx.sr, v.vel, target, level_db=level_db)
+            incoming.arrive(sound, ctx.sr, v.vel, target, level_db=level_db,
+                            gate=gate if self.match_fret_level else None)
         if outgoing is not None:
-            outgoing.depart(sound, ctx.sr)
+            outgoing.depart(sound, ctx.sr, match_level=self.match_fret_level)
         return sound
