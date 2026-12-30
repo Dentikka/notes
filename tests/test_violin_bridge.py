@@ -11,6 +11,37 @@ from notes.engine.violin_bridge import _weights, envelope
 from notes.export.midi import write_midi
 
 
+@pytest.mark.parametrize("rate", [16000, 24000, 44100])
+def test_violin_lift_preserves_stroke_and_releases_upper_modes_first(rate):
+    base = Violin.chamber(vibrato=0., bow_noise=0., bow_texture=0., bow_grain=0.)
+    tuned = replace(base, bow_release=1.)
+    assert 'bow_release' not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    with pytest.raises(ValueError, match='bow_release'):
+        Violin(bow_release=1.)
+    for bad in (True, np.nan, 1.1, -.1):
+        with pytest.raises(ValueError, match='bow_release'):
+            replace(base, bow_release=bad)
+    np.testing.assert_array_equal(wave(base, 65, sr=rate), wave(tuned, 65, sr=rate))
+    a, b = [wave(g, 81, sr=rate, length=1., vel=.9) for g in (base, tuned)]
+    np.testing.assert_array_equal(a[:rate], b[:rate])
+    assert len(a) == len(b) and b[-1] == 0.
+    def power(x):
+        u = x[round(1.16*rate):round(1.22*rate)]
+        f = np.fft.rfftfreq(len(u), 1./rate)
+        p = abs(np.fft.rfft(u*np.hanning(len(u))))**2
+        return p[f > 1300].sum()/p[f < 1300].sum()
+    assert power(b) < .05*power(a)
+
+
+def test_violin_lift_only_at_end_of_connected_bow():
+    model = Violin.chamber()
+    notes = dict(bow_points=((0., 0., .4), (.25, 0., .4), (.3, 5., .9), (.7, 5., .9)))
+    a, b = [wave(replace(model, bow_release=v), 69, sr=24000, length=.7, **notes) for v in (0., 1.)]
+    np.testing.assert_array_equal(a[:16800], b[:16800])
+    assert not np.array_equal(a[16800:], b[16800:])
+
+
 def test_entry_fit_recovers_common_and_friction_gains():
     sr = 24000
     t = np.arange(sr)/sr

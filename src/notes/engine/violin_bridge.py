@@ -95,7 +95,24 @@ def onset_scale(gate, attack):
     return max(0.001, attack) / 0.12 * np.clip(gate / 0.95, 0.06, 1.0)
 
 
-def envelope(t, gate, attack, release, initial, final, *, soft_entry=0., pressure_rise=0.):
+def release_clock(t, gate, release):
+    """Elapsed seconds on the nominal chamber violin release clock."""
+    tail = release * np.clip(.17+.6*gate, .2, 1.)
+    return np.maximum(t-gate, 0.)*(.39/max(tail, 1.e-9))
+
+
+def release_gains(age, final, strength):
+    """Relative loss of upper modes and lingering low friction at bow lift."""
+    depth = np.interp(final, DYNAMICS, (3., 10., 16., 24.))
+    start = np.interp(final, DYNAMICS, (.09, .065, .045, .025))
+    fraction = np.clip((age-start)/.135, 0., 1.)
+    upper = -depth*fraction**2*(3.-2.*fraction)
+    low = np.interp(age, (0., .045, .125, .24, .39), (0., 0., 4., 5., 0.))
+    low *= np.interp(final, DYNAMICS, (1., 1., .85, .15))
+    return 10.**(strength*upper/20.), 10.**(strength*low/20.)
+
+
+def envelope(t, gate, attack, release, initial, final, *, soft_entry=0., pressure_rise=0., lift=0.):
     """Relative dB for a sustained bow. Compress the gesture for short gates."""
     if gate <= 0:
         return np.zeros_like(t)
@@ -136,9 +153,14 @@ def envelope(t, gate, attack, release, initial, final, *, soft_entry=0., pressur
         ],
     )[0]
     tail = release * np.clip(0.17 + 0.6 * gate, 0.2, 1.0)
-    down = np.interp(
-        t - gate, (-min(0.21, 0.21 * gate), 0.0, 0.1 * tail, 0.2 * tail, 0.44 * tail, 0.7 * tail, tail), fall
-    )
+    clock = t-gate
+    if lift:
+        # Preserve the last held sample and the end time. The low string
+        # mode initially decays more slowly, then rejoins the usual curve.
+        age = release_clock(t, gate, release)
+        lag = np.interp(age, (0., .04, .08, .14), (0., .018, .021, 0.))
+        clock = clock-lift*lag*tail/.39
+    down = np.interp(clock, (-min(0.21, 0.21 * gate), 0., .1*tail, .2*tail, .44*tail, .7*tail, tail), fall)
     fade = np.clip(time / 0.006, 0.0, 1.0) * np.clip((gate + tail - t) / 0.003, 0.0, 1.0)
     return 0.88 * fade * 10.0 ** ((up + down) / 20.0)
 
