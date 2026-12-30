@@ -18,6 +18,42 @@ def hit(pitch, kit=KIT, sr=44100, seed=27, **params):
     return kit.voice(voice, RenderContext(sr, 60), np.random.default_rng(seed))
 
 
+def test_stick_dynamics_are_monotone_and_keep_velocity_extremes():
+    from notes.engine.dsp import vel_gain
+    from notes.engine.hi_hat import stick_gain
+
+    for gap in (0., .3, .7, 1.):
+        for amount in (.25, 1.):
+            curve = [vel_gain(v)*stick_gain(v, gap, amount) for v in np.linspace(0., 1., 1025)]
+            assert curve[0] == 0. and curve[-1] == 1.
+            assert min(np.diff(curve)) > 0.
+
+
+@pytest.mark.parametrize("model", ["plates", "long_ring"])
+def test_hat_touch_scales_without_retiming_or_recolouring(model):
+    from notes.engine import build_instrument
+
+    base = replace(KIT, hat_model=model)
+    kit = replace(base, hat_touch=1.)
+    assert 'hat_touch' not in base.to_spec()
+    assert build_instrument(kit.to_spec()) == kit
+    for pitch in (36, 44, 49):
+        np.testing.assert_array_equal(hit(pitch, base), hit(pitch, kit))
+        with pytest.raises(ValueError, match="hat_touch"):
+            hit(pitch, kit, hat_touch=.5)
+    for gap in (0., .4, 1.):
+        x = hit(42, kit, hat_openness=gap)
+        y = hit(42, kit, hat_openness=gap, hat_touch=0.)
+        np.testing.assert_array_equal(y, hit(42, base, hat_openness=gap))
+        assert np.linalg.norm(x) > np.linalg.norm(y)
+        np.testing.assert_allclose(x/abs(x).max(), y/abs(y).max(), atol=1e-12)
+    for bad in (True, -1., 1.1, np.nan):
+        with pytest.raises(ValueError, match="hat_touch"):
+            replace(base, hat_touch=bad)
+    with pytest.raises(ValueError, match="hat_touch"):
+        RockKit(hat_touch=1.)
+
+
 @pytest.mark.parametrize("model", ["plates", "long_ring"])
 def test_plate_contact_only_on_closed_or_part_open_hits(model):
     base = replace(KIT, hat_model=model)
