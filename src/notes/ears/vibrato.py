@@ -361,6 +361,35 @@ def bow_spread(audio, sr, pitch, *, count=3):
     return db.std(axis=1)
 
 
+def fit_bow_balance(keys, recorded, rendered):
+    """Pool paired harmonic levels (dB, fundamental first) into a bow_balance.
+
+    Use one timbre per fit and render with bow_balance disabled. Each row
+    can have its own overall gain. Equal weight per MIDI key avoids bias
+    from repeated takes. Ignore weak partials and shrink small corrections.
+    """
+    keys = np.asarray(keys)
+    ref, dry = (np.asarray(x, dtype=float) for x in (recorded, rendered))
+    if (keys.ndim != 1 or keys.dtype.kind not in 'iu' or np.any((keys < 0) | (keys > 127))
+            or ref.ndim != 2 or dry.shape != ref.shape or len(ref) != len(keys)
+            or not 4 <= ref.shape[1] <= 27 or not np.isfinite(ref).all() or not np.isfinite(dry).all()):
+        raise ValueError("expected paired rows of 4..27 harmonic levels and integer MIDI keys")
+    pitches = np.unique(keys)
+    if len(pitches) < 3:
+        raise ValueError("expected at least three distinct pitches")
+
+    def relative(levels):
+        scale = np.log(10.)/10.
+        return levels - np.logaddexp.reduce(levels*scale, axis=1, keepdims=True)/scale
+
+    ref, dry = relative(ref), relative(dry)
+    weight = np.interp(np.minimum(ref, dry), (-48., -32.), (0., 1.))
+    delta = (ref-dry)*weight
+    typical = np.median([np.median(delta[keys == key], axis=0) for key in pitches], axis=0)
+    gains = np.sign(typical)*np.maximum(0., np.abs(typical)-.75)
+    return tuple(map(float, np.clip(gains, -12., 12.)))
+
+
 def fit_bow_variation(keys, recorded, rendered):
     """Estimate a bow_variation table for one instrument from paired level spreads.
 
