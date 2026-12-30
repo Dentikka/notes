@@ -272,10 +272,10 @@ def friction(white, t, profile, sr, *, air=(), freq=None, touch=None):
             b, a, norm = _air_filter(sr, hz, q)
             mode = lfilter(b, a, lfilter(b, a, white))/norm
             level = np.interp(touch, (.35, .9), (soft, loud))
-            # Only replace the low band when it lies below the played
-            # pitch. Follow the pitch path continuously during a slur.
+            # Keep the original broadband contact. Follow the pitch
+            # path continuously during a slur into the upper register.
             mix = np.clip((freq-400.)/180., 0., 1.)
-            band += mix*(.025/.016*10.**(level/20.)*mode-band)
+            band += mix*(.025/.016*10.**(level/20.)*mode)
         result += band
     return result
 

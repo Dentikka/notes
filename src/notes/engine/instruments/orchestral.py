@@ -1474,8 +1474,8 @@ class Violin(BowedString):
         Choose violin_string per note, including within a slur. Auto selects
         the highest available string. bow_capture (0..1) adds a short
         velocity-dependent friction transient once per bow phrase.
-        air_mode (frequency, Q per section, soft dB, loud dB) replaces
-        low friction on high stops. Levels refer to bow_noise=.016 at
+        air_mode (frequency, Q per section, soft dB, loud dB) adds a low
+        resonance on high stops. Levels refer to bow_noise=.016 at
         velocities .35 and .9, respectively. Empty keeps the broad band.
         soft_entry (0..1) eases in the whole stroke by up to 5 dB below
         mf (velocity .65). A note can override it with .param(soft_entry=...).
