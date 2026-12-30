@@ -5,7 +5,58 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from notes.ears.timbre import _aligned
+from notes.ears.timbre import _aligned, timbre_onset
+
+_EDGES = (30, 120, 500, 2000, 5000, 9500)
+
+
+def _windows(x, rate):
+    cuts = [0, round(.08*rate), round(.25*rate), round(.50*rate)]
+    for name, a, b in zip(("attack", "body", "tail"), cuts[:-1], cuts[1:], strict=True):
+        yield name, x[:, a:b]
+
+
+def _bands(seg, rate):
+    n = seg.shape[-1]
+    window = np.hanning(n)
+    transform = np.fft.rfft(seg * window, axis=-1)
+    power = np.mean(abs(transform) ** 2, axis=0)
+    indices = np.searchsorted(np.fft.rfftfreq(n, 1 / rate), _EDGES)
+    return np.diff(np.r_[0.0, np.cumsum(power)][indices]), n*np.sum(window**2)/2
+
+
+def timbre_contrast(audio, background, rate, *, onset_sample=None):
+    """Band levels above a separate room-tone excerpt in dB.
+
+    Both clips must use the same channels and gain. Supply at least 250 ms
+    of background without instrument sound. Compare each timbre_signature
+    band to median power in overlapping background windows of equal length.
+    This measures signal plus noise relative to noise, not a clean signal.
+    """
+    x, bg = np.atleast_2d(audio, background)
+    if (not isinstance(rate, (int, np.integer)) or not 22050 <= rate <= 96000
+            or x.ndim != 2 or bg.ndim != 2 or len(x) not in (1, 2) or len(bg) != len(x)
+            or any(y.dtype.kind != 'f' or not np.isfinite(y).all() for y in (x, bg))):
+        raise ValueError("expected matching finite mono or stereo clips at 22050 to 96000 Hz")
+    if onset_sample is None:
+        onset_sample = timbre_onset(x, rate)
+    if (isinstance(onset_sample, (bool, np.bool_)) or not isinstance(onset_sample, (int, np.integer))
+            or not 0 <= onset_sample <= x.shape[1]-round(.5*rate) or bg.shape[1] < round(.25*rate)):
+        raise ValueError("need 500 ms after onset and 250 ms of background")
+    x = x[:, onset_sample:onset_sample+round(.5*rate)].astype(float)
+    peak = float(np.max(abs(x)))
+    if not peak or not np.any(bg):
+        raise ValueError("silent note or missing room tone")
+    out = {}
+    for name, seg in _windows(x/peak, rate):
+        n = seg.shape[1]
+        power, norm = _bands(seg, rate)
+        starts = np.arange(0, bg.shape[1]-n+1, n//2)
+        noise = np.median([_bands(bg[:, i:i+n]/peak, rate)[0] for i in starts], axis=0)
+        levels = 10.*np.log10(np.maximum(power, norm*1.e-14)/np.maximum(noise, norm*1.e-14))
+        for lo, hi, value in zip(_EDGES[:-1], _EDGES[1:], levels, strict=True):
+            out[f"{name}/{lo}-{hi}"] = float(value)
+    return out
 
 
 @dataclass(frozen=True)
@@ -79,23 +130,16 @@ def timbre_signature(audio: np.ndarray, rate: int, *, local: bool = False,
     if x.ndim != 2 or len(x) not in (1, 2) or x.dtype.kind != "f" or not np.isfinite(x).all():
         raise ValueError("expected finite mono or stereo floating point audio")
     x = _aligned(x.astype(float), int(rate), 0.5, reference=True, onset_sample=onset_sample)
-    cuts = [0, round(0.08 * rate), round(0.25 * rate), x.shape[1]]
     levels = {}
     features = {}
-    edges = [30, 120, 500, 2000, 5000, 9500]
-    for name, a, b in zip(("attack", "body", "tail"), cuts[:-1], cuts[1:], strict=True):
-        seg = x[:, a:b]
+    for name, seg in _windows(x, rate):
         levels[name] = float(10 * np.log10(max(1.0e-10, np.mean(seg**2))))
-        window = np.hanning(b - a)
-        transform = np.fft.rfft(seg * window, axis=-1)
-        power = np.mean(abs(transform) ** 2, axis=0)
-        indices = np.searchsorted(np.fft.rfftfreq(b - a, 1 / rate), edges)
-        bands = np.diff(np.r_[0.0, np.cumsum(power)][indices])
+        bands, norm = _bands(seg, rate)
         # Stop normalizing up the recording floor below -40 dB relative
         # to the early peak. Parseval for a one-sided windowed spectrum.
-        floor = 1.0e-4 * (b - a) * np.sum(window**2) / 2
+        floor = 1.0e-4 * norm
         relative = np.maximum(1.0e-5, bands / max(floor, bands.sum()))
-        for lo, hi, energy in zip(edges[:-1], edges[1:], relative, strict=True):
+        for lo, hi, energy in zip(_EDGES[:-1], _EDGES[1:], relative, strict=True):
             features[f"{name}/{lo}-{hi}"] = float(10 * np.log10(energy))
     if not local:
         peak = max(levels.values())
@@ -179,6 +223,8 @@ def diagnose_timbre(
     held: Mapping[str, tuple[Mapping[str, float], Mapping[str, float]]],
     *,
     margin_db: float = 1.0,
+    contrast: Mapping[str, Mapping[str, float]] | None = None,
+    min_contrast_db: float = 10.,
 ) -> TimbreDiagnosis:
     """Choose one signed diagnostic on fit pairs and check it unchanged on held pairs.
 
@@ -186,6 +232,10 @@ def diagnose_timbre(
     before calling. Positive means louder or more prominent in the synthesis.
     Require at least 75% agreement beyond the margin, then prefer more votes,
     then larger median difference. This is not a human listening score.
+    Optionally supply timbre_contrast for every reference in both sets.
+    Missing or low-contrast bands cannot vote and still count toward the
+    required 75%. Non-band features are omitted in this mode. Held cases
+    without support are inconclusive; held_db is zero if none qualify.
     """
     if len(fit) < 3 or not held or set(fit).intersection(held):
         raise ValueError("need three fitting cases and a disjoint nonempty check set")
@@ -208,17 +258,38 @@ def diagnose_timbre(
 
     train = differences(fit)
     test = differences(held)
-    center = np.median(train, axis=0)
-    votes = np.sum(train * np.sign(center) >= margin_db, axis=0)
+    if not np.isfinite(min_contrast_db) or min_contrast_db < 0:
+        raise ValueError("expected finite nonnegative minimum contrast")
+
+    def supported(pairs):
+        if contrast is None:
+            return np.ones((len(pairs), len(names)), dtype=bool)
+        if any(key not in contrast for key in pairs):
+            raise ValueError("missing reference contrast")
+        mask = np.zeros((len(pairs), len(names)), dtype=bool)
+        for i, key in enumerate(pairs):
+            for j, name in enumerate(names):
+                if name in contrast[key]:
+                    level = float(contrast[key][name])
+                    if not np.isfinite(level):
+                        raise ValueError("nonfinite reference contrast")
+                    mask[i, j] = level >= min_contrast_db
+        return mask
+
+    valid, check = supported(fit), supported(held)
+    center = np.array([np.median(col[ok]) if ok.any() else 0.
+                       for col, ok in zip(train.T, valid.T, strict=True)])
+    votes = np.sum(valid & (train * np.sign(center) >= margin_db), axis=0)
     best = max(range(len(names)), key=lambda j: (votes[j], abs(center[j])))
     if votes[best] < 0.75 * len(fit):
         return TimbreDiagnosis(None, 0.0, 0.0, 0, 0, len(held))
-    delta = test[:, best] * np.sign(center[best])
+    measured = test[check[:, best], best]
+    delta = measured * np.sign(center[best])
     return TimbreDiagnosis(
         names[best],
         float(center[best]),
-        float(np.median(test[:, best])),
+        float(np.median(measured)) if len(measured) else 0.,
         int(sum(delta >= margin_db)),
         int(sum(delta <= -margin_db)),
-        int(sum(abs(delta) < margin_db)),
+        len(held)-len(measured)+int(sum(abs(delta) < margin_db)),
     )
