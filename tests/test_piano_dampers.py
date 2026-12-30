@@ -17,6 +17,33 @@ SR = 16000
 PIANO = Piano(model='hammer_damped')
 
 
+def test_treble_catch_delays_only_short_dry_keys_and_freezes_under_pedal():
+    base = Piano.grand(damper_model="graded")
+    tuned = replace(base, treble_catch=1.)
+    assert 'treble_catch' not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    for bad in (True, -1., 1.1, np.nan):
+        with pytest.raises(ValueError, match='treble_catch'):
+            replace(base, treble_catch=bad)
+    with pytest.raises(ValueError, match='treble_catch'):
+        Piano.grand(treble_catch=.5)
+    for key, dur, motion in [(84, .02, ()), (72, .02, ()), (89, .02, ()),
+                             (84, .12, ()), (84, .02, ((0., .5), (.08, 0.)))]:
+        note = Voice(440*2**((key-69)/12), key, dur, .6, {}, damper_motion=motion)
+        a, b = [m.voice(note, RenderContext(SR, 90), np.random.default_rng(42)) for m in (base, tuned)]
+        if key == 84 and not motion and dur < .12:
+            np.testing.assert_array_equal(a[:320], b[:320])
+            assert np.linalg.norm(b[1600:2400]) > np.linalg.norm(a[1600:2400])
+        else:
+            np.testing.assert_array_equal(a, b)
+
+    points = ((0., 0.), (.12, 1.), (.22, 0.))
+    for a, b in zip(*(graded_curves(points, 84, SR, 2., .18, treble_catch=x) for x in (0., 1.)), strict=True):
+        assert np.all(np.diff(b) <= 1.e-12)
+        assert b[SR//5] == pytest.approx(b[SR*13//100])
+        np.testing.assert_array_equal(a[SR//2:], b[SR//2:])
+
+
 def test_felt_return_accounts_for_damper_travel_without_restarting_decay():
     def curves(points, amount=1.):
         return graded_curves(points, 55, SR, 2., .18, felt_return=amount)

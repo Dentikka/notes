@@ -142,7 +142,8 @@ _PROFILE = (
 )
 
 
-def graded_curves(motion, pitch, sr, limit, release, *, preparation=0., felt_return=0., pedal_contact=0.):
+def graded_curves(motion, pitch, sr, limit, release, *, preparation=0., felt_return=0., pedal_contact=0.,
+                  treble_catch=0.):
     """Independent post-contact gains for the fundamental and overtone group."""
     motion = _motion(motion)
     fast, slow, share, lag, rate_change, mix_change = (np.interp(pitch, _KEYS, a) for a in _PROFILE)
@@ -162,6 +163,12 @@ def graded_curves(motion, pitch, sr, limit, release, *, preparation=0., felt_ret
         slow *= 1. - felt_return*relief
     budget = .012+65./(min(fast, slow)*scale*min(1., 1.+rate_change))
     exposure = _exposure(motion, sr, limit, budget, delay)
+    if treble_catch and pitch < 89. and motion[0][1] == 0.:
+        # A brief key stroke delays first contact. The felt catches up
+        # on the same exposure clock, so re-pedalling freezes both losses.
+        lag = np.interp(pitch, (72., 76., 86.), (0., .015, .035))
+        phase = np.clip((exposure-.14)/.10, 0., 1.)
+        exposure -= lag*treble_catch*(1.-preparation)*(1.-phase**2*(3.-2.*phase))
     if pedal_contact and felt_return and depth and travel:
         # Felt starts brushing the string before the damper fully seats.
         # Express the transition in accumulated contact time so lifting
@@ -180,12 +187,15 @@ def graded_curves(motion, pitch, sr, limit, release, *, preparation=0., felt_ret
     return gains(contact, share), gains(contact*(1.+rate_change), np.clip(share*(1.+mix_change), .01, .85))
 
 
-def render_graded(render_key, v, ctx, rng, *, limit, release, felt_return=0., pedal_contact=0.):
+def render_graded(render_key, v, ctx, rng, *, limit, release, felt_return=0., pedal_contact=0.,
+                  treble_catch=0.):
     """Damp string modes but let the independently excited board decay naturally."""
     strike = getattr(v, 'strike', None)
     early = strike.preparation if strike is not None else 0.
+    if treble_catch:
+        treble_catch *= np.interp(v.dur, (.025, .12), (1., 0.))
     low, high = graded_curves(v.damper_motion, v.pitch, ctx.sr, limit, release, preparation=early,
-                              felt_return=felt_return, pedal_contact=pedal_contact)
+                              felt_return=felt_return, pedal_contact=pedal_contact, treble_catch=treble_catch)
     gate = ctx.samples(v.dur)
     n = gate+len(low)
     extended = replace(v, dur=n/ctx.sr, damper_motion=())
