@@ -17,6 +17,24 @@ def play(kit, rate=22050, vel=0.71, key=38, seed=59, **params):
     return kit.voice(v, RenderContext(rate, 100.0), np.random.default_rng(seed))
 
 
+def test_studio_wire_bloom_only_changes_engaged_snare():
+    base = RockKit.acoustic(stick_pulse=1., snare_settle=1., snare_low_mode=1.)
+    kit = replace(base, wire_bloom=1.)
+    assert "wire_bloom" not in base.to_spec()
+    for bad in (True, np.nan, -.1, 1.1):
+        with pytest.raises(ValueError, match="wire_bloom"):
+            replace(base, wire_bloom=bad)
+    with pytest.raises(ValueError, match="wire_bloom"):
+        RockKit.acoustic(snare_model="club", wire_bloom=1.)
+    for opts in (dict(key=36), dict(rimshot=1.), dict(snare_mute=1.), dict(snare_model="club"), dict(wires=0.)):
+        np.testing.assert_array_equal(play(base, **opts), play(kit, **opts))
+    for rate in (16000, 44100, 96000):
+        a, b = [play(model, rate) for model in (base, kit)]
+        assert np.isfinite(b).all() and not np.array_equal(a, b)
+        np.testing.assert_array_equal(play(base, rate, wire_bloom=1.), b)
+        np.testing.assert_array_equal(play(kit, rate, wire_bloom=0.), a)
+
+
 def test_studio_low_mode_changes_energy_distribution_only():
     base = RockKit.acoustic(stick_pulse=1., snare_settle=1.)
     kit = replace(base, snare_low_mode=1.)

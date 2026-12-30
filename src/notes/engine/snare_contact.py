@@ -175,10 +175,19 @@ def _modes(profile, weights, t, u, tune, v, wires, mute, rim, rng, sr):
     return y
 
 
-def _contact(weights, u, rng, sr, brightness, wire_tau, settle=0.):
+def _contact(weights, u, rng, sr, brightness, wire_tau, settle=0., bloom=0., velocity=0.):
     """Energy of the initial crack, rebounds and diffuse wire buzz in each band."""
     noise = np.zeros_like(u)
     times = np.asarray(NOISE_TIMES)
+    if bloom:
+        # A soft stroke takes longer to excite the wires fully. Work on
+        # noise-band power only and leave the phase of the heads alone.
+        soft = np.clip((.8-velocity)/.5, 0., 1.)
+        wire_db = np.interp(u, (0., .0016, .003, .007, .011, .015, .034, .065, .105, .17),
+                            (-11., -10., 3.-4.*soft, 1.-3.*soft, 5.+2.*soft, 1.+soft,
+                             2.*soft, 1.+3.*soft, 2.+3.*soft, 0.))
+        buzz_db = np.interp(u, (0., .004, .009, .03, .065, .11, .16),
+                            (-1.5, -1.5, -.8, -.9, 0., .6, 0.))
     states = []
     for j, tau in enumerate(times):
         if j == len(times) - 1:
@@ -202,6 +211,9 @@ def _contact(weights, u, rng, sr, brightness, wire_tau, settle=0.):
             db = np.interp(u, (0., .003, .006, .009, .015, .08, .14, .2),
                            (0., 0., -6., -4., depth, depth, .3*depth, 0.))
             envelope *= 10.**(settle*db/10.)
+        if bloom and center >= 2230:
+            color = buzz_db if center < 4690 else .5*(buzz_db+wire_db) if center == 4690 else wire_db
+            envelope *= 10.**(bloom*color/10.)
         noise += filt_noise * np.sqrt(envelope) / np.sqrt(2.0 * center * 0.52 / sr)
     if brightness:
         noise += brightness * filt(noise, "highpass", min(3900.0, 0.36 * sr), sr, 0.7) * np.exp(-u / wire_tau)
@@ -248,7 +260,11 @@ def strike(kit, sr, rng, velocity, position, mute):
     head = _modes(profile, weights, t, u, 2.0 ** (kit.tune / 12.0), v, wires, pressure, rim, rng, sr)
     brightness = kit.wire_brightness * wires + max(0.0, kit.wires - 0.8)
     settle = kit.snare_settle * (1.-rim)
-    noise = _contact(weights, u, rng, sr, brightness, kit.wire_tau, settle*wires*(1.-pressure)**2)
+    bloom = kit.wire_bloom*wires*(1.-rim)*(1.-mute)**2
+    if bloom:
+        # A small secondary rise of the lower membrane as the wires settle.
+        head *= 10.**(bloom*np.interp(u, (.023, .06, .095, .14, .2), (0., 1.4, .9, .45, 0.))/20.)
+    noise = _contact(weights, u, rng, sr, brightness, kit.wire_tau, settle*wires*(1.-pressure)**2, bloom, v)
     signal = head + noise
     if settle and model == "club" and pressure:
         # A resting hand damps the head after the first stick contact.

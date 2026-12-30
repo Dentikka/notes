@@ -329,6 +329,8 @@ class RockKit(Instrument):
     stick_pulse: float = 0.
     rim_response: float = 0.
     snare_low_mode: float = 0.
+    # Delay the high wire response relative to the stick on studio hits.
+    wire_bloom: float = 0.
     floor_ring: float = 0.
     floor_impact: float = 0.
 
@@ -346,6 +348,9 @@ class RockKit(Instrument):
         object.__setattr__(self, 'stick_pulse', unit(self.stick_pulse, 'stick_pulse'))
         object.__setattr__(self, 'rim_response', unit(self.rim_response, 'rim_response'))
         object.__setattr__(self, 'snare_low_mode', unit(self.snare_low_mode, 'snare_low_mode'))
+        object.__setattr__(self, 'wire_bloom', unit(self.wire_bloom, 'wire_bloom'))
+        if self.wire_bloom and self.snare_model != 'studio':
+            raise ValueError('wire_bloom requires a studio snare')
         if self.snare_low_mode and self.snare_model != 'studio':
             raise ValueError('snare_low_mode requires a studio snare')
         if self.rim_response and self.snare_model != 'club':
@@ -412,7 +417,8 @@ class RockKit(Instrument):
         if self.shell_model == 'legacy':
             spec.pop('shell_model')
         for key in ('shell_overheads', 'shell_ambience', 'kick_rebound', 'floor_contact', 'floor_ring', 'floor_impact',
-                    'floor_strike', 'floor_rebound', 'snare_settle', 'stick_pulse', 'rim_response', 'snare_low_mode'):
+                    'floor_strike', 'floor_rebound', 'snare_settle', 'stick_pulse', 'rim_response', 'snare_low_mode',
+                    'wire_bloom'):
             if not getattr(self, key):
                 spec.pop(key)
         return spec
@@ -530,12 +536,13 @@ class RockKit(Instrument):
                 controls['rim_response'] = 0.
             if snare != 'studio':
                 controls['snare_low_mode'] = 0.
+                controls['wire_bloom'] = 0.
         if active:
             for key in ('wires', 'rimshot'):
                 if key in v.params:
                     controls[key] = unit(v.params[key], key)
         for key in ('damped_snare', 'resonant_snare', 'wire_brightness', 'wire_tau', 'snare_modes',
-                    'snare_settle', 'stick_pulse', 'rim_response', 'snare_low_mode'):
+                    'snare_settle', 'stick_pulse', 'rim_response', 'snare_low_mode', 'wire_bloom'):
             if key in v.params:
                 if name != 'snare':
                     raise ValueError(f'{key} requires a snare sound')
