@@ -196,6 +196,7 @@ class SingleCoilGuitar(Instrument):
     trill_response: float = 0.
     partial_beats: float = 0.
     pick_decay: float = 0.
+    pick_rounding: float = 0.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -255,6 +256,8 @@ class SingleCoilGuitar(Instrument):
         upper modes at a linked stop, independently of the pick attack.
         pull_off_level (0..1) varies the strength of a linked release
         with its destination fret, string and interval.
+        pick_rounding (0..1) softens the upper modes of a ringing attack
+        before the strings meet in the amp. It fades out within 160 ms.
         pick_decay (0..1) adds up to 8 dB of early energy loss on ringing
         picked strings. Palm mutes and linked continuations keep their envelopes.
         partial_beats (0..1) increases the motion of H3/H4 on plain strings
@@ -359,6 +362,9 @@ class SingleCoilGuitar(Instrument):
         _control('trill_response', self.trill_response, 0., 1.)
         _control('partial_beats', self.partial_beats, 0., 1.)
         _control('pick_decay', self.pick_decay, 0., 1.)
+        _control('pick_rounding', self.pick_rounding, 0., 1.)
+        if self.pick_rounding and self.pick_model != 'dual':
+            raise ValueError('pick_rounding requires dual pick_model')
         if self.pick_decay and self.pick_model != 'dual':
             raise ValueError('pick_decay requires dual pick_model')
         if self.partial_beats and (self.pick_model != 'dual' or self.bridge_only or self.neck_only
@@ -570,6 +576,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('partial_beats')
         if not self.pick_decay:
             spec.pop('pick_decay')
+        if not self.pick_rounding:
+            spec.pop('pick_rounding')
         if not self.trill_response:
             spec.pop('trill_response')
         if not self.bridge_attack:
@@ -917,6 +925,13 @@ class SingleCoilGuitar(Instrument):
             change_db = dual_pickup.fret_damping(i, mode*v.freq, descending, neck_only=self.neck_only)
             arriving = self.fret_contact*np.exp(-t/.11)
         y = np.zeros(n)
+        rounding = None
+        if self.pick_rounding and not legato and incoming is None:
+            # Keep each string on its own attack clock during a strum.
+            # Change modal weights without introducing filter phase shifts.
+            u = np.clip((t[:ctx.samples(.16)]-.035)/.125, 0., 1.)
+            rounding = self.pick_rounding*(1.-u*u*(3.-2.*u))
+            depth = np.interp(mode*v.freq, (300., 600., 1200., 2200., 4000.), (0., 2., 6., 6., 2.))
         for k, m in enumerate(mode):
             freq = v.freq*m
             if freq > 12500. or abs(gain[k])+abs(edge[k]) < 1e-5:
@@ -935,6 +950,9 @@ class SingleCoilGuitar(Instrument):
             if prior is not None:
                 theta += prior[0] - sign - theta[0]
             wave = np.sin(theta)
+            if rounding is not None and depth[k]:
+                factor = np.exp((-np.log(10.)/20.)*depth[k]*rounding)
+                wave[:len(factor)] *= factor
             if outgoing is not None:
                 saved = (theta[outgoing.offset] + sign) % (2*np.pi)
                 outgoing.electric_modes[k] = (saved, 0., 1.)
@@ -957,6 +975,8 @@ class SingleCoilGuitar(Instrument):
                     secondary = (theta[outgoing.offset]*detune + cross + sign) % (2*np.pi)
                     outgoing.electric_modes[k] = (saved, secondary, detune)
                 other = strength*np.sin(theta*detune+cross)
+                if rounding is not None and depth[k]:
+                    other[:len(factor)] *= factor
             if bloom and bloom_weight[k]:
                 factor = np.exp(bloom_weight[k]*bloom_db)
                 wave *= factor
