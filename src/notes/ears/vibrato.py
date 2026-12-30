@@ -402,6 +402,58 @@ def fit_bow_body(keys, recorded, rendered):
     return tuple((float(hz), float(db)) for hz, db in zip(440.*np.exp2(grid/12.), gains.clip(-10., 10.), strict=True))
 
 
+@dataclass(frozen=True)
+class BowBodySelection:
+    """Selected body_curve and mean held-pitch errors at 0, 25, 50, 75 and 100%."""
+
+    body_curve: tuple[tuple[float, float], ...]
+    strength: float
+    errors_db: tuple[float, ...]
+    pitches: int
+
+
+def select_bow_body(keys, recorded, rendered):
+    """Choose curve strength for a single timbre, holding out each pitch in turn.
+
+    Use paired harmonic levels as for fit_bow_body. All repeats of one
+    pitch stay in the same fold. The proxy applies gains at nominal
+    harmonic frequencies, then normalizes each note to unit power.
+    Keep the uncorrected voice unless a majority of pitches improve and
+    the mean improvement exceeds one paired standard error. This rule
+    is a heuristic, not a significance test. Check the returned curve
+    on separate recordings by rendering with body_curve=selection.body_curve.
+    """
+    curve = fit_bow_body(keys, recorded, rendered)
+    keys = np.asarray(keys)
+    pitches = np.unique(keys)
+    if len(pitches) < 4:
+        raise ValueError("curve selection requires at least four distinct pitches")
+    ref, dry = (np.asarray(x, dtype=float) for x in (recorded, rendered))
+    scale = np.log(10.)/10.
+
+    def relative(x):
+        return x - np.logaddexp.reduce(x*scale, axis=-1, keepdims=True)/scale
+
+    strengths = np.linspace(0., 1., 5)
+    errors = []
+    for pitch in pitches:
+        train = keys != pitch
+        hz, db = np.asarray(fit_bow_body(keys[train], ref[train], dry[train])).T
+        partials = 440.*np.exp2((float(pitch)-69.)/12.)*np.arange(1, ref.shape[1]+1)
+        change = np.interp(np.log2(partials), np.log2(hz), db)
+        preview = dry[None, ~train] + strengths[:, None, None]*change
+        errors.append(np.abs(relative(preview) - relative(ref[~train])).mean(axis=(1, 2)))
+    scores = np.asarray(errors)
+    mean = scores.mean(axis=0)
+    benefit = scores[:, :1] - scores
+    threshold = benefit.std(axis=0, ddof=1)/np.sqrt(len(pitches))
+    keep = (benefit.mean(axis=0) > threshold) & ((benefit > 0.).mean(axis=0) > .5)
+    keep[0] = True
+    strength = float(strengths[np.argmin(np.where(keep, mean, np.inf))])
+    selected = tuple((hz, strength*db) for hz, db in curve) if strength else ()
+    return BowBodySelection(selected, strength, tuple(map(float, mean)), len(pitches))
+
+
 def fit_bow_balance(keys, recorded, rendered):
     """Pool paired harmonic levels (dB, fundamental first) into a bow_balance.
 

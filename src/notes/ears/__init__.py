@@ -72,6 +72,7 @@ from notes.ears.timbre_diagnostics import (
 from notes.ears.transcribe import tracked_music
 from notes.ears.tuning import KnownNoteTuning, fit_open_tuning, known_note_tuning
 from notes.ears.vibrato import (
+    BowBodySelection,
     bow_spread,
     fit_bow_balance,
     fit_bow_body,
@@ -82,6 +83,7 @@ from notes.ears.vibrato import (
     fit_finger_pulses,
     fit_finger_style,
     fit_violin_strings,
+    select_bow_body,
 )
 from notes.ears.vocab import TEMPLATES, VOCABULARY
 
@@ -98,6 +100,8 @@ __all__ = [
     "fit_bow_variation",
     "fit_bow_balance",
     "fit_bow_body",
+    "BowBodySelection",
+    "select_bow_body",
     "fit_finger_pulses",
     "fit_finger_hand",
     "fit_finger_style",
