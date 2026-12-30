@@ -153,6 +153,8 @@ class Piano(Instrument):
     pedal and residual decay in the damped register.
     pedal_contact (0..1) adds progressive contact before the returning
     pedal damper seats. It requires felt_return and leaves dry notes alone.
+    treble_catch (0..1) delays first felt contact on short dry upper
+    notes below MIDI 89. It fades out for holds of 120 ms and longer.
     With repeat_lift=True, a later press on the same key
     lifts the damper on its residual vibration, including with no pedal.
     key_return (0..3, also per note) adds a separate mechanical return
@@ -271,6 +273,7 @@ class Piano(Instrument):
     forte_reset: float = field(default=0., kw_only=True)
     felt_return: float = 0.
     pedal_contact: float = 0.
+    treble_catch: float = field(default=0., kw_only=True)
     ring_balance: tuple[float, ...] = field(default=(), kw_only=True)
     treble_unisons: tuple = field(default=(), kw_only=True)
 
@@ -375,6 +378,8 @@ class Piano(Instrument):
             spec.pop('felt_return')
         if not self.pedal_contact:
             spec.pop('pedal_contact')
+        if not self.treble_catch:
+            spec.pop('treble_catch')
         if not self.key_return:
             spec.pop('key_return')
         return spec
@@ -486,6 +491,9 @@ class Piano(Instrument):
         object.__setattr__(self, 'pedal_contact', restrike_strength(self.pedal_contact, 'pedal_contact'))
         if self.pedal_contact and not self.felt_return:
             raise ValueError('pedal_contact requires felt_return')
+        object.__setattr__(self, 'treble_catch', restrike_strength(self.treble_catch, 'treble_catch'))
+        if self.treble_catch and self.damper_model != 'graded':
+            raise ValueError('treble_catch requires graded dampers')
         if self.escapement and not self.rapid_touch:
             raise ValueError('escapement requires rapid_touch')
         object.__setattr__(self, 'repetition_damping', restrike_strength(self.repetition_damping, 'repetition_damping'))
@@ -608,7 +616,8 @@ class Piano(Instrument):
                 v = replace(v, damper_motion=((0., 1.),))
             if self.damper_model == 'graded':
                 return render_graded(self._render_key, v, ctx, rng, limit=self.release_time(), release=self.release,
-                                     felt_return=self.felt_return, pedal_contact=self.pedal_contact)
+                                     felt_return=self.felt_return, pedal_contact=self.pedal_contact,
+                                     treble_catch=self.treble_catch)
             if v.damper_motion or self.damper_model == 'felt':
                 return render_release(self._render_key, v, ctx, rng, limit=self.release_time(),
                                       release=self.release, felt=self.damper_model == 'felt')
