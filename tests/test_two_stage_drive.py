@@ -11,6 +11,23 @@ MODELS = [TwoStageDrive.rodent(v) for v in ("mild", "normal", "hard")] + [
 ]
 
 
+def test_low_relief_wraps_both_stages_and_preserves_legacy_spec():
+    from notes.engine.dsp import filt
+
+    ctx = RenderContext(24000, 100.)
+    dry = np.random.default_rng(42).normal(0., .04, (2, 12817))
+    stage = TwoStageDrive.rodent(dynamics=.65)
+    assert "low_relief" not in stage.to_spec()
+    tuned = replace(stage, low_relief=.75)
+    assert build_effect(tuned.to_spec()) == tuned
+    cut = filt(dry, "lowshelf", 390., ctx.sr, gain_db=-12.)
+    expected = filt(stage.process(cut, ctx), "lowshelf", 390., ctx.sr, gain_db=12.)
+    np.testing.assert_allclose(tuned._process(dry, ctx, factor=4, block=756), expected, atol=1e-10)
+    for bad in (True, -.1, 1.01, np.nan):
+        with pytest.raises(ValueError, match="low_relief"):
+            replace(stage, low_relief=bad)
+
+
 def test_drive_dynamics_matches_decay_and_preserves_stereo():
     sr = 24000
     ctx = RenderContext(sr, 100.)

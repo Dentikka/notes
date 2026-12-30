@@ -14,7 +14,7 @@ import numpy as np
 from scipy.signal import lfilter, resample_poly
 
 from notes.engine.base import Effect, RenderContext
-from notes.engine.dsp import db_to_gain
+from notes.engine.dsp import db_to_gain, filt
 from notes.engine.effects.pedal import _integrated
 from notes.engine.registry import register_effect
 
@@ -243,6 +243,8 @@ class TwoStageDrive(Effect):
     bias_tracking varies clipping asymmetry with the recent drive level.
     dynamics (0..1) restores part of the clean string's attack and decay
     after both clipping stages. One envelope controls both channels.
+    low_relief (0..1) cuts up to 16 dB below 390 Hz before clipping
+    and applies the inverse shelf afterwards, leaving room for upper strings.
     """
 
     first_gain_db: float = _TABLE["rodent_normal"][0]
@@ -270,11 +272,12 @@ class TwoStageDrive(Effect):
     filter_position: float = .5
     bias_tracking: float = 0.
     dynamics: float = 0.
+    low_relief: float = 0.
 
     def __post_init__(self):
         if isinstance(self.polarity, bool) or not isinstance(self.polarity, int) or self.polarity not in (-1, 1):
             raise ValueError("polarity must be -1 or 1")
-        for key in (*_FIELDS, "input_db", "filter_position", "bias_tracking", "dynamics"):
+        for key in (*_FIELDS, "input_db", "filter_position", "bias_tracking", "dynamics", "low_relief"):
             if key.endswith("_hz"):
                 bounds = (3.0, 20000.0)
             elif key == "bias_tracking":
@@ -307,6 +310,8 @@ class TwoStageDrive(Effect):
             spec.pop("bias_tracking")
         if not self.dynamics:
             spec.pop("dynamics")
+        if not self.low_relief:
+            spec.pop("low_relief")
         return spec
 
     def match_input(self, dry, sr, *, target_db=-19.5):
@@ -362,6 +367,8 @@ class TwoStageDrive(Effect):
             return x.copy()
         if block < 12 or factor < 1:
             raise ValueError("block must be at least 12 samples and factor must be positive")
+        if self.low_relief:
+            x = filt(x, "lowshelf", 390., ctx.sr, gain_db=-16.*self.low_relief)
         # scipy's default polyphase FIR has a ten-input-sample radius.
         filters = _Filters(ctx.sr * factor)
         first_gain = db_to_gain(self.first_gain_db)
@@ -409,6 +416,8 @@ class TwoStageDrive(Effect):
             start += n // factor
         if self.dynamics:
             _restore_envelope(x, out, ctx.sr, self.dynamics)
+        if self.low_relief:
+            out = filt(out, "lowshelf", 390., ctx.sr, gain_db=16.*self.low_relief)
         return out
 
 
