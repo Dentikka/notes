@@ -75,6 +75,24 @@ def wide_modes(i, h, ratio, hz, position, pick, touch):
     return -np.copysign(amp, a * b * pair), slope, lift, 0.012
 
 
+def wide_colour(wire, hz, amount):
+    """Relative modal pickup gain. Rows run from the high E to the low E.
+
+    Smooth residuals from even frets in the second IDMT pass. Keep the
+    low end and contact noise independent of this upper-mid correction.
+    """
+    curve = (
+        (0., 0., 0., 2.4, -5.8, -5., 1.8, 0.),
+        (0., 0., 0., -1.7, -5., -4., 1., 0.),
+        (0., 0., .4, -2.7, -4., -3., 1., 0.),
+        (0., 0., .6, .6, -1., -1., .4, 0.),
+        (0., .5, 1.7, .4, -2.5, -2., 0., 0.),
+        (0., 1.8, -.8, 1.4, -1., -.5, 0., 0.),
+    )[wire]
+    offset = np.interp(hz, (480., 720., 1140., 1670., 2230., 2870., 3730., 5300.), curve)
+    return 10.**(amount*offset/20.)
+
+
 def motion(h, ratio, *, wide=False):
     """Analytic differential phase at release and during tension relaxation.
 

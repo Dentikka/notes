@@ -12,6 +12,28 @@ from notes.ir import Score
 RATE = 22050
 
 
+def test_wide_colour_changes_upper_modes_without_moving_the_low_end():
+    from notes.engine.round_pick import wide_colour
+
+    base = SingleCoilGuitar.wide_pick(amplified=False)
+    tuned = replace(base, wide_colour=1.)
+    assert "wide_colour" not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    for bad in (True, -1., 1.1, np.nan):
+        with pytest.raises(ValueError, match="wide_colour"):
+            replace(base, wide_colour=bad)
+    for maker in (SingleCoilGuitar.round_pick, SingleCoilGuitar.dual_pick):
+        with pytest.raises(ValueError, match="wide_colour"):
+            maker(wide_colour=.5)
+    freq = np.array([110., 440., 2400., 6000.])
+    for i in range(6):
+        gain = wide_colour(i, freq, 1.)
+        np.testing.assert_array_equal(gain[[0, 1, 3]], np.ones(3))
+        assert 0. < gain[2] < 1.
+    line = [(0, Note(69, .65, .75).param(string=1))]
+    assert not np.array_equal(mono(base, line), mono(tuned, line))
+
+
 def mono(src, notes, a4=440.0):
     s = Song(
         Track("part", src)(place(notes)), tempo=[(0, 60), (0.4, 120)], a4=a4, sample_rate=RATE, loudness=None, seed=432
