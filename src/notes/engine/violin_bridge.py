@@ -207,7 +207,7 @@ def _capture(axis, touch, scale):
     return transition * np.clip((.55-times[:, None])/.15, 0., 1.)
 
 
-def bridge(v, default, t, sr, hz, vel, amount, attack, rng, color, *, capture=0.):
+def bridge(v, default, t, sr, hz, vel, amount, attack, rng, color, *, capture=0., rosin=0.):
     """Evaluate absolute frequency, harmonic order and stop distance every millisecond."""
     i = np.unique(np.r_[np.arange(0, len(t), max(1, round(sr * 0.001))), len(t) - 1])
     axis = t[i]
@@ -246,6 +246,16 @@ def bridge(v, default, t, sr, hz, vel, amount, attack, rng, color, *, capture=0.
         level[:, 1:] = np.minimum(-16., level[:, 1:] + capture*strength*excess)
     h = np.arange(1.0, min(80, int(0.47 * sr / np.min(hz))) + 1)
     f = hz[i, None] * h
+    if rosin:
+        # A stopped upper string has less coherent treble than its total
+        # high-band energy suggests. The initial friction crosses the
+        # string once per bow, even during a connected change of register.
+        blend = rosin*np.clip((key-68.)/6., 0., 1.)
+        light = np.clip((.65-velocity)/.30, 0., 1.)
+        front = np.exp(-axis/(.09*onset_scale(v.dur, attack))) if not v.params.get('legato') else 0.
+        excess = blend*(1.+.22*light)
+        lift = (excess*(1.+.58*front))[:, None]*np.array((0., 0., 0., 1.5, 6., 8., 6., 5.))
+        level[:, 1:] += np.minimum(lift, np.maximum(-16.-level[:, 1:], 0.))
     pitch = 69.0 + 12 * np.log2(f / 440.0)
     shape = np.interp(pitch, np.arange(55.0, 124.0, 0.5), vr.BODY)
     shape += np.interp(h, HARMONICS, vr.ORDER)
@@ -264,6 +274,9 @@ def bridge(v, default, t, sr, hz, vel, amount, attack, rng, color, *, capture=0.
     lag = np.interp(velocity[0], DYNAMICS, (8.0, 7.0, 5.0, 1.0))
     decay = np.exp(-axis / (0.078 * onset_scale(v.dur, attack)))
     shape -= lag * decay[:, None] * np.clip((f - 950.0) / 2500.0, 0.0, 1.0)
+    if rosin:
+        rolloff = np.interp(f, (3300., 4800., 5600., 9200.), (0., .7, 5.5, 6.))
+        shape -= excess[:, None]*rolloff*(h > 1)
     # Normalize relative to a nominal pressure, so expressive overrides still act.
     base = 0.35 + sum(g / (1 + ((f - f0) / w) ** 2) for f0, w, g in [(460, 100, 0.9), (550, 90, 0.7), (2400, 700, 1.8)])
     base *= np.exp(-(h - 1) / (8 + 30 * 0.55 * velocity[:, None])) / h

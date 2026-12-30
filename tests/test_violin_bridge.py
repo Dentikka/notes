@@ -11,6 +11,31 @@ from notes.engine.violin_bridge import _weights, envelope, phase_motion
 from notes.export.midi import write_midi
 
 
+@pytest.mark.parametrize("rate", [16000, 24000, 44100])
+def test_rosin_balance_preserves_low_notes_and_softens_upper_harmonics(rate):
+    base = Violin.chamber(vibrato=0., bow_noise=0., partial_phase=1.)
+    tuned = replace(base, rosin_balance=1.)
+    assert "rosin_balance" not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    with pytest.raises(ValueError, match="rosin_balance"):
+        Violin(rosin_balance=1.)
+    for bad in (True, np.nan, 1.1, -.1):
+        with pytest.raises(ValueError, match="rosin_balance"):
+            replace(base, rosin_balance=bad)
+
+    def render(model, key, **params):
+        note = Voice(440*2**((key-69)/12), key, .7, .55, params)
+        return model.voice(note, RenderContext(rate, 90), np.random.default_rng(42))
+
+    np.testing.assert_array_equal(render(base, 62), render(tuned, 62))
+    np.testing.assert_array_equal(render(base, 81), render(tuned, 81, rosin_balance=0.))
+    a, b = [render(g, 81) for g in (base, tuned)]
+    freq = np.fft.rfftfreq(len(a), 1./rate)
+    spectra = abs(np.fft.rfft([a, b], axis=1))**2
+    assert spectra[1, freq > 5400].sum() < spectra[0, freq > 5400].sum()*.5
+    assert np.isfinite(b).all()
+
+
 def test_partial_phase_is_bounded_and_independent_of_slur_length():
     rng = np.random.default_rng(42)
     t = np.arange(48000)/24000

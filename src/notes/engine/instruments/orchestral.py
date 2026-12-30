@@ -1219,8 +1219,10 @@ class BowedString(Instrument):
             if texture:
                 texture_rng = np.random.default_rng(rng.integers(0, 2**63))
             capture = bow_sensitivity('bow_capture', v.params.get('bow_capture', self.bow_capture))
+            rosin = bow_sensitivity('rosin_balance', v.params.get('rosin_balance', self.rosin_balance))
             bridge = violin_bridge.bridge(v, self.violin_string, t, ctx.sr, freq, touch, grain, attack, rng,
-                                           self.violin_color, capture=0. if v.params.get('legato') else capture)
+                                           self.violin_color, capture=0. if v.params.get('legato') else capture,
+                                           rosin=rosin)
             freq *= np.exp2((1.-.19*texture)*np.interp(t, bridge.t, bridge.drift) / 1200.)
         if texture and n:
             if not np.isfinite(freq).all() or np.any(freq <= 0):
@@ -1518,12 +1520,16 @@ class Violin(BowedString):
     entry_profile: tuple = ()
     bow_release: float = 0.
     partial_phase: float = 0.
+    rosin_balance: float = 0.
 
     def __post_init__(self):
         super().__post_init__()
         if self.violin_model not in ('classic', 'concert'):
             raise ValueError('violin_model needs classic or concert')
         violin_bridge.check_string(self.violin_string)
+        bow_sensitivity('rosin_balance', self.rosin_balance)
+        if self.rosin_balance and self.violin_model != 'concert':
+            raise ValueError('rosin_balance requires the concert model')
         bow_sensitivity('partial_phase', self.partial_phase)
         if self.partial_phase and self.violin_model != 'concert':
             raise ValueError('partial_phase requires the concert model')
@@ -1562,6 +1568,8 @@ class Violin(BowedString):
             spec.pop('bow_capture')
         if not self.partial_phase:
             spec.pop('partial_phase')
+        if not self.rosin_balance:
+            spec.pop('rosin_balance')
         if not self.soft_entry:
             spec.pop('soft_entry')
         if not self.pressure_rise:
@@ -1586,6 +1594,8 @@ class Violin(BowedString):
         air_mode (frequency, Q per section, soft dB, loud dB) adds a low
         resonance on high stops. Levels refer to bow_noise=.016 at
         velocities .35 and .9, respectively. Empty keeps the broad band.
+        rosin_balance (0..1, also per note) softens high harmonics while
+        bringing out the broadband bow contact on upper strings.
         partial_phase (0..1) varies the phase of harmonics 2–5 relative
         to the fundamental, without resetting at finger changes.
         bow_release (0..1) lets the fundamental outlast the overtones
