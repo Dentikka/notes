@@ -19,7 +19,22 @@ def stroke(name, *, kit=STUDIO, sr=24000, vel=0.7, seed=423, **params):
 
 
 CONTACTS = [("kick", "kick_rebound"), ("tom_floor", "floor_contact"), ("tom_floor", "floor_strike"),
-            ("tom_floor", "floor_rebound")]
+            ("tom_floor", "floor_rebound"), ("tom_floor", "floor_ring")]
+
+
+@pytest.mark.parametrize("decay", [.5, 1., 1.4])
+def test_floor_ring_preserves_contact_and_sustains_upper_modes(decay):
+    kit = RockKit.acoustic(decay=decay, floor_rebound=1., floor_contact=1., floor_strike=1.)
+    a, b = [stroke("tom_floor", kit=kit, vel=.36, floor_ring=x) for x in (0., 1.)]
+    np.testing.assert_array_equal(a[:int(2400*decay)], b[:int(2400*decay)])
+
+    def upper(y):
+        x = y[round(24000*decay):round(48000*decay)]
+        f = np.fft.rfftfreq(len(x), 1./24000)
+        return np.linalg.norm(np.fft.rfft(x*np.hanning(len(x)))[(f >= 160) & (f <= 210)])
+
+    assert upper(b) > 2*upper(a)
+    assert abs(b[-1]) < .002
 
 
 @pytest.mark.parametrize("rate", [8000, 24000, 44100, 96000])
