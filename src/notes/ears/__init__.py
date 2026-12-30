@@ -58,9 +58,11 @@ from notes.ears.texture import (
 )
 from notes.ears.timbre import TimbreError, TimbreProbe, TimbreRanking, rank_instruments
 from notes.ears.timbre_diagnostics import (
+    TimbreChange,
     TimbreDiagnosis,
     TimbreSeparation,
     diagnose_timbre,
+    paired_timbre_change,
     paired_timbre_test,
     timbre_signature,
 )
@@ -106,6 +108,8 @@ __all__ = [
     "TimbreRanking",
     "rank_instruments",
     "TimbreDiagnosis",
+    "TimbreChange",
+    "paired_timbre_change",
     "TimbreSeparation",
     "paired_timbre_test",
     "diagnose_timbre",

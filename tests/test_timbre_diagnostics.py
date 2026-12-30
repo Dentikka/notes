@@ -1,6 +1,24 @@
 import numpy as np
 import pytest
-from notes.ears import diagnose_timbre, paired_timbre_test, timbre_signature
+from notes.ears import diagnose_timbre, paired_timbre_change, paired_timbre_test, timbre_signature
+
+
+def test_grouped_change_resamples_whole_pitches_and_pairs():
+    a, b, c = ({"low": x, "high": 0.} for x in (0., 4., 2.))
+    rows = [(a, b, c)]*4 + [(a, c, b)]
+    result = paired_timbre_change(rows, range(5), draws=513)
+    assert result == paired_timbre_change(rows+rows[-1:]*6, [0, 1, 2, 3]+[4]*7, draws=513)
+    assert result.before_db == pytest.approx(1.8)
+    assert result.after_db == pytest.approx(1.2)
+    assert result.change_db == pytest.approx(-.6)
+    assert result.feature_changes == {"low": -1.2, "high": 0.}
+    assert result.improved == 4 and result.groups == 5
+    fixed = paired_timbre_change([(a, b, a)]*4, range(4))
+    assert fixed.interval_db == (-2., -2.)
+    assert fixed.identified_before == 1. and fixed.identified_after == .5
+    for bad in [(a, b, {}), (a, b, {"low": np.nan, "high": 0.})]:
+        with pytest.raises(ValueError):
+            paired_timbre_change(rows + [bad], range(6))
 
 
 def test_paired_decision_holds_out_all_repeats_and_gives_each_group_one_vote():

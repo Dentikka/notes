@@ -105,6 +105,63 @@ def timbre_signature(audio: np.ndarray, rate: int, *, local: bool = False) -> di
 
 
 @dataclass(frozen=True)
+class TimbreChange:
+    """Equal-weight group comparisons. Negative changes indicate lower error."""
+
+    groups: int
+    before_db: float
+    after_db: float
+    change_db: float
+    interval_db: tuple[float, float]
+    improved: int
+    identified_before: float
+    identified_after: float
+    feature_changes: dict[str, float]
+
+
+def paired_timbre_change(triples, groups, *, seed=42, draws=4000):
+    """Compare (recorded, baseline, candidate) signature triples by group.
+
+    Use one label per pitch or original strike, shared across repeated renders.
+    Average within groups before bootstrapping paired changes in absolute
+    feature error. The percentile interval covers variation across groups
+    only. Identification is a separate leave-group-out diagnostic for each
+    version, with ties worth half a point. It is not a listener score.
+    """
+    triples, groups = list(triples), list(groups)
+    if type(draws) is not int or draws < 100:
+        raise ValueError("need at least 100 bootstrap draws")
+    if len(triples) != len(groups) or len(set(groups)) < 4:
+        raise ValueError("need matching triples and at least four groups")
+    names = sorted(triples[0][0])
+    index = {}
+    for i, group in enumerate(groups):
+        index.setdefault(group, []).append(i)
+
+    def average(values):
+        return np.asarray([values[ids].mean(axis=0) for ids in index.values()])
+
+    errors, identified = [], []
+    for column in (0, 1):
+        pairs = [(r, (old, new)[column]) for r, old, new in triples]
+        decision = paired_timbre_test(pairs, groups)
+        scores = np.asarray(decision.scores)
+        identified.append(float(average((np.sign(scores)+1.)*.5).mean()))
+        error = np.array([[abs(float(y[k])-float(x[k])) for k in names] for x, y in pairs])
+        errors.append(average(error))
+    before, after = errors
+    delta = (after-before).mean(axis=1)
+    rng = np.random.default_rng(seed)
+    bootstrap = np.empty(draws)
+    for i in range(0, draws, 128):
+        bootstrap[i:i+128] = rng.choice(delta, (min(128, draws-i), len(delta))).mean(axis=1)
+    lo, hi = np.percentile(bootstrap, [2.5, 97.5])
+    changes = dict(zip(names, (after-before).mean(axis=0).tolist(), strict=True))
+    return TimbreChange(len(index), float(before.mean()), float(after.mean()), float(delta.mean()),
+                        (float(lo), float(hi)), int((delta < 0.).sum()), *identified, changes)
+
+
+@dataclass(frozen=True)
 class TimbreDiagnosis:
     feature: str | None
     fit_db: float
