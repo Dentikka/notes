@@ -17,6 +17,33 @@ from notes.engine.violin_bridge import _weights, envelope, phase_motion
 from notes.export.midi import write_midi
 
 
+@pytest.mark.parametrize("rate", [16000, 24000, 44100])
+def test_string_crossing_preserves_both_pitches_and_leaves_slides_alone(rate):
+    base = Violin.chamber(vibrato=0., bow_grain=0., bow_noise=0.)
+    tuned = replace(base, crossing_time=.12)
+    assert 'crossing_time' not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    for bad in (True, np.nan, -.1, .41):
+        with pytest.raises(ValueError, match='crossing_time'):
+            replace(base, crossing_time=bad)
+    with pytest.raises(ValueError, match='crossing_time'):
+        Violin(crossing_time=.12)
+
+    def render(model, wires, width=.045):
+        params = dict(bow_points=((.5-width/2, 0., .7), (.5+width/2, 7., .7)), _violin_strings=wires)
+        v = Voice(440., 69, 1., .7, params)
+        return model.voice(v, RenderContext(rate, 90), np.random.default_rng(42))
+
+    for wires, width in [(("A", "A"), .045), (("D", "A"), .4)]:
+        np.testing.assert_array_equal(render(base, wires, width), render(tuned, wires, width))
+    x, y = [render(g, ("D", "A")) for g in (base, tuned)]
+    np.testing.assert_array_equal(x[:int(.43*rate)], y[:int(.43*rate)])
+    start, stop = int(.48*rate), int(.52*rate)
+    power = abs(np.fft.rfft(y[start:stop]*np.hanning(stop-start), rate))**2
+    assert min(power[440], power[659]) > 10*power[539]
+    assert np.isfinite(y).all()
+
+
 def test_velocity_attack_times_and_continuous_bow():
     base = Violin.chamber()
     tuned = replace(base, attack_times=[[.4, .24], [.8, .08]])
