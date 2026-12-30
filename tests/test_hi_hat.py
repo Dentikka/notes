@@ -18,6 +18,27 @@ def hit(pitch, kit=KIT, sr=44100, seed=27, **params):
     return kit.voice(voice, RenderContext(sr, 60), np.random.default_rng(seed))
 
 
+@pytest.mark.parametrize("model", ["plates", "long_ring"])
+def test_plate_contact_only_on_closed_or_part_open_hits(model):
+    base = replace(KIT, hat_model=model)
+    kit = replace(base, hat_contact=1.)
+    assert "hat_contact" not in base.to_spec()
+    assert kit.to_spec()["hat_contact"] == 1.
+    for pitch in (36, 44, 46):
+        np.testing.assert_array_equal(hit(pitch, kit), hit(pitch, base))
+    for sr in (8000, 24000, 44100, 96000):
+        for gap in (0., .375):
+            a, b = [hit(42, k, sr, hat_openness=gap) for k in (base, kit)]
+            assert len(a) == len(b) and np.isfinite(b).all()
+            assert np.linalg.norm(a-b) > 0.
+            np.testing.assert_array_equal(b, hit(42, kit, sr, hat_openness=gap))
+    for value in (True, np.nan, 1.1, -.1):
+        with pytest.raises(ValueError, match="hat_contact"):
+            replace(base, hat_contact=value)
+    with pytest.raises(ValueError, match="hat_contact"):
+        RockKit(hat_contact=1.)
+
+
 @pytest.mark.parametrize('rate', [8000, 16000, 22050, 44100, 48000])
 def test_continuous_gap_controls_ring_and_respects_gm(rate):
     closed, half, full = [hit(42, sr=rate, hat_openness=o) for o in (0., .5, 1.)]
