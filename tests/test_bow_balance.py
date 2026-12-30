@@ -3,7 +3,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from notes import Cello, Violin
-from notes.ears import fit_bow_balance
+from notes.ears import fit_bow_balance, fit_bow_body
 from notes.engine import RenderContext, Voice, build_instrument
 
 
@@ -20,6 +20,19 @@ def test_balance_independent_levels_and_repeats():
         fit_bow_balance([57]*5, target, [dry]*5)
     with pytest.raises(ValueError):
         fit_bow_balance(keys, target, [dry*np.nan]*5)
+
+
+def test_body_curve_pools_frequencies_and_ignores_recording_gain():
+    keys = np.arange(45, 70)
+    hz = 440*np.exp2((keys[:, None]-69)/12.)*np.arange(1, 13)
+    target = 8.*np.exp(-np.log2(hz/880.)**2/.09)
+    dry = np.zeros_like(target)
+    curve = fit_bow_body(keys, target, dry)
+    np.testing.assert_allclose(curve, fit_bow_body(keys, target+keys[:, None], dry-12.), atol=1.e-10)
+    f, db = np.asarray(curve).T
+    assert 800 < f[db.argmax()] < 960 and db.max() > 4.
+    with pytest.raises(ValueError):
+        fit_bow_body(keys[:2], target[:2], dry[:2])
 
 
 @pytest.mark.parametrize('model', [Cello.sostenuto, Violin.chamber])
@@ -42,3 +55,12 @@ def test_balance_on_render(model):
     ratio = (b[880]/b[220])/(a[880]/a[220])
     assert 20*np.log10(ratio) == pytest.approx(6., abs=.3)
     assert abs(20*np.log10(left/right)) < .4
+    assert 'body_curve' not in g.to_spec()
+    for bad in ([(440, 2.)], [(440, 0), (440, 0)], [(1, 0), (2, np.nan), (3, 0)]):
+        with pytest.raises(ValueError, match='body_curve'):
+            replace(g, body_curve=bad)
+    shaped = replace(g, body_curve=[(1300, 0), (1760, 6), (2100, 0)])
+    assert build_instrument(shaped.to_spec()) == shaped
+    c, power = spectrum(shaped)
+    assert 20*np.log10((c[880]/c[220])/(a[880]/a[220])) == pytest.approx(6., abs=.3)
+    assert abs(20*np.log10(left/power)) < .4
