@@ -1,5 +1,11 @@
 # Solo violin and string choice
 
+For sustained upper lines, `Violin.chamber()` uses the concert body with
+restrained finger vibrato, moving overtone levels and a slower pressure
+rise. Slur connected notes to keep one attack per stroke. Use
+`Violin.chamber(pressure_rise=0.)` for a quicker entrance or override
+`vibrato` in semitones. The preset serializes as ordinary concert settings.
+
 `Violin.concert()` adds a new procedural voice alongside the original
 `Violin()`. The example moves the same A4 from the G string to the D
 and A strings. The notes share one continuous bow, with a reversal at
