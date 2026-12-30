@@ -24,6 +24,15 @@ song   = Song(intro, chorus * 2, bpm=112, key="A minor")   # the chorus, twice
 song.render("song.wav")
 ```
 
+For explicitly fingered acoustic melodies, use
+`notes.ears.steel_positions.mellow_positions(events, levels, preview=sim)`
+on the ordered notes of one track. Provide (string, MIDI key, velocity, dB)
+rows for recordings and optionally the same measurements for the renderer.
+`pick_brightness(mono, sr)` measures the attack's 1.8–5.2 kHz power share.
+Moves are limited to adjacent strings. Linked stops move together, and
+overlaps keep their written fingering. The return value is a tuple of
+events with the same timing and dynamics.
+
 For rock arrangements, `rock_guitar("solo")` plans string changes and legato
 across a monophonic melody. Use `style="ballad"` for longer sustain,
 `role="harmony"` for a supporting line, or `role="left"` and `role="right"`
