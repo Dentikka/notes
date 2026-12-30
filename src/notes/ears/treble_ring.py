@@ -34,7 +34,7 @@ def _beats(hz, cents, share):
     return 10.*np.log10(np.average(power, axis=-1, weights=np.hanning(13)**2)+1.e-12)
 
 
-def fit_treble_unisons(pairs, sr, *, detune=1.4, stretch=1.):
+def fit_treble_unisons(pairs, sr, *, detune=1.4, stretch=1., apply_loss=False):
     """Fit (key, cents, secondary share, loss dB/s) for Piano.grand.
 
     Each item is (MIDI key, recording, baseline synthesis) aligned at
@@ -42,7 +42,12 @@ def fit_treble_unisons(pairs, sr, *, detune=1.4, stretch=1.):
     Match the baseline detune and stretch_tuning. Use nominal sustain 8,
     no explicit unison count and no existing treble_unisons. Omit keys
     without at least 0.6 seconds of reliable fundamental measurements.
+    Separate the decay slope from the beat estimate but leave the loss
+    correction off by default. Enable apply_loss only after checking
+    longer sustains, since the fitted rate also affects the release.
     """
+    if type(apply_loss) is not bool:
+        raise ValueError("apply_loss must be boolean")
     if (type(sr) is not int or not 16000 <= sr <= 192000 or type(detune) not in (int, float)
             or not 0 <= detune <= 8 or type(stretch) not in (int, float) or not 0 <= stretch <= 1):
         raise ValueError("invalid piano calibration settings")
@@ -75,5 +80,6 @@ def fit_treble_unisons(pairs, sr, *, detune=1.4, stretch=1.):
             losses.append(loss)
         score = np.mean(scores, axis=0)+.10*(shares-.23)**2
         i = np.unravel_index(score.argmin(), score.shape)
-        rows.append((key, float(cents[i]), float(shares[i]), float(np.median(losses, axis=0)[i])))
+        rate = float(np.median(losses, axis=0)[i]) if apply_loss else 0.
+        rows.append((key, float(cents[i]), float(shares[i]), rate))
     return tuple(rows)

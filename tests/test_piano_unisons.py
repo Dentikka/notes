@@ -23,7 +23,9 @@ def test_treble_fit_recovers_frequency_separation_and_ignores_noise_floor():
 
     a = tone(3., .36, 16.)
     b = tone(1.4, .23, 12.)
-    rows = fit_treble_unisons([(key, a*.5, b), (96, 0*a, b)], sr, stretch=0.)
+    pairs = [(key, a*.5, b), (96, 0*a, b)]
+    rows = fit_treble_unisons(pairs, sr, stretch=0., apply_loss=True)
+    assert fit_treble_unisons(pairs, sr, stretch=0.) == ((*rows[0][:3], 0.),)
     assert len(rows) == 1
     np.testing.assert_allclose(rows[0][:3], (key, 3., .36), atol=.05)
     assert rows[0][3] == pytest.approx(4., abs=.3)
