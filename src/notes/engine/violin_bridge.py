@@ -98,13 +98,34 @@ def crossings(voice, default, t, seconds):
     return windows
 
 
-def cross_partial(partial, amplitude, phase, frequency, sr, windows):
+def crossing_pressure(value):
+    if (isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating))
+            or not -1. <= value <= 1.):
+        raise ValueError('crossing_pressure must be in [-1,1]')
+    return float(value)
+
+
+def cross_partial(partial, amplitude, phase, frequency, sr, windows, pressure=0., order=1):
     """Continue both endpoint oscillators in phase, with no intervening sweep."""
     for a, b, mix in windows:
         elapsed = np.arange(b-a+1)/sr
         first = amplitude[a]*np.sin(phase[a]+2.*np.pi*frequency[a]*elapsed)
         second = amplitude[b]*np.sin(phase[b]+2.*np.pi*frequency[b]*(elapsed-elapsed[-1]))
         partial[a:b+1] = first*(1.-mix)+second*mix
+        if pressure:
+            # A lighter sweep unloads the fundamental first, leaving a
+            # short bright contact. A firmer crossing sustains both tones.
+            if order == 1:
+                depth = pressure*(4.5 if pressure > 0 else 8.)
+            else:
+                depth = abs(pressure)*(4. if order < 4 else 3.)
+            partial[a:b+1] *= 10.**(depth*4.*mix*(1.-mix)/20.)
+
+
+def crossing_friction(noise, windows, pressure):
+    """Local bow noise on the change of string, independent of the pitch path."""
+    for a, b, mix in windows:
+        noise[a:b+1] *= 10.**(abs(pressure)*7.*4.*mix*(1.-mix)/20.)
 
 
 def response_names(voice, default, tables):
