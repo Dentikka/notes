@@ -19,6 +19,9 @@ def test_common_air_mode_ignores_gain_and_absent_peaks():
     hz, q, soft, loud = fit_violin_air(rows, sr)
     assert hz == pytest.approx(284.) and 4 <= q <= 35.
     np.testing.assert_allclose([soft, loud], [-20., -27.96], atol=.05)
+    assert fit_violin_air(rows, sr, previews=[a for _, _, a in rows]) == ()
+    with pytest.raises(ValueError):
+        fit_violin_air(rows, sr, previews=[x])
     assert fit_violin_air(rows[:4]+[(k, v, np.sin(2*np.pi*880*t)) for k, v, _ in rows[4:]], sr) == ()
     with pytest.raises(ValueError):
         fit_violin_air(rows[:6], sr)

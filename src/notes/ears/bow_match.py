@@ -14,30 +14,44 @@ from notes.engine.mixer import render_score
 from notes.lang.song import Song, Track
 
 
-def fit_violin_air(notes, sr):
+def fit_violin_air(notes, sr, *, previews=None):
     """Estimate a concert violin's air_mode, or () without a consistent peak.
 
     Pass (MIDI key, velocity, mono sustain) triples at four or more different
     pitches above C#5, with at least half a second of stable tone. The low
     resonance must remain prominent across keys. No audio or phase is stored.
+    Pass matching mono preview sustains in the same order to subtract
+    existing low-band power. Skip the mode unless the median deficit
+    across keys is at least 3 dB.
     """
     if type(sr) is not int or not 16000 <= sr <= 192000:
         raise ValueError("expected sample rate between 16 and 192 kHz")
-    groups = {}
-    for key, velocity, audio in notes:
+
+    def spectrum(audio):
         x = np.asarray(audio, dtype=float)
-        if (type(key) is not int or not 74 <= key <= 105 or type(velocity) not in (int, float)
-                or not 0 < velocity <= 1 or x.ndim != 1 or len(x) < sr//2 or not np.isfinite(x).all()):
-            raise ValueError("expected high violin notes with velocity and at least 500 ms of mono sustain")
+        if x.ndim != 1 or len(x) < sr//2 or not np.isfinite(x).all():
+            raise ValueError("expected at least 500 ms of finite mono sustain")
         f, power = welch(x, sr, nperseg=round(.25*sr))
         main = power[(f >= 500) & (f < 7500)].sum()
         if main < 1.e-14:
             raise ValueError("silent violin sustain")
-        groups.setdefault(key, []).append((velocity, power[f < 500]/main))
+        return power[f < 500]/main
+
+    groups = {}
+    notes = list(notes)
+    comparison = [None]*len(notes) if previews is None else previews
+    for (key, velocity, audio), preview in zip(notes, comparison, strict=True):
+        if (type(key) is not int or not 74 <= key <= 105 or type(velocity) not in (int, float)
+                or not 0 < velocity <= 1):
+            raise ValueError("expected high violin notes with velocity")
+        p = spectrum(audio)
+        floor = np.zeros_like(p) if previews is None else spectrum(preview)
+        groups.setdefault(key, []).append((velocity, p, floor))
     if len(groups) < 4:
         raise ValueError("expected at least four distinct pitches")
+    f = np.fft.rfftfreq(round(.25*sr), 1./sr)
     axis = f[f < 500]
-    spectra = np.array([np.median([p for _, p in takes], axis=0) for takes in groups.values()])
+    spectra = np.array([np.median([p for _, p, _ in takes], axis=0) for takes in groups.values()])
     db = 10.*np.log10(spectra+1.e-18)
     center = np.median(db, axis=0)
     region = (axis >= 220) & (axis <= 360)
@@ -60,13 +74,17 @@ def fit_violin_air(notes, sr):
     width = axis[right]-axis[left]+axis[1]
     q = np.clip(np.sqrt(np.sqrt(2.)-1.)*axis[peak]/width, 4., 35.)
     estimates = []
+    gaps = []
     for takes in groups.values():
-        levels = np.array([10.*np.log10(p[distance <= 36.].sum()+1.e-18) for _, p in takes])
-        velocities = np.asarray([v for v, _ in takes])
+        target = np.array([p[distance <= 36.].sum() for _, p, _ in takes])
+        existing = np.array([p[distance <= 36.].sum() for _, _, p in takes])
+        gaps.append(np.median(10.*np.log10((target+1.e-18)/(existing+1.e-18))))
+        levels = 10.*np.log10(np.maximum(1.e-6, target-existing))
+        velocities = np.asarray([v for v, _, _ in takes])
         anchors = np.unique(velocities)
         estimates.append(np.interp([.35, .9], anchors, [np.median(levels[velocities == v]) for v in anchors]))
     soft, loud = np.median(estimates, axis=0)
-    if max(soft, loud) < -50.:
+    if max(soft, loud) < -50. or np.median(gaps) < 3.:
         return ()
     return tuple(map(float, (axis[peak], q, np.clip(soft, -60., -12.), np.clip(loud, -60., -12.))))
 

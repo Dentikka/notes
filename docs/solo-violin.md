@@ -17,6 +17,8 @@ Use one instrument and microphone. Pass the result to
 response. The two calibrated levels assume `bow_noise=.016`. Inspect
 the recording for interference first, since a persistent narrow noise
 source can resemble a body resonance.
+Provide the matching synthesized sustains as `previews` to fit only
+the missing band power and leave an already adequate balance intact.
 
 Use mono sustains at a common sample rate, with explicit fingering. Each
 item contains a string name, MIDI key, velocity in (0, 1] and a mono array.
