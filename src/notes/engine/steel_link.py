@@ -32,6 +32,7 @@ class Stop:
     electric_modes: dict[int, tuple[float, float, float]] = field(default_factory=dict)
     next_pitch: float | None = None
     before_rms: float | None = None
+    trill_returns: int = 0
 
     def rise(self):
         return np.sin(np.linspace(0.0, np.pi / 2, self.length)) ** 2
@@ -51,13 +52,13 @@ class Stop:
             if before.start >= 0:
                 self.before_rms = float(np.sqrt(np.mean(sound[before]**2)))
 
-    def arrive(self, sound, sr, velocity, target=.92, *, level_db=None, unloading=0., gate=None):
+    def arrive(self, sound, sr, velocity, target=.92, *, level_db=None, unloading=0., gate=None, floor=.44):
         # Keep the new attack close to the pressure present just before
         # the stop, but allow a left-hand accent or a soft pull-off.
         segment = sound[: round(0.04 * sr)]
         level = np.sqrt(np.mean(segment**2))
         relative = np.clip(velocity / self.previous_velocity, 0.4, 1.8)
-        gain = np.clip(target * self.rms * relative / max(level, 1.0e-12), 0.44, 1.75)
+        gain = np.clip(target * self.rms * relative / max(level, 1.0e-12), floor, 1.75)
         if unloading:
             # The old gain floor can restore energy a decayed string has
             # already lost. Relax it only on an explicit descending link.
@@ -110,4 +111,7 @@ def links(events, tempo, ctx, cuts, *, electric=False, max_gap=.025):
         if gap > max_gap + 1.0e-12 or width < ctx.samples(0.002):
             continue
         incoming[i] = outgoing[j] = Stop(delta, width, old.vel, previous_pitch=old.pitch, next_pitch=e.pitch)
+        if (electric and j in incoming and incoming[j].previous_pitch == e.pitch
+                and abs(old.pitch-e.pitch) <= 2 and delta <= ctx.samples(.25)):
+            incoming[i].trill_returns = incoming[j].trill_returns + 1
     return incoming, outgoing

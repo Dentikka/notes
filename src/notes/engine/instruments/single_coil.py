@@ -193,6 +193,7 @@ class SingleCoilGuitar(Instrument):
     rhythm_body: float = 0.
     plain_response: float = 0.
     fret_colour: float = 0.
+    trill_response: float = 0.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -252,6 +253,9 @@ class SingleCoilGuitar(Instrument):
         upper modes at a linked stop, independently of the pick attack.
         pull_off_level (0..1) varies the strength of a linked release
         with its destination fret, string and interval.
+        trill_response (0..1) lets repeated one- or two-fret alternations
+        lose energy beyond the normal legato floor from the fourth note.
+        Explicit fret_level_db overrides it. A new pick resets the count.
         fret_colour (0..1) separates hammer-on and pull-off excitation
         on linked plain strings with both pickups. After contact the
         six lowest modes use the same extra losses as plain_response.
@@ -346,6 +350,9 @@ class SingleCoilGuitar(Instrument):
         _control('upper_balance', self.upper_balance, 0., 1.)
         _control('plain_response', self.plain_response, 0., 1.)
         _control('fret_colour', self.fret_colour, 0., 1.)
+        _control('trill_response', self.trill_response, 0., 1.)
+        if self.trill_response and not self.linked_stops:
+            raise ValueError('trill_response requires linked_stops')
         if self.fret_colour and (self.pick_model != 'dual' or self.bridge_only or self.neck_only
                                  or not self.linked_stops):
             raise ValueError('fret_colour requires linked_stops and dual_pick with both pickups')
@@ -546,6 +553,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('plain_response')
         if not self.fret_colour:
             spec.pop('fret_colour')
+        if not self.trill_response:
+            spec.pop('trill_response')
         if not self.bridge_attack:
             spec.pop('bridge_attack')
         if self.bridge_profile == 'standard':
@@ -994,8 +1003,17 @@ class SingleCoilGuitar(Instrument):
             if self.pull_off_level and v.pitch < incoming.previous_pitch:
                 target = dual_pickup.pull_off_gain(i, v.pitch-OPEN[i], incoming.previous_pitch-v.pitch,
                                                    self.pull_off_level)
+            floor = .44
+            if self.trill_response and incoming.trill_returns >= 2 and level_db is None:
+                # Rapid alternations retain less energy on the plain strings.
+                # On wound strings the hammering finger also drives the next
+                # oscillation, partly making up for the preceding pull-off.
+                minimum = (.085, .09, .11, .23, .25, .32)[i]
+                floor += self.trill_response*(minimum-floor)
+                if v.pitch > incoming.previous_pitch:
+                    target += self.trill_response*(0., 0., .05, .18, .22, .30)[i]
             incoming.arrive(sound, ctx.sr, v.vel, target, level_db=level_db,
-                            gate=gate if self.match_fret_level else None)
+                            gate=gate if self.match_fret_level else None, floor=floor)
             if self.fret_contact:
                 tap = dual_pickup.fret_tap(i, ctx.sr, gate, descending)
                 sound[:len(tap)] += self.fret_contact*incoming.rms*tap

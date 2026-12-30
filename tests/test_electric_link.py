@@ -19,6 +19,33 @@ def stem(s):
     return _render_track(s, "lead")[1]
 
 
+def test_trill_response_respects_explicit_levels_and_pick_resets():
+    base = SingleCoilGuitar.dual_pick(amplified=False, linked_stops=True)
+    kit = replace(base, trill_response=1.)
+    assert "trill_response" not in base.to_spec()
+    assert build_instrument(kit.to_spec()) == kit
+    with pytest.raises(ValueError, match="trill_response"):
+        replace(BASE, trill_response=.5)
+    for bad in (True, np.nan, 1.1, -.1):
+        with pytest.raises(ValueError, match="trill_response"):
+            replace(base, trill_response=bad)
+
+    def compare(interval=2, reset=20, explicit=False, step=.1):
+        events = []
+        for i in range(10):
+            note = Note(69+interval*(i%2), step, .75).param(string=1, legato=bool(i%reset))
+            if explicit and i:
+                note = note.param(fret_level_db=-1.)
+            events.append((i*step, note))
+        return [stem(score(g, events)) for g in (base, kit)]
+
+    a, b = compare()
+    np.testing.assert_array_equal(a[:, :7200], b[:, :7200])
+    assert np.linalg.norm(b[:, 19200:]) < np.linalg.norm(a[:, 19200:])
+    for opts in (dict(interval=3), dict(reset=3), dict(explicit=True), dict(step=.3)):
+        np.testing.assert_array_equal(*compare(**opts))
+
+
 def test_fret_colour_only_affects_linked_plain_strings():
     base = SingleCoilGuitar.dual_pick(amplified=False, linked_stops=True, plain_response=1., fret_contact=1.)
     model = replace(base, fret_colour=1.)
