@@ -27,6 +27,30 @@ def strength(x):
     return np.sqrt(np.mean(x * x))
 
 
+def test_upper_beating_preserves_low_strings_and_linked_detuning():
+    model = SteelGuitar.concert()
+    tuned = replace(model, upper_beating=1.)
+    assert 'upper_beating' not in model.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    for bad in (True, 1.1, -.1, np.nan):
+        with pytest.raises(ValueError, match='upper_beating'):
+            replace(model, upper_beating=bad)
+    low = [(0, Note(48, .5).param(string=5))]
+    np.testing.assert_array_equal(stem(model, low), stem(tuned, low))
+    high = [(0, Note(69, .3).param(string=1)), (.3, Note(72, .5).param(string=1, legato=True))]
+    assert not np.array_equal(stem(model, high), stem(tuned, high))
+    np.testing.assert_array_equal(stem(replace(model, polarization=0.), high),
+                                  stem(replace(tuned, polarization=0.), high))
+    a, b = Stop(3000, 100, .7), Stop(3000, 100, .7)
+    for pitch, prev, nxt in [(69, None, a), (72, a, b)]:
+        v = LinkedPluck(440.*2**((pitch-69)/12), pitch, .2, .7, dict(string=1, legato=prev is not None),
+                        incoming=prev, outgoing=nxt)
+        tuned.voice(v, RenderContext(SR, 90), np.random.default_rng(pitch))
+    assert len(b.phases) >= 6
+    assert [r[2] for r in a.phases[:6]] == [r[2] for r in b.phases[:6]]
+    assert all(0. < abs(r[2]-1.) <= .00601 for r in a.phases[:6])
+
+
 def test_join_keeps_old_signal_until_target_and_reduces_the_gap():
     a = Note(57, 0.28, 0.7).param(string=3)
     b = Note(59, 0.35, 0.66).param(string=3, legato=True)
