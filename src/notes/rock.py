@@ -4,6 +4,7 @@ from random import Random
 
 from notes.engine import Cabinet, Delay, Fader, Filter, Room, SingleCoilGuitar, TwoStageDrive
 from notes.engine.dsp import stable_seed
+from notes.engine.finger import FingerStyle
 from notes.engine.instruments.strings import _STANDARD_TUNING
 from notes.lang.guitar import guitar_legato
 from notes.lang.song import Track
@@ -86,7 +87,10 @@ def _lead(events, tempo, ballad, reset, finger):
             touch["expression_points"] = ((0., 1.), (.16, 1.), (.58*duration, .79), (duration, .46))
         if finger and (reset or "vibrato" not in params) and "vibrato_pulses" not in params:
             seed = stable_seed(note.track, str(note.time), note.pitch)
-            pulses = finger_vibrato(min(duration, 20.), wire=params["string"], seed=seed, strength=finger)
+            if isinstance(finger, FingerStyle):
+                pulses = finger.pulses(min(duration, 20.), seed=seed)
+            else:
+                pulses = finger_vibrato(min(duration, 20.), wire=params["string"], seed=seed, strength=finger)
             if pulses:
                 params["vibrato_pulses"] = pulses
             else:
@@ -101,7 +105,7 @@ def _lead(events, tempo, ballad, reset, finger):
 class _RockTrack(Track):
     role: str
     ballad: bool
-    finger: float
+    finger: float | FingerStyle
 
     def phrase(self, events, tempo, *, reset=False):
         if self.role in ("left", "right"):
@@ -118,14 +122,16 @@ def rock_guitar(name, role="lead", *, style="rock", pan=None, output_db=0., fing
     with hold=False on the preceding note. Rhythm tracks accept ascending
     power chords and palm_mute. Give double tracks distinct names.
     finger (0..2) enables individual vibrato pushes on longer lead
-    notes. Explicit vibrato on a note takes precedence.
+    notes. Pass a FingerStyle for measured timing and excursion instead.
+    Explicit vibrato on a note takes precedence.
     """
     if not isinstance(role, str) or role not in _ROLES or style not in ("rock", "ballad"):
         raise ValueError("expected lead/harmony/left/right and rock/ballad")
     if isinstance(output_db, bool) or not isinstance(output_db, (int, float)) or not -120 <= output_db <= 24:
         raise ValueError("output_db must be in [-120,24]")
     lead = role in ("lead", "harmony")
-    if type(finger) not in (float, int) or not 0 <= finger <= 2 or (finger and not lead):
+    if ((not isinstance(finger, FingerStyle) and (type(finger) not in (float, int) or not 0 <= finger <= 2))
+            or (finger and not lead)):
         raise ValueError("finger requires a melodic role and strength in [0,2]")
     ballad, right = style == "ballad", role == "right"
     gain, default_pan = _ROLES[role]

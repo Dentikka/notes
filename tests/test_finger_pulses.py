@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
-from notes import Note, Score, Song, rock_guitar
-from notes.ears import fit_finger_pulses
+from notes import FingerStyle, Note, Score, Song, rock_guitar
+from notes.ears import fit_finger_pulses, fit_finger_style
 from notes.engine import render_score
 from notes.engine.articulation import pitch_curve
 from notes.rock import finger_vibrato
@@ -50,3 +50,36 @@ def test_finger_style_replay_and_short_notes(tmp_path):
     np.testing.assert_array_equal(render_score(s).audio, render_score(Score.from_json(path)).audio)
     with pytest.raises(ValueError):
         rock_guitar("rhythm", "left", finger=1.)
+
+
+def test_learned_pushes_transfer_without_audio(tmp_path):
+    sr = 24000
+    motion = ((.3, .4, .49, .6), (.5, .6, .69, .4), (.7, .8, .89, .41))
+    curve = pitch_curve(dict(vibrato_pulses=motion), sr, sr)
+    takes = [(k, np.sin(np.cumsum(440*np.exp2((k-69+curve)/12)*2*np.pi/sr))) for k in (64, 69, 73)]
+    style = fit_finger_style(takes, sr)
+    assert style.period == pytest.approx(.2, abs=.015)
+    assert style.first_depth > style.depth+.1
+    assert not style.pulses(.32)
+    assert style.pulses(2., seed=56) == style.pulses(2., seed=56)
+    assert style.pulses(2., seed=56) != style.pulses(2., seed=57)
+    with pytest.raises(ValueError):
+        fit_finger_style(takes[:2], sr)
+    lead = rock_guitar("solo", finger=style)
+    score = Song(lead(Note(71, 1.5)), bpm=60, sample_rate=sr).compile()
+    assert score.events[0].param("vibrato_pulses")[0][0] == style.delay
+    path = tmp_path / "style.json"
+    score.to_json(path)
+    np.testing.assert_array_equal(render_score(score).audio, render_score(Score.from_json(path)).audio)
+
+
+def test_style_boundaries():
+    for bad in (0., np.nan, True, 2.01):
+        with pytest.raises(ValueError, match="period"):
+            FingerStyle(.2, bad, .8, .5, .65, .68)
+    style = FingerStyle(.2, .1, 1., .9, 2., 2.)
+    pulses = style.pulses(20., strength=2.)
+    assert pulses[-1][2] <= 20. and max(p[-1] for p in pulses) <= 3.
+    pitch_curve(dict(vibrato_pulses=pulses), 1000, 8000)
+    with pytest.raises(ValueError):
+        rock_guitar("chords", "right", finger=style)
