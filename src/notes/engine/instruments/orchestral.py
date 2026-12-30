@@ -272,6 +272,7 @@ class Piano(Instrument):
     felt_return: float = 0.
     pedal_contact: float = 0.
     ring_balance: tuple[float, ...] = field(default=(), kw_only=True)
+    treble_unisons: tuple = field(default=(), kw_only=True)
 
     @classmethod
     def grand(cls, **overrides):
@@ -303,6 +304,9 @@ class Piano(Instrument):
         fundamental_loss adds dB/s to the ringing fundamental at nominal
         sustain. The first value covers MIDI 60-88 and the second 92 and
         up, with linear transitions and no effect at or below MIDI 57.
+        treble_unisons rows override individual fundamentals with
+        (key, cents, partner share, extra loss in dB/s). Explicit string
+        counts override the rows. Unmeasured keys retain the register model.
         pair_profile optionally sets (key, position, early width, late width)
         for a measured microphone pair. Use stereo_width=1 for its full width.
         stereo_width from -1 to 1 enables a virtual pair in the track
@@ -339,6 +343,8 @@ class Piano(Instrument):
             spec.pop('stretch_tuning')
         if not self.unison_motion:
             spec.pop('unison_motion')
+        if not self.treble_unisons:
+            spec.pop('treble_unisons')
         if not self.touch_voicing:
             spec.pop('touch_voicing')
         if not self.felt_colour:
@@ -394,6 +400,19 @@ class Piano(Instrument):
         if any(rates) and self.register_model not in ('grand', 'balanced'):
             raise ValueError('fundamental_loss requires grand or balanced')
         object.__setattr__(self, 'fundamental_loss', tuple(map(float, rates)))
+        if not isinstance(self.treble_unisons, (list, tuple)):
+            raise ValueError('treble_unisons expects a sequence of rows')
+        unisons = {}
+        for row in self.treble_unisons:
+            if (not isinstance(row, (tuple, list)) or len(row) != 4
+                    or type(row[0]) is not int or not 89 <= row[0] <= 108 or row[0] in unisons
+                    or any(type(v) not in (float, int) for v in row[1:])
+                    or not 0 <= row[1] <= 8 or not 0 <= row[2] <= .5 or not -8 <= row[3] <= 8):
+                raise ValueError('invalid treble_unisons key, detuning, share or loss')
+            unisons[row[0]] = tuple(row)
+        if unisons and self.register_model not in ('grand', 'balanced'):
+            raise ValueError('treble_unisons requires grand or balanced')
+        object.__setattr__(self, 'treble_unisons', tuple(sorted(unisons.values())))
         colour = np.asarray(self.colour_profile)
         if colour.shape != (0,) and (self.register_model not in ('grand', 'balanced') or colour.shape != (30, 3)
                                      or colour.dtype.kind not in 'iuf'
@@ -699,6 +718,13 @@ class Piano(Instrument):
                     from notes.engine.grand import fundamental_loss
 
                     readout_options['fundamental_db'] = fundamental_loss(v.pitch, self.fundamental_loss)
+                if self.treble_unisons and strings is None:
+                    for key, cents, share, loss in self.treble_unisons:
+                        if key == v.pitch:
+                            readout_options['_treble_pair'] = (cents, share)
+                            rate = readout_options.get('fundamental_db', 0.) + loss
+                            readout_options['fundamental_db'] = min(10., max(-10., rate))
+                            break
                 readout_options['balanced'] = self.register_model == 'balanced'
             y = struck_string(v.freq, n, ctx.sr, v.vel, brightness=self.brightness,
                               stiffness=stiffness, sustain=self.sustain, detune=self.detune,
