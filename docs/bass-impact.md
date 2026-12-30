@@ -6,6 +6,15 @@ curves depend on harmonic number, string, vibrating length and frequency. The
 contact point and two pickup apertures affect the sign and amplitude of the
 modes. A separate low impact and several short noise bursts follow the pluck.
 
+For a string-specific adjustment, render the selected `bass_profile`
+without `string_voicing`. Pass aligned pairs to
+`notes.ears.bass_ring.fit_string_voicing(notes, sr)`. Each item contains
+the technique, string (1 = G), fret, reference audio and rendered audio.
+Use mono takes of at least 520 ms and at least three frets per combination.
+Pass the resulting rows to `BassGuitar.studio(string_voicing=rows, ...)`
+with the same base profile. The ten relative harmonic gains in each row
+apply before normalization. Unlisted pairs keep their existing sound.
+
 ```python
 from notes import BassGuitar, Note, Song, Track, cat
 

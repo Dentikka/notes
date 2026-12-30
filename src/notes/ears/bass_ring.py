@@ -63,6 +63,29 @@ def fit_bass_voicing(notes, sr):
     return tuple(tuple(map(float, row)) for row in profile.round(3))
 
 
+def fit_string_voicing(notes, sr):
+    """Estimate residual harmonic gains for each played bass string and touch.
+
+    Pass the same aligned tuples as fit_bass_voicing, with synthesis from
+    the intended bass_profile and no string_voicing. At least three distinct
+    frets are needed per observed pair. Missing pairs remain unchanged.
+    """
+    groups = {}
+    for note in notes:
+        mode, wire, *_ = note
+        if type(wire) is not int or not 1 <= wire <= 4:
+            raise ValueError("expected string 1..4")
+        groups.setdefault(wire, []).append(note)
+    if not groups:
+        raise ValueError("no notes")
+    rows = []
+    for wire, takes in groups.items():
+        profile = fit_bass_voicing(takes, sr)
+        used = {note[0] for note in takes}
+        rows.extend((mode, wire, *profile[i][:10]) for i, mode in enumerate(STYLES) if mode in used)
+    return tuple(sorted(rows))
+
+
 def fit_bass_losses(notes, sr):
     """Fit per-position decay for unmuted BassGuitar.studio or roundwound.
 

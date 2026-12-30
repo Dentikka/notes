@@ -118,6 +118,10 @@ def motion(n, sr, rng, bass, v, mode, ratio, stiffness, pickup, contact, losses,
     db += (bass.brightness - 0.5) * 5.0 * np.log2(h) + strength * 2.0 * np.log2(h)
     if bass.bass_profile:
         db[:10] += bass.bass_profile[m][: min(10, len(h))]
+    for row in bass.string_voicing:
+        if row[:2] == (mode, w+1):
+            db[:10] += row[2:2+min(10, len(h))]
+            break
     db += rng.normal(0.0, 1.15, len(h))
     gain = np.exp(_DB * db)
     gain /= max(np.linalg.norm(gain), 1.0e-10)

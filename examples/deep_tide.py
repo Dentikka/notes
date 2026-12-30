@@ -19,9 +19,9 @@ BARS = [
 ]
 
 
-def build(stiffness=(), losses=(), voicing=()):
+def build(stiffness=(), losses=(), voicing=(), strings=()):
     bass = BassGuitar.studio(strike_model="travel", open_stiffness=stiffness, fret_losses=losses,
-                             bass_profile=voicing)
+                             bass_profile=voicing, string_voicing=strings)
     events = []
     for i, bar in enumerate(BARS):
         for t, wire, fret, length, velocity, mode in bar:
@@ -35,6 +35,8 @@ def build(stiffness=(), losses=(), voicing=()):
 profile = os.getenv("NOTES_BASS_PROFILE")
 loss_path = os.getenv("NOTES_BASS_LOSSES")
 tone_path = os.getenv("NOTES_BASS_VOICING")
+wire_path = os.getenv("NOTES_BASS_STRINGS")
 song = build(json.loads(Path(profile).read_text(encoding="utf-8"))["open_stiffness"] if profile else (),
              json.loads(Path(loss_path).read_text(encoding="utf-8")) if loss_path else (),
-             json.loads(Path(tone_path).read_text(encoding="utf-8")) if tone_path else ())
+             json.loads(Path(tone_path).read_text(encoding="utf-8")) if tone_path else (),
+             json.loads(Path(wire_path).read_text(encoding="utf-8")) if wire_path else ())
