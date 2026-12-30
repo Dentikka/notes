@@ -3,12 +3,54 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from notes import Note, Rest, Score, Song, Track, Violin, cat
-from notes.ears.bow_entry import entry_levels, fit_pressure_rise, fit_violin_entry
+from notes.ears.bow_entry import (
+    bow_engagement,
+    entry_levels,
+    fit_pressure_rise,
+    fit_violin_attack_times,
+    fit_violin_entry,
+)
 from notes.engine import build_instrument, render_score
 from notes.engine.base import RenderContext, Voice
 from notes.engine.bow_phrase import bow_phrases
 from notes.engine.violin_bridge import _weights, envelope, phase_motion
 from notes.export.midi import write_midi
+
+
+def test_velocity_attack_times_and_continuous_bow():
+    base = Violin.chamber()
+    tuned = replace(base, attack_times=[[.4, .24], [.8, .08]])
+    assert 'attack_times' not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    for bad in ([(.4, 0.)], [(.4, np.nan)], [(.6, .2), (.4, .1)], [(True, .1)]):
+        with pytest.raises(ValueError, match='attack_times'):
+            replace(base, attack_times=bad)
+    with pytest.raises(ValueError, match='attack_times'):
+        Violin(attack_times=tuned.attack_times)
+    for vel, attack in [(.25, .24), (.6, .16), (.9, .08)]:
+        params = dict(bow_points=((0., 0., vel), (.4, 2., .9), (.7, 2., .6)))
+        note = Voice(880., 81, .7, vel, params)
+        a, b = [m.voice(note, RenderContext(24000, 90), np.random.default_rng(42))
+                for m in (tuned, replace(base, attack=attack))]
+        np.testing.assert_allclose(a, b, atol=1.e-10)
+
+
+def test_bow_engagement_ignores_rumble_and_bounds_timing_loss():
+    sr = 24000
+    t = np.arange(sr)/sr
+    x = np.sin(2*np.pi*880*t)*np.clip((t-.05)/.2, 0., 1.)
+    a = bow_engagement(x, sr, 880.)
+    b = bow_engagement(x+.5*np.cos(2*np.pi*35*t), sr, 880.)
+    np.testing.assert_allclose(a, b, atol=.01)
+    assert .07 <= a[0] <= .09
+    with pytest.raises(ValueError):
+        bow_engagement(x*0., sr, 880.)
+    too_slow = (.25, *a[1:])
+    normal = (a[0], *(v+1. for v in a[1:]))
+    rows = [(k, .6, a, [normal, too_slow]) for k in (76, 80, 83)]
+    assert fit_violin_attack_times(rows, [.12, .2]) == ((.6, .12),)
+    with pytest.raises(ValueError):
+        fit_violin_attack_times(rows[:2], [.12, .2])
 
 
 @pytest.mark.parametrize("rate", [16000, 24000, 44100])

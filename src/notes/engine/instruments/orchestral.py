@@ -1200,6 +1200,10 @@ class BowedString(Instrument):
             centre = freq[knots] * np.exp2(-motion[knots]/12.)
             finger = motion[knots]
         attack = 0.025 if v.params.get("legato", False) else self.attack
+        if isinstance(self, Violin) and self.attack_times and not v.params.get("legato"):
+            # A slur has one bow entry. Later finger accents change pressure
+            # but must not restart or retime the initial capture.
+            attack = float(np.interp(v.vel, *np.asarray(self.attack_times).T))
         texture = bow_sensitivity('bow_texture', v.params.get('bow_texture', self.bow_texture))
         chamber = isinstance(self, Cello) and self.cello_model == 'chamber' and n > 0
         if chamber:
@@ -1521,12 +1525,16 @@ class Violin(BowedString):
     bow_release: float = 0.
     partial_phase: float = 0.
     rosin_balance: float = 0.
+    attack_times: tuple[tuple[float, float], ...] = ()
 
     def __post_init__(self):
         super().__post_init__()
         if self.violin_model not in ('classic', 'concert'):
             raise ValueError('violin_model needs classic or concert')
         violin_bridge.check_string(self.violin_string)
+        object.__setattr__(self, 'attack_times', violin_bridge.attack_times(self.attack_times))
+        if self.attack_times and self.violin_model != 'concert':
+            raise ValueError('attack_times requires the concert model')
         bow_sensitivity('rosin_balance', self.rosin_balance)
         if self.rosin_balance and self.violin_model != 'concert':
             raise ValueError('rosin_balance requires the concert model')
@@ -1570,6 +1578,8 @@ class Violin(BowedString):
             spec.pop('partial_phase')
         if not self.rosin_balance:
             spec.pop('rosin_balance')
+        if not self.attack_times:
+            spec.pop('attack_times')
         if not self.soft_entry:
             spec.pop('soft_entry')
         if not self.pressure_rise:
@@ -1594,6 +1604,8 @@ class Violin(BowedString):
         air_mode (frequency, Q per section, soft dB, loud dB) adds a low
         resonance on high stops. Levels refer to bow_noise=.016 at
         velocities .35 and .9, respectively. Empty keeps the broad band.
+        attack_times pairs initial velocity with attack time in seconds.
+        The curve replaces attack for fresh strokes and clamps at each end.
         rosin_balance (0..1, also per note) softens high harmonics while
         bringing out the broadband bow contact on upper strings.
         partial_phase (0..1) varies the phase of harmonics 2–5 relative
