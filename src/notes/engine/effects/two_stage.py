@@ -245,6 +245,8 @@ class TwoStageDrive(Effect):
     after both clipping stages. One envelope controls both channels.
     low_relief (0..1) cuts up to 16 dB below 390 Hz before clipping
     and applies the inverse shelf afterwards, leaving room for upper strings.
+    output_stage (0..1) blends in asymmetric output saturation and AC
+    coupling before the final trim. Calibrated for the normal Rodent at 5.
     """
 
     first_gain_db: float = _TABLE["rodent_normal"][0]
@@ -273,11 +275,13 @@ class TwoStageDrive(Effect):
     bias_tracking: float = 0.
     dynamics: float = 0.
     low_relief: float = 0.
+    output_stage: float = 0.
 
     def __post_init__(self):
         if isinstance(self.polarity, bool) or not isinstance(self.polarity, int) or self.polarity not in (-1, 1):
             raise ValueError("polarity must be -1 or 1")
-        for key in (*_FIELDS, "input_db", "filter_position", "bias_tracking", "dynamics", "low_relief"):
+        for key in (*_FIELDS, "input_db", "filter_position", "bias_tracking", "dynamics",
+                    "low_relief", "output_stage"):
             if key.endswith("_hz"):
                 bounds = (3.0, 20000.0)
             elif key == "bias_tracking":
@@ -312,6 +316,8 @@ class TwoStageDrive(Effect):
             spec.pop("dynamics")
         if not self.low_relief:
             spec.pop("low_relief")
+        if not self.output_stage:
+            spec.pop("output_stage")
         return spec
 
     def match_input(self, dry, sr, *, target_db=-19.5):
@@ -356,7 +362,7 @@ class TwoStageDrive(Effect):
         return cls(**{**params, "polarity": -1, **overrides})
 
     def tail(self, ctx):
-        return max(0.12, 1.8 / min(self.input_hz, self.output_hz, self.coupling_hz))
+        return max(0.36 if self.output_stage else 0.12, 1.8 / min(self.input_hz, self.output_hz, self.coupling_hz))
 
     def process(self, x: np.ndarray, ctx: RenderContext) -> np.ndarray:
         return self._process(x, ctx, factor=4)
@@ -405,7 +411,16 @@ class TwoStageDrive(Effect):
                 v = filters.shelf(6, v, self.low_hz, self.low_db)
                 v = filters.shelf(7, v, self.mid_hz, self.mid_db)
                 out = filters.lowpass(8, v, self.cutoff_hz)
-                yield gain * filters.rodent_filter(out, self.filter_position)
+                out = filters.rodent_filter(out, self.filter_position)
+                if self.output_stage:
+                    # The output rails are in internal voltage units, so
+                    # changing playback trim cannot change the distortion.
+                    # Keep the new nonlinearity inside the oversampled path.
+                    rail = np.where(out > 0., 2.96, 2.33)
+                    limited = out * db_to_gain(1.06) / (1. + (out/rail)**6)**(1./6.)
+                    limited -= filters.lowpass(11, limited, 5.)
+                    out += self.output_stage*(limited-out)
+                yield gain * out
 
         out = np.empty_like(x, dtype=float)
         start = 0

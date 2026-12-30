@@ -11,6 +11,23 @@ MODELS = [TwoStageDrive.rodent(v) for v in ("mild", "normal", "hard")] + [
 ]
 
 
+def test_output_saturation_precedes_trim_and_keeps_filter_memory():
+    ctx = RenderContext(24000, 100.)
+    x = np.random.default_rng(42).normal(0., .14, (2, 12901))
+    stage = TwoStageDrive.rodent()
+    tuned = replace(stage, output_stage=1.)
+    assert 'output_stage' not in stage.to_spec()
+    assert build_effect(tuned.to_spec()) == tuned
+    assert tuned.tail(ctx) >= .36
+    a, b = stage.process(x, ctx), tuned.process(x, ctx)
+    assert not np.array_equal(a, b)
+    np.testing.assert_allclose(tuned._process(x, ctx, factor=4, block=933), b, atol=1e-10)
+    np.testing.assert_allclose(replace(tuned, trim_db=tuned.trim_db-6.).process(x, ctx),
+                               b*10**(-6./20.), atol=1e-10)
+    np.testing.assert_allclose(replace(tuned, output_stage=.5).process(x, ctx), .5*(a+b), atol=1e-10)
+    np.testing.assert_array_equal(tuned.process(0.*x, ctx), 0.*x)
+
+
 def test_low_relief_wraps_both_stages_and_preserves_legacy_spec():
     from notes.engine.dsp import filt
 
@@ -167,6 +184,9 @@ def test_nested_inserts_share_the_same_pedal_and_score_survives_ir(factory):
         ("filter_position", -0.01),
         ("filter_position", 1.1),
         ("filter_position", np.nan),
+        ("output_stage", np.nan),
+        ("output_stage", True),
+        ("output_stage", 1.1),
         ("first_gain_db", True),
         ("coupling", np.inf),
         ("parallel", -1.0),
