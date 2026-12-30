@@ -172,6 +172,22 @@ def upper_balance(gain, wire, pitch, hardness, amount):
     return out*(np.linalg.norm(gain)/max(np.linalg.norm(out), 1.e-12))
 
 
+def plain_response(wire, gain, hardness, amount):
+    """Relative excitation and additional modal losses on plain EG-IPT strings."""
+    lift = ((0., 2.5, 6., 4., 2., 2.),
+            (0., 3., 6., 4., 3., 5.),
+            (0., 0., 5., 4., 1., 4.))[wire]
+    loss = ((1., 5., 5., 2., 2., 5.),
+            (2., .5, 5., 6., 1., 1.),
+            (2., 9., 5., 7., 6., 6.))[wire]
+    # Avoid adding the soft-pick compensation on an already hard stroke.
+    weight = amount*np.interp(hardness, (.4, .7, 1.), (1., .48, 0.))
+    out = gain.copy()
+    out[:6] *= 10.**(weight*np.asarray(lift)[:len(out)]/20.)
+    out *= np.linalg.norm(gain)/max(np.linalg.norm(out), 1.e-12)
+    return out, amount*np.asarray(loss)
+
+
 def pick_edge(wire, hz):
     """Initial and settled partial corrections in dB, high E first.
 
