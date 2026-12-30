@@ -42,8 +42,7 @@ def fit_treble_unisons(pairs, sr, *, detune=1.4, stretch=1., apply_loss=False):
     Match the baseline detune and stretch_tuning. Use nominal sustain 8,
     no explicit unison count and no existing treble_unisons. Omit keys
     without at least 0.6 seconds of reliable fundamental measurements.
-    Separate the decay slope from the beat estimate but leave the loss
-    correction off by default. Enable apply_loss only after checking
+    Fit beating alone by default. Enable apply_loss only after checking
     longer sustains, since the fitted rate also affects the release.
     """
     if type(apply_loss) is not bool:
@@ -73,13 +72,15 @@ def fit_treble_unisons(pairs, sr, *, detune=1.4, stretch=1., apply_loss=False):
         for mask, residual in takes:
             t = _TIMES[mask]-_TIMES[mask].mean()
             diff = change[..., mask]-residual[mask]
-            loss = np.clip(np.sum(diff*t, axis=-1)/(t@t+.25), -8., 8.)
+            loss = np.zeros_like(cents)
+            if apply_loss:
+                loss = np.clip(np.sum(diff*t, axis=-1)/(t@t+.25), -8., 8.)
             error = diff-loss[..., None]*t
             error -= np.median(error, axis=-1, keepdims=True)
             scores.append(np.sqrt(1.+error**2).mean(axis=-1))
             losses.append(loss)
         score = np.mean(scores, axis=0)+.10*(shares-.23)**2
         i = np.unravel_index(score.argmin(), score.shape)
-        rate = float(np.median(losses, axis=0)[i]) if apply_loss else 0.
+        rate = float(np.median(losses, axis=0)[i])
         rows.append((key, float(cents[i]), float(shares[i]), rate))
     return tuple(rows)
