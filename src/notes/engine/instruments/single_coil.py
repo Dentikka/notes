@@ -253,7 +253,7 @@ class SingleCoilGuitar(Instrument):
         upper modes at a linked stop, independently of the pick attack.
         pull_off_level (0..1) varies the strength of a linked release
         with its destination fret, string and interval.
-        trill_response (0..1) lets repeated one- or two-fret alternations
+        trill_response (0..1) lets one- or two-fret trills on strings 1–3
         lose energy beyond the normal legato floor from the fourth note.
         Explicit fret_level_db overrides it. A new pick resets the count.
         fret_colour (0..1) separates hammer-on and pull-off excitation
@@ -1004,14 +1004,12 @@ class SingleCoilGuitar(Instrument):
                 target = dual_pickup.pull_off_gain(i, v.pitch-OPEN[i], incoming.previous_pitch-v.pitch,
                                                    self.pull_off_level)
             floor = .44
-            if self.trill_response and incoming.trill_returns >= 2 and level_db is None:
-                # Rapid alternations retain less energy on the plain strings.
-                # On wound strings the hammering finger also drives the next
-                # oscillation, partly making up for the preceding pull-off.
-                minimum = (.085, .09, .11, .23, .25, .32)[i]
+            if self.trill_response and i < 3 and incoming.trill_returns >= 2 and level_db is None:
+                # The wound strings retain more energy in rapid alternations.
+                minimum = (.085, .09, .11)[i]
                 floor += self.trill_response*(minimum-floor)
-                if v.pitch > incoming.previous_pitch:
-                    target += self.trill_response*(0., 0., .05, .18, .22, .30)[i]
+                if i == 2 and v.pitch > incoming.previous_pitch:
+                    target += self.trill_response*.05
             incoming.arrive(sound, ctx.sr, v.vel, target, level_db=level_db,
                             gate=gate if self.match_fret_level else None, floor=floor)
             if self.fret_contact:

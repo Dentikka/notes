@@ -30,10 +30,11 @@ def test_trill_response_respects_explicit_levels_and_pick_resets():
         with pytest.raises(ValueError, match="trill_response"):
             replace(base, trill_response=bad)
 
-    def compare(interval=2, reset=20, explicit=False, step=.1):
+    def compare(interval=2, reset=20, explicit=False, step=.1, wire=1):
         events = []
         for i in range(10):
-            note = Note(69+interval*(i%2), step, .75).param(string=1, legato=bool(i%reset))
+            key = 69 if wire == 1 else 55
+            note = Note(key+interval*(i%2), step, .75).param(string=wire, legato=bool(i%reset))
             if explicit and i:
                 note = note.param(fret_level_db=-1.)
             events.append((i*step, note))
@@ -42,7 +43,7 @@ def test_trill_response_respects_explicit_levels_and_pick_resets():
     a, b = compare()
     np.testing.assert_array_equal(a[:, :7200], b[:, :7200])
     assert np.linalg.norm(b[:, 19200:]) < np.linalg.norm(a[:, 19200:])
-    for opts in (dict(interval=3), dict(reset=3), dict(explicit=True), dict(step=.3)):
+    for opts in (dict(interval=3), dict(reset=3), dict(explicit=True), dict(step=.3), dict(wire=4)):
         np.testing.assert_array_equal(*compare(**opts))
 
 
