@@ -51,8 +51,9 @@ def fit_violin_attack_times(rows, times, *, default=.12):
     """Choose one attack per velocity from matched bow_engagement measurements.
 
     Rows are (MIDI key, velocity, reference, previews), with one preview
-    per candidate time. Give each pitch equal weight. Minimize level error
-    subject to no increase in mean timing error relative to the default.
+    per candidate time. Give each pitch equal weight. Require improvement
+    of at least one 5 ms frame and lower level error on a majority of
+    pitches before selecting the lowest mean level error.
     """
     times = tuple(times)
     if (not times or default not in times or len(set(times)) != len(times)
@@ -70,8 +71,13 @@ def fit_violin_attack_times(rows, times, *, default=.12):
         raise ValueError("need 1..16 velocities with at least three pitches each")
     selected = []
     for velocity, group in sorted(groups.items()):
-        error = np.mean([np.mean(takes, axis=0) for takes in group.values()], axis=0)
-        eligible = np.flatnonzero(error[:, 0] <= error[times.index(default), 0])
+        losses = np.stack([np.mean(takes, axis=0) for takes in group.values()])
+        error = losses.mean(axis=0)
+        base = times.index(default)
+        levels = losses[:, :, 1:].mean(axis=2)
+        improved = (levels < levels[:, base:base+1]).mean(axis=0) > .5
+        eligible = np.flatnonzero(improved & (error[base, 0]-error[:, 0] >= .005-1.e-12))
+        eligible = np.append(eligible, base)
         best = min(eligible, key=lambda i: (error[i, 1:].mean(), abs(times[i]-default)))
         selected.append((float(velocity), float(times[best])))
     return tuple(selected)

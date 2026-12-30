@@ -49,6 +49,10 @@ def test_bow_engagement_ignores_rumble_and_bounds_timing_loss():
     normal = (a[0], *(v+1. for v in a[1:]))
     rows = [(k, .6, a, [normal, too_slow]) for k in (76, 80, 83)]
     assert fit_violin_attack_times(rows, [.12, .2]) == ((.6, .12),)
+    for delay, expected in [(.004, .12), (.005, .2)]:
+        shifted = (a[0]+delay, *normal[1:])
+        samples = [(k, .6, a, [shifted, a]) for k in (76, 80, 83)]
+        assert fit_violin_attack_times(samples, [.12, .2]) == ((.6, expected),)
     with pytest.raises(ValueError):
         fit_violin_attack_times(rows[:2], [.12, .2])
 
