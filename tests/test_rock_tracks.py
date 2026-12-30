@@ -44,6 +44,8 @@ def test_upgrading_leaves_non_guitar_parts_alone():
 
 
 def test_power_chords_and_muting():
+    assert rock_guitar("lead", dynamics=.6).fx[0].dynamics == .6
+    assert rock_guitar("west", "left", dynamics=.75).fx[0].dynamics == .75
     phrase = place([(0, Note(40, .9)), (.025, Note(47, .83)), (1, Note(40, .2).param(palm_mute=True))])
     s = Song(rock_guitar("L", "left")(phrase) | rock_guitar("R", "right")(phrase)).compile()
     assert s.track("L").pan < 0 < s.track("R").pan

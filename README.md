@@ -29,6 +29,10 @@ across a monophonic melody. Use `style="ballad"` for longer sustain,
 `role="harmony"` for a supporting line, or `role="left"` and `role="right"`
 on separate tracks for palm-muted riffs and ascending power chords.
 Use `output_db=-3` to trim the result after the drive and cabinet.
+For more contrast between a pick attack and its sustain, try
+`rock_guitar("west", "left", dynamics=.65)`. The drive compares clean
+and clipped levels in 48 ms windows and applies one gain curve to both
+channels before the cabinet. Zero keeps the unmodified pedal output.
 Mark a new pick with `.param(pick_again=True)` or preserve a written rest
 with `.param(hold=False)` on its preceding note. The default lead can
 bridge gaps up to 150 ms (280 ms for ballads).
