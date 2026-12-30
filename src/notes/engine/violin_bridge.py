@@ -116,7 +116,10 @@ def cross_partial(partial, amplitude, phase, frequency, sr, windows, pressure=0.
             # A lighter sweep unloads the fundamental first, leaving a
             # short bright contact. A firmer crossing sustains both tones.
             if order == 1:
-                depth = pressure*(4.5 if pressure > 0 else 8.)
+                # The low G/D register can be dominated by H1. Preserve
+                # some support there even when bow pressure is released.
+                loss = np.interp(min(frequency[a], frequency[b]), (300., 425.), (2., 8.))
+                depth = pressure*(4.5 if pressure > 0 else loss)
             else:
                 depth = abs(pressure)*(4. if order < 4 else 3.)
             partial[a:b+1] *= 10.**(depth*4.*mix*(1.-mix)/20.)
