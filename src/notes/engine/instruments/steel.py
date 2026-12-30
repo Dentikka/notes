@@ -142,6 +142,7 @@ class SteelGuitar(Instrument):
     match_fret_level: bool = False
     hammer_levels: tuple[tuple[int, int, int, float], ...] = ()
     upper_beating: float = 0.
+    pick_spread: float = 0.
 
     @classmethod
     def concert(cls, **overrides):
@@ -166,6 +167,8 @@ class SteelGuitar(Instrument):
         on high notes, retaining weak overtones and the pick transient.
         upper_beating (0..1) increases the separation of the two vibration
         planes on upper strings. Linked stops inherit the detuning ratio.
+        pick_spread (0..100 microseconds, also per note) models a gradual
+        string release. Left-hand legato bypasses this right-hand control.
         pull_off_damping (0..1) unloads the old stop and limits the
         energy of a descending left-hand note. A linked destination can
         specify fret_level_db instead of the automatic arrival level.
@@ -195,6 +198,7 @@ class SteelGuitar(Instrument):
         validate_sympathetic(self)
         _check('peak_softening', self.peak_softening, 0., 1.)
         _check('upper_beating', self.upper_beating, 0., 1.)
+        _check('pick_spread', self.pick_spread, 0., 100.)
         _check('pull_off_damping', self.pull_off_damping, 0., 1.)
         _check('legato_gap', self.legato_gap, 0., .25)
         if type(self.match_fret_level) is not bool or (self.match_fret_level and not self.linked_stops):
@@ -316,6 +320,8 @@ class SteelGuitar(Instrument):
             spec.pop('peak_softening')
         if not self.upper_beating:
             spec.pop('upper_beating')
+        if not self.pick_spread:
+            spec.pop('pick_spread')
         if not self.pull_off_damping:
             spec.pop('pull_off_damping')
         if self.legato_gap == .025:
@@ -386,6 +392,7 @@ class SteelGuitar(Instrument):
         fret = np.clip(v.pitch-_STANDARD_TUNING[6-string], 0., 20.)
         pick = _check('pick_position', p.get('pick_position', self.pick_position), .01, .5)
         hardness = _check('pick_hardness', p.get('pick_hardness', self.pick_hardness), 0., 1.)
+        spread = _check('pick_spread', p.get('pick_spread', self.pick_spread), 0., 100.)
         tension = _check('tension', p.get('tension', self.tension), 0., 2.)
         fast = None
         if 'attack_cents' in p:
@@ -549,6 +556,10 @@ class SteelGuitar(Instrument):
                 excess = 20.*np.log10(max(abs(gain[k]), 1.e-12)) - total - ceiling[k]
                 excess += envelope - rate[k]*t + np.minimum(8., t*12.)
                 envelope -= .85*soften*np.clip(2.*np.logaddexp(0., excess*.5), 0., 12.)
+            if spread and not legato and k:
+                # Gaussian spread of release times, relative to the fundamental.
+                # The separate contact noise and preparation retain their edge.
+                wave *= np.exp(-.5*(2.*np.pi*spread*1.e-6)**2*(f*f-freq[0]**2))
             y += gain[k]*wave*np.exp(np.log(10.)/20.*envelope)
         if legato:
             if incoming is not None:

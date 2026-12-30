@@ -9,6 +9,26 @@ from notes.engine import RenderContext, Voice, build_instrument, render_score
 from notes.engine.steel import STIFFNESS, modes
 
 
+def test_pick_spread_only_affects_picked_overtones():
+    base = SteelGuitar.concert(contact=0.)
+    tuned = SteelGuitar.concert(contact=0., pick_spread=55.)
+    assert 'pick_spread' not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+
+    def pluck(model, **params):
+        v = Voice(440., 69, .4, .8, dict(string=1, **params))
+        return model.voice(v, RenderContext(24000, 100.), np.random.default_rng(42))
+
+    np.testing.assert_array_equal(pluck(base, pick_spread=55.), pluck(tuned))
+    np.testing.assert_array_equal(pluck(base, legato=True), pluck(tuned, legato=True))
+    for bad in (True, np.nan, 101., -.1):
+        with pytest.raises(ValueError, match='pick_spread'):
+            pluck(base, pick_spread=bad)
+    a, b = [abs(np.fft.rfft(pluck(m)[480:5280]*np.hanning(4800))) for m in (base, tuned)]
+    assert np.linalg.norm(b[500:900]) < .75*np.linalg.norm(a[500:900])
+    assert np.linalg.norm(b[84:92]) == pytest.approx(np.linalg.norm(a[84:92]), rel=.001)
+
+
 def test_peak_softening_targets_upper_modes():
     base = SteelGuitar.concert()
     assert 'peak_softening' not in base.to_spec()
