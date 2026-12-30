@@ -266,6 +266,7 @@ class Piano(Instrument):
     colour_profile: tuple[tuple[float, ...], ...] = field(default=(), kw_only=True)
     fundamental_loss: tuple[float, float] = (0., 0.)
     treble_board: float = 0.
+    frame_softness: float = field(default=0., kw_only=True)
     stereo_width: float = 0.
     keyboard_spread: float = 1.
     pair_profile: tuple[tuple[float, ...], ...] = field(default=(), kw_only=True)
@@ -286,7 +287,9 @@ class Piano(Instrument):
         and 'uniform' bypasses both changes. grand_body independently
         controls the short unpitched board response. board_bloom (0..1)
         shifts energy to longer-lived board modes. treble_board (0..1)
-        extends the high board response from C7 upward. string_scale sets the
+        extends the high board response from C7 upward. frame_softness (0..1)
+        softens the first 140 ms of low frame vibration on upper keys.
+        string_scale sets the
         inharmonicity law. Per-note hammer_mass_scale and felt_stiffness_scale
         replace the graduated values, as do non-unit constructor values.
         stretch_tuning (0..1) lowers the bass and raises the treble around
@@ -336,6 +339,8 @@ class Piano(Instrument):
             spec.pop('board_bloom')
         if not self.treble_board:
             spec.pop('treble_board')
+        if not self.frame_softness:
+            spec.pop('frame_softness')
         if not self.stereo_width:
             spec.pop('stereo_width')
         if not self.pair_profile:
@@ -451,6 +456,9 @@ class Piano(Instrument):
         if (isinstance(self.treble_board, bool) or not isinstance(self.treble_board, (int, float))
                 or not 0 <= self.treble_board <= 1 or (self.treble_board and not self.grand_body)):
             raise ValueError('treble_board must be in [0,1] and needs grand_body')
+        if (type(self.frame_softness) not in (int, float) or not 0 <= self.frame_softness <= 1
+                or (self.frame_softness and not self.grand_body)):
+            raise ValueError('frame_softness must be in [0,1] and needs grand_body')
         from notes.engine.grand_stereo import pair_profile
 
         object.__setattr__(self, 'pair_profile', pair_profile(self.pair_profile))
@@ -744,7 +752,8 @@ class Piano(Instrument):
                 from notes.engine.grand_body import soundboard
 
                 y += self.grand_body*travel*soundboard(n, ctx.sr, v.pitch, v.vel, rng,
-                                                     bloom=self.board_bloom, treble_board=self.treble_board)
+                                                     bloom=self.board_bloom, treble_board=self.treble_board,
+                                                     frame_softness=self.frame_softness)
             if self.register_model == 'balanced':
                 from notes.engine.grand import build_up
 

@@ -9,6 +9,25 @@ from notes.engine.grand_body import soundboard
 from notes.engine.hammer import struck_string
 
 
+def test_frame_softness_affects_only_early_treble_response():
+    model = Piano.grand()
+    assert "frame_softness" not in model.to_spec()
+    adjusted = replace(model, frame_softness=1.)
+    assert build_instrument(adjusted.to_spec()) == adjusted
+    for bad in (True, np.nan, -.1, 1.1):
+        with pytest.raises(ValueError, match="frame_softness"):
+            replace(model, frame_softness=bad)
+    with pytest.raises(ValueError, match="frame_softness"):
+        replace(adjusted, grand_body=0.)
+    for key in (60, 82, 94):
+        a, b = [wave(g, key=key, sr=24000) for g in (model, adjusted)]
+        if key == 82:
+            assert np.linalg.norm(a-b) > 0.
+            np.testing.assert_array_equal(a[3600:], b[3600:])
+        else:
+            np.testing.assert_array_equal(a, b)
+
+
 def wave(source, key=93, vel=.65, gate=.34, sr=44100, seed=121, **params):
     v = Voice(440*2**((key-69)/12), key, gate, vel, params)
     return source.voice(v, RenderContext(sr, 60.), np.random.default_rng(seed))

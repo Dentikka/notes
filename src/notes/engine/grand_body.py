@@ -17,7 +17,7 @@ _GROUPS = (
 )
 
 
-def soundboard(n, sr, key, velocity, rng, *, bloom=0., treble_board=0.):
+def soundboard(n, sr, key, velocity, rng, *, bloom=0., treble_board=0., frame_softness=0.):
     """Free board modes and a delayed low thud, without the string carrier.
 
     Frequencies belong to a common board, not the played pitch. Strike
@@ -67,5 +67,11 @@ def soundboard(n, sr, key, velocity, rng, *, bloom=0., treble_board=0.):
                 band += _block_mode(size, sr, 0., omega, -1j*gain*share, slow)
         t = np.arange(size)/sr
         band *= (1.-np.exp(-t/.00047))*np.clip((slow-t)/.025, 0., 1.)
+        if index == 0 and frame_softness:
+            # The low frame knock on treble strikes builds more slowly
+            # than the string attack. Preserve its late pressure and phase.
+            weight = np.interp(key, (70., 76., 88., 94.), (0., 1., 1., 0.))
+            u = np.clip((t+delay-.045)/.095, 0., 1.)
+            band *= 10.**(-.5*frame_softness*weight*(1.-u*u*(3.-2.*u)))
         out[start:start+size] += band
     return out
