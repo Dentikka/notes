@@ -19,6 +19,26 @@ def stem(s):
     return _render_track(s, "lead")[1]
 
 
+def test_fret_colour_only_affects_linked_plain_strings():
+    base = SingleCoilGuitar.dual_pick(amplified=False, linked_stops=True, plain_response=1., fret_contact=1.)
+    model = replace(base, fret_colour=1.)
+    assert "fret_colour" not in base.to_spec()
+    assert build_instrument(model.to_spec()) == model
+    for opts in (dict(bridge_only=True), dict(neck_only=True), dict(linked_stops=False)):
+        with pytest.raises(ValueError, match="fret_colour"):
+            replace(base, fret_contact=0., plain_response=0., fret_colour=1., **opts)
+    for invalid in (-.1, 1.1, np.nan, True):
+        with pytest.raises(ValueError, match="fret_colour"):
+            replace(base, fret_colour=invalid)
+    for wire, key, step, linked in [(1, 74, 2, True), (2, 67, -2, True), (4, 56, 1, True), (1, 74, -1, False)]:
+        part = [(0, Note(key, .3, .7).param(string=wire)),
+                (.3, Note(key+step, .7, .7).param(string=wire, legato=linked))]
+        a, b = [stem(score(g, part)) for g in (base, model)]
+        np.testing.assert_array_equal(a[:, :7200], b[:, :7200])
+        assert np.isfinite(b).all()
+        assert np.array_equal(a, b) == (wire > 3 or not linked)
+
+
 def test_plain_response_only_on_picked_dual_plain_strings():
     base = SingleCoilGuitar.dual_pick(amplified=False, length_loss=1.)
     model = replace(base, plain_response=1.)

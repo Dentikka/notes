@@ -192,6 +192,7 @@ class SingleCoilGuitar(Instrument):
     fret_contact: float = 0.
     rhythm_body: float = 0.
     plain_response: float = 0.
+    fret_colour: float = 0.
 
     @classmethod
     def flex_pick(cls, *, wide=False, **overrides):
@@ -251,6 +252,9 @@ class SingleCoilGuitar(Instrument):
         upper modes at a linked stop, independently of the pick attack.
         pull_off_level (0..1) varies the strength of a linked release
         with its destination fret, string and interval.
+        fret_colour (0..1) separates hammer-on and pull-off excitation
+        on linked plain strings with both pickups. After contact the
+        six lowest modes use the same extra losses as plain_response.
         plain_response (0..1) models a richer onset and faster partial
         decay on the top three strings with both pickups. The first six
         modes keep their individual losses through the held note.
@@ -341,6 +345,10 @@ class SingleCoilGuitar(Instrument):
         _control('flatwound_bloom', self.flatwound_bloom, 0., 1.)
         _control('upper_balance', self.upper_balance, 0., 1.)
         _control('plain_response', self.plain_response, 0., 1.)
+        _control('fret_colour', self.fret_colour, 0., 1.)
+        if self.fret_colour and (self.pick_model != 'dual' or self.bridge_only or self.neck_only
+                                 or not self.linked_stops):
+            raise ValueError('fret_colour requires linked_stops and dual_pick with both pickups')
         if self.plain_response and (self.pick_model != 'dual' or self.bridge_only or self.neck_only):
             raise ValueError('plain_response requires dual_pick with both pickups')
         if self.upper_balance and (self.pick_model != 'dual' or self.bridge_only or self.neck_only):
@@ -536,6 +544,8 @@ class SingleCoilGuitar(Instrument):
             spec.pop('upper_balance')
         if not self.plain_response:
             spec.pop('plain_response')
+        if not self.fret_colour:
+            spec.pop('fret_colour')
         if not self.bridge_attack:
             spec.pop('bridge_attack')
         if self.bridge_profile == 'standard':
@@ -788,6 +798,9 @@ class SingleCoilGuitar(Instrument):
         slow = slope/self.sustain
         if self.plain_response and i < 3 and not legato and incoming is None:
             gain, losses_db = dual_pickup.plain_response(i, gain, hardness, self.plain_response)
+            slow[:6] += losses_db[:len(slow)]/self.sustain
+        if self.fret_colour and i < 3 and incoming is not None:
+            gain, losses_db = dual_pickup.fret_colour(i, gain, v.pitch < incoming.previous_pitch, self.fret_colour)
             slow[:6] += losses_db[:len(slow)]/self.sustain
         decay_shape = self.wide_decay if i < 3 else 0.
         if decay_shape:

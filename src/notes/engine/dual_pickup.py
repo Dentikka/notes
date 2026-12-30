@@ -172,20 +172,43 @@ def upper_balance(gain, wire, pitch, hardness, amount):
     return out*(np.linalg.norm(gain)/max(np.linalg.norm(out), 1.e-12))
 
 
+_PLAIN_LOSS = ((1., 5., 5., 2., 2., 5.),
+               (2., .5, 5., 6., 1., 1.),
+               (2., 9., 5., 7., 6., 6.))
+
+
+def fret_colour(wire, gain, descending, amount):
+    """Relative excitation on linked top strings, from EG-IPT HB-couple.
+
+    The departing finger brushes the string on a pull-off, whereas
+    hammer-ons have much less upper-mode excitation. Preserve pickup
+    nulls and leave the velocity target to Stop.arrive.
+    """
+    if descending:
+        lift = ((0., .5, 1., 4., 6., 8.),
+                (0., 4., 1., 4., 3., 1.),
+                (0., 1., 3., 6., 3., 4.))[wire]
+    else:
+        lift = ((0., 1.5, 0., 0., 0., 0.),
+                (0., .5, 0., 3., 2., 0.),
+                (0., 2., -1., 3., -2., 1.))[wire]
+    out = gain.copy()
+    out[:6] *= 10.**(amount*np.asarray(lift)[:len(out)]/20.)
+    out *= np.linalg.norm(gain)/max(np.linalg.norm(out), 1.e-12)
+    return out, amount*np.asarray(_PLAIN_LOSS[wire])
+
+
 def plain_response(wire, gain, hardness, amount):
     """Relative excitation and additional modal losses on plain EG-IPT strings."""
     lift = ((0., 2.5, 6., 4., 2., 2.),
             (0., 3., 6., 4., 3., 5.),
             (0., 0., 5., 4., 1., 4.))[wire]
-    loss = ((1., 5., 5., 2., 2., 5.),
-            (2., .5, 5., 6., 1., 1.),
-            (2., 9., 5., 7., 6., 6.))[wire]
     # Avoid adding the soft-pick compensation on an already hard stroke.
     weight = amount*np.interp(hardness, (.4, .7, 1.), (1., .48, 0.))
     out = gain.copy()
     out[:6] *= 10.**(weight*np.asarray(lift)[:len(out)]/20.)
     out *= np.linalg.norm(gain)/max(np.linalg.norm(out), 1.e-12)
-    return out, amount*np.asarray(loss)
+    return out, amount*np.asarray(_PLAIN_LOSS[wire])
 
 
 def pick_edge(wire, hz):
