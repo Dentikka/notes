@@ -1122,7 +1122,9 @@ class BowedString(Instrument):
             tilt_curve = tilt_curve + db*tilt if use_tilt else tilt_curve
             use_tilt = True
         presence = self.bridge_presence if isinstance(self, Cello) else 0.
-        shape = use_tilt or string_gain is not None or bool(self.bow_balance or self.body_curve or presence)
+        upper = self.upper_resonance if isinstance(self, Cello) else 0.
+        use_body = bool(self.body_curve or presence or upper)
+        shape = use_tilt or string_gain is not None or bool(self.bow_balance or use_body)
         if shape:
             original_power = np.zeros(n)
             tilted_power = np.zeros(n)
@@ -1300,17 +1302,25 @@ class BowedString(Instrument):
         else:
             bound = max(v.freq, float(np.max(freq, initial=v.freq)))
         count = bridge.gain.shape[1] if bridge is not None else min(80, int(ctx.sr * 0.47 / bound))
-        if (self.body_curve or presence) and n:
+        if use_body and n:
             if self.body_curve:
                 body_hz, body_db = np.asarray(self.body_curve).T
                 body_axis = np.log2(body_hz)
             body_grid = np.unique(np.r_[np.arange(0, n, max(1, ctx.samples(.001))), n-1])
             log_pitch = np.log2(freq[body_grid])
-            if self.body_curve_fade:
+            if self.body_curve_fade or upper:
                 # Follow the sounding note through a slur at the score's tuning.
                 pitch_grid = v.pitch+12.*(log_pitch-np.log2(v.freq))
+            if self.body_curve_fade:
                 blend = np.interp(pitch_grid, self.body_curve_fade, (0., 1.))
                 body_mix = blend*blend*(3.-2.*blend)
+            if upper:
+                # The stopped-note table loses its last measured row above A4.
+                # Follow the resonance in Hz as different orders pass through
+                # it. Taper past the upper Iowa A/D string measurements.
+                blend = np.interp(pitch_grid, (68., 73., 81., 86.), (0., 1., 1., 0.))
+                upper_mix = upper*blend*blend*(3.-2.*blend)
+                upper_axis = np.log2((300., 500., 1100., 1300., 1600., 2100., 2500., 3200., 4200.))
             if presence:
                 # The same harmonic crosses the bridge band at different
                 # stops. Follow the bowed pitch continuously through slurs.
@@ -1410,7 +1420,7 @@ class BowedString(Instrument):
                     factor = factor * string_gain(k)
                 if k <= len(self.bow_balance):
                     factor = factor * 10.**(self.bow_balance[k-1]/20.)
-                if (self.body_curve or presence) and n:
+                if use_body and n:
                     log_mode = log_pitch + np.log2(k)
                     correction = np.interp(log_mode, body_axis, body_db) if self.body_curve else 0.
                     if self.body_curve_fade:
@@ -1418,6 +1428,9 @@ class BowedString(Instrument):
                     if presence:
                         band = np.interp(log_mode, bridge_axis, (0., .14, .8, 1., .85, 0.))
                         correction = correction + presence*register*band
+                    if upper:
+                        high_db = np.interp(log_mode, upper_axis, (0., -3., -4., -2., 4., 8., 6., 2., 0.))
+                        correction = correction + upper_mix*high_db
                     if correction.any():
                         factor = factor * np.interp(t, t[body_grid], 10.**(correction/20.))
                 original_power += np.square(amp)
@@ -1760,6 +1773,7 @@ class Cello(BowedString):
     bow_asymmetry: float = 0.
     bow_build: float = 0.
     bridge_presence: float = 0.
+    upper_resonance: float = 0.
 
     def release_time_for(self, params):
         from notes.engine.cello_release import ending
@@ -1777,6 +1791,7 @@ class Cello(BowedString):
         bow_sensitivity('bow_asymmetry', self.bow_asymmetry)
         bow_sensitivity('bow_build', self.bow_build)
         bow_sensitivity('bridge_presence', self.bridge_presence)
+        bow_sensitivity('upper_resonance', self.upper_resonance)
         if self.bow_build and not self.bow_onset:
             raise ValueError('bow_build requires bow_onset')
         cello_contact.check_string(self.cello_string)
@@ -1803,6 +1818,8 @@ class Cello(BowedString):
             spec.pop('bow_build')
         if not self.bridge_presence:
             spec.pop('bridge_presence')
+        if not self.upper_resonance:
+            spec.pop('upper_resonance')
         if self.cello_string == 'neutral':
             spec.pop('cello_string')
         if not self.string_responses:
@@ -1838,6 +1855,8 @@ class Cello(BowedString):
         with a shorter rise on stronger and shorter notes.
         bridge_presence (0..1) redistributes harmonic power towards 2.4–4.2 kHz,
         tapering the adjustment in the upper register. Friction stays separate.
+        upper_resonance (0..1) restores the 1.6–3.2 kHz body response in
+        high positions. It fades in over MIDI 68–73 and out over 81–86.
         """
         options = dict(bow_texture=1., bow_detail=1., bow_onset=1.,
                        pressure=.49, bow_noise=.016, bow_noise_lowpass=4200.)
