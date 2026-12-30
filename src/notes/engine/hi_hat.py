@@ -161,7 +161,7 @@ def _ring(t, sr, rng, tune, decay, gap, vel, diffusion):
     return out*(1.-np.exp(-t/.027))*strength*(1.15+.4*vel)
 
 
-def _plate_contact(bass, metal, u, gap, strength, loose, sr):
+def _plate_contact(bass, metal, u, gap, strength, loose, sr, color, response):
     """Short flexural response and faster loss of high modes as the plates meet."""
     weight = strength*np.interp(gap, (0., .5, .625), (1., .7, 0.))
     if not weight:
@@ -171,14 +171,23 @@ def _plate_contact(bass, metal, u, gap, strength, loose, sr):
     curve = np.interp(u, (0., .0015, .004, .008, .012, .024, .065, .115, .2, .34),
                       (0., 0., 5., 5., 0., 0., 1.5, 2., 0., 0.))
     if loose:
-        curve += np.interp(u, (.03, .12, .25, .48), (0., 4., 10., 10.)) * max(0., 1.-2.*gap)
+        curve *= .45
+        curve += np.interp(u, (.03, .12, .25, .48), (0., 3., 6., 6.)) * max(0., 1.-3.*gap)
     bass *= 10.**(weight*curve/20.)
     if sr > 18000:
         # A symmetric FIR keeps the two paths in phase during the fade.
-        blend = weight*np.interp(u, (.045, .12, .24, .38), (0., .85, .95, .95))
+        depth = .4 if loose else .63-.34*color
+        blend = weight*depth*np.interp(u, (.045, .12, .24), (0., 1., 1.))
         kernel = firwin(2*round(.0003*sr)+1, 6800., fs=sr)
         low = oaconvolve(metal, kernel, mode='same')
         metal += blend*(low-metal)
+        # Normalize the expected power of the filtered excitation. Use
+        # the known filter response, never the future tail of the hit.
+        delta = np.convolve(response, kernel, mode='same')-response
+        power = response @ response
+        if power > 1.e-14:
+            change = blend*(2.*(response @ delta) + blend*(delta @ delta))
+            metal *= np.sqrt(power/np.maximum(power+change, 1.e-14))
 
 
 def plate_hat(sr, rng, vel, tune, decay, gap, color, *, pedal=False, loose=False, diffusion=0., contact=0.):
@@ -199,7 +208,7 @@ def plate_hat(sr, rng, vel, tune, decay, gap, color, *, pedal=False, loose=False
     excitation = rng.standard_normal(n+filters.shape[1]-1)
     bass, metal = oaconvolve(excitation[None], filters, mode='valid', axes=-1)
     if contact and not pedal:
-        _plate_contact(bass, metal, u, gap, contact, loose, sr)
+        _plate_contact(bass, metal, u, gap, contact, loose, sr, color, filters[1])
     if loose:
         if pedal:
             closing = np.minimum(t/.027, 1.)**2*np.exp(-np.maximum(0., t-.027)/.027)
