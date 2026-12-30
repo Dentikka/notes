@@ -32,6 +32,9 @@ def test_upper_touch_affects_only_the_pick_and_not_the_sustain():
     tuned = replace(model, upper_touch=1.)
     assert 'upper_touch' not in model.to_spec()
     assert build_instrument(tuned.to_spec()) == tuned
+    note = Note(69, .6, .9).param(string=1)
+    np.testing.assert_array_equal(stem(model, [(0, note)]), stem(tuned, [(0, note.param(upper_touch=0.))]))
+    np.testing.assert_array_equal(stem(tuned, [(0, note)]), stem(model, [(0, note.param(upper_touch=1.))]))
     for bad in (True, 1.1, -.1, np.nan):
         with pytest.raises(ValueError, match='upper_touch'):
             replace(model, upper_touch=bad)

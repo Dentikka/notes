@@ -168,7 +168,7 @@ class SteelGuitar(Instrument):
         on high notes, retaining weak overtones and the pick transient.
         upper_beating (0..1) increases the separation of the two vibration
         planes on upper strings. Linked stops inherit the detuning ratio.
-        upper_touch (0..1) separates the first three strings' pitched attack
+        upper_touch (0..1, also per note) separates the first three strings' pitched attack
         from the pick scrape and the low air pulse. Legato bypasses it.
         pick_spread (0..100 microseconds, also per note) models a gradual
         string release. Left-hand legato bypasses this right-hand control.
@@ -399,6 +399,7 @@ class SteelGuitar(Instrument):
         pick = _check('pick_position', p.get('pick_position', self.pick_position), .01, .5)
         hardness = _check('pick_hardness', p.get('pick_hardness', self.pick_hardness), 0., 1.)
         spread = _check('pick_spread', p.get('pick_spread', self.pick_spread), 0., 100.)
+        upper_touch = _check('upper_touch', p.get('upper_touch', self.upper_touch), 0., 1.)
         tension = _check('tension', p.get('tension', self.tension), 0., 2.)
         fast = None
         if 'attack_cents' in p:
@@ -506,7 +507,7 @@ class SteelGuitar(Instrument):
             scrape_db = friction * scrape
             u = np.clip((t-.05)/.21, 0., 1.)
             early = edge * (1. - u*u*(3. - 2.*u))
-        upper = self.upper_touch*np.clip((v.pitch-55.)/6., 0., 1.) if string <= 3 and not legato else 0.
+        upper = upper_touch*np.clip((v.pitch-55.)/6., 0., 1.) if string <= 3 and not legato else 0.
         air_db = 0.
         if upper:
             # Measured Meta Steel strokes have a stronger pitched middle
