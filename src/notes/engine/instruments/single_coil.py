@@ -848,7 +848,7 @@ class SingleCoilGuitar(Instrument):
                                    (0., -.4, -1.2, -3., 0.))
         if self.fret_contact and incoming is not None:
             descending = v.pitch < incoming.previous_pitch
-            change_db = dual_pickup.fret_damping(i, mode*v.freq, descending)
+            change_db = dual_pickup.fret_damping(i, mode*v.freq, descending, neck_only=self.neck_only)
             arriving = self.fret_contact*np.exp(-t/.11)
         y = np.zeros(n)
         for k, m in enumerate(mode):
