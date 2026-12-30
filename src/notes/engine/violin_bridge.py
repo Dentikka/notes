@@ -9,7 +9,7 @@ import numpy as np
 from scipy.signal import firwin2, lfilter, oaconvolve
 
 from notes.engine import violin_response as vr
-from notes.engine.dsp import biquad
+from notes.engine.dsp import biquad, stable_seed
 
 NAMES = ("G", "D", "A", "E")
 OPEN = np.array([55.0, 62.0, 69.0, 76.0])
@@ -18,6 +18,28 @@ ORDER = (1, 2, 3, 5, 8, 14, 24, 48)
 REGISTER = (55, 61, 65, 69, 76, 82, 88, 96, 105)
 DYNAMICS = (0.35, 0.50, 0.65, 0.90)
 BANDS = np.array([160.0, 400.0, 800.0, 1400.0, 2200.0, 3300.0, 4700.0, 6600.0, 9200.0])
+
+
+def phase_motion(t, amount, rng):
+    """Relative phase in radians for H2–H5, continuous across finger changes."""
+    source = np.random.default_rng(stable_seed('violin-phase', rng.bit_generator.state))
+    clock = np.arange(int(np.ceil(t[-1]*250))+2)/250.
+    # Part of the motion is common to the radiating surface. Keep
+    # excursions bounded and independent of the duration of a slur.
+    def path():
+        rates = np.r_[source.uniform(2.2, 6.3, 6), source.uniform(10., 23., 4)]
+        phase = source.uniform(-np.pi, np.pi, len(rates))
+        waves = np.sin(2.*np.pi*clock[:, None]*rates + phase)
+        return waves[:, :6].sum(axis=1)/np.sqrt(3.) + .33*waves[:, 6:].sum(axis=1)/np.sqrt(2.)
+
+    shared = path()
+    u = np.clip(clock/.12, 0., 1.)
+    fade = amount*u*u*(3.-2.*u)
+    offsets = []
+    for spread in (.105, .135, .18, .22):
+        excursion = spread*(.6*shared + .8*path())
+        offsets.append(fade*np.clip(excursion, -1.15, 1.15))
+    return clock, offsets
 
 
 def check_string(name):

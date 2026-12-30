@@ -7,8 +7,40 @@ from notes.ears.bow_entry import entry_levels, fit_pressure_rise, fit_violin_ent
 from notes.engine import build_instrument, render_score
 from notes.engine.base import RenderContext, Voice
 from notes.engine.bow_phrase import bow_phrases
-from notes.engine.violin_bridge import _weights, envelope
+from notes.engine.violin_bridge import _weights, envelope, phase_motion
 from notes.export.midi import write_midi
+
+
+def test_partial_phase_is_bounded_and_independent_of_slur_length():
+    rng = np.random.default_rng(42)
+    t = np.arange(48000)/24000
+    axis, curves = phase_motion(t, 1., rng)
+    short, prefix = phase_motion(t[:24000], 1., rng)
+    np.testing.assert_array_equal(short, axis[:len(short)])
+    np.testing.assert_array_equal(prefix, np.asarray(curves)[:, :len(short)])
+    assert np.max(np.abs(curves)) <= 1.15
+    assert len(curves) == 4 and all(x[0] == 0 and x.std() > .05 for x in curves)
+    assert rng.random() == np.random.default_rng(42).random()
+
+
+@pytest.mark.parametrize("rate", [16000, 24000, 44100])
+def test_partial_phase_changes_violin_harmonics_only(rate):
+    base = Violin.chamber(vibrato=0., bow_noise=0., bow_texture=0., bow_grain=0.)
+    model = replace(base, partial_phase=1.)
+    assert 'partial_phase' not in base.to_spec()
+    assert build_instrument(model.to_spec()) == model
+    for bad in (True, np.nan, -.1, 1.1):
+        with pytest.raises(ValueError, match='partial_phase'):
+            replace(model, partial_phase=bad)
+    with pytest.raises(ValueError, match='partial_phase'):
+        Violin(partial_phase=1.)
+    v = Voice(880., 81, .9, .7, {})
+    a, b = [m.voice(v, RenderContext(rate, 90), np.random.default_rng(48)) for m in (base, model)]
+    assert np.isfinite(b).all() and not np.array_equal(a, b)
+    diff = (a-b)[rate//4:3*rate//4]
+    power = abs(np.fft.rfft(diff*np.hanning(len(diff))))**2
+    freq = np.fft.rfftfreq(len(diff), 1./rate)
+    assert power[abs(freq-880.) < 80].sum() < power.sum()*1.e-5
 
 
 @pytest.mark.parametrize("rate", [16000, 24000, 44100])
