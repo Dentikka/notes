@@ -67,6 +67,7 @@ from notes.ears.timbre_diagnostics import (
     diagnose_timbre,
     paired_timbre_change,
     paired_timbre_test,
+    timbre_contrast,
     timbre_signature,
 )
 from notes.ears.transcribe import tracked_music
@@ -125,6 +126,7 @@ __all__ = [
     "paired_timbre_test",
     "diagnose_timbre",
     "timbre_signature",
+    "timbre_contrast",
     "timbre_onset",
     "CelloBodyMatch",
     "CelloReference",

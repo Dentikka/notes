@@ -1,6 +1,45 @@
 import numpy as np
 import pytest
-from notes.ears import diagnose_timbre, paired_timbre_change, paired_timbre_test, timbre_onset, timbre_signature
+from notes.ears import (
+    diagnose_timbre,
+    paired_timbre_change,
+    paired_timbre_test,
+    timbre_contrast,
+    timbre_onset,
+    timbre_signature,
+)
+
+
+@pytest.mark.parametrize("sr", [22050, 44100, 48000])
+def test_contrast_preserves_reference_gain_and_channel_polarity(sr):
+    t = np.arange(sr)/sr
+    hum = .04*np.sin(2*np.pi*60*t)
+    tone = hum + .1*np.sin(2*np.pi*880*t)
+    start = sr//8
+    x = np.pad(tone, (start, 0))
+    a = timbre_contrast(x, hum, sr, onset_sample=start)
+    assert len(a) == 15 and set(a) <= set(timbre_signature(tone, sr))
+    assert abs(a["attack/30-120"]) < .1 and a["body/500-2000"] > 40.
+    b = timbre_contrast(.15*np.stack([x, -x]), .15*np.stack([hum, -hum]), sr, onset_sample=start)
+    np.testing.assert_allclose(list(a.values()), list(b.values()), atol=.1)
+    for bad in (hum[:100], hum*0., np.stack([hum, hum]), hum*np.nan):
+        with pytest.raises(ValueError):
+            timbre_contrast(x, bad, sr)
+
+
+def test_background_cannot_choose_a_feature_or_vote_on_held_notes():
+    pair = ({"hum": -12., "tone": -5.}, {"hum": -32., "tone": -2.})
+    fit = dict.fromkeys("abcd", pair)
+    held = dict.fromkeys("ef", pair)
+    assert diagnose_timbre(fit, held).feature == "hum"
+    levels = {k: {"hum": 2., "tone": 20.} for k in "abcdef"}
+    levels["f"]["tone"] = 0.
+    result = diagnose_timbre(fit, held, contrast=levels)
+    assert result.feature == "tone" and result.confirmed == 1 and result.inconclusive == 1
+    levels["a"]["tone"] = levels["b"]["tone"] = 0.
+    assert diagnose_timbre(fit, held, contrast=levels).feature is None
+    with pytest.raises(ValueError, match="missing reference"):
+        diagnose_timbre(fit, held, contrast={})
 
 
 def test_clean_onset_ignores_amplified_noise_without_realigning_wet_channel():
