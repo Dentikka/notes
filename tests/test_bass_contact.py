@@ -17,6 +17,31 @@ FIXED = BassGuitar.studio()
 TRAVEL = BassGuitar.studio(strike_model="travel")
 
 
+@pytest.mark.parametrize("rate", [24000, 44100])
+def test_studio_stop_response(rate):
+    from notes.engine import build_instrument
+    from notes.engine.bass_motion import stop_envelope
+
+    tuned = replace(TRAVEL, stop_response=1.)
+    assert build_instrument(tuned.to_spec()) == tuned
+    assert "stop_response" not in TRAVEL.to_spec()
+    for bad in (True, np.nan, 1.01, -.01):
+        with pytest.raises(ValueError, match="stop_response"):
+            replace(TRAVEL, stop_response=bad)
+    with pytest.raises(ValueError, match="stop_response"):
+        BassGuitar(stop_response=1.)
+    for mode in STYLES:
+        note = Voice(110., 45, .25, .75, dict(string=2, technique=mode))
+        a, b = [m.voice(note, RenderContext(rate, 60), np.random.default_rng(42)) for m in (TRAVEL, tuned)]
+        if mode == "mute":
+            np.testing.assert_array_equal(a, b)
+            continue
+        curve = stop_envelope(np.linspace(0., .2, 201), mode)
+        assert curve[0] == 1 and curve[-1] == 0 and np.all(np.diff(curve) <= 0)
+        np.testing.assert_allclose(a[:rate//4], b[:rate//4], atol=1.e-10)
+        assert len(b) == round(rate*.45) and np.linalg.norm(b[len(a):]) > 0
+
+
 def test_palm_attack_is_limited_to_muted_lower_strings():
     assert "palm_attack" not in TRAVEL.to_spec()
     with pytest.raises(ValueError, match="palm_attack"):
