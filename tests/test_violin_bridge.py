@@ -31,6 +31,16 @@ def wave(source, pitch=69.0, *, sr=16000, length=0.48, vel=0.65, seed=82, **para
     return source.voice(v, RenderContext(sr, 60.0), np.random.default_rng(seed))
 
 
+def test_chamber_violin_preserves_motion_and_roundtrips():
+    solo = Violin.chamber()
+    assert 0 < solo.vibrato < Violin.concert().vibrato
+    assert Violin.chamber(vibrato=0.) == replace(solo, vibrato=0.)
+    y = wave(solo, 86, length=1.2)
+    assert np.isfinite(y).all() and np.std(y) > 0
+    np.testing.assert_array_equal(y, wave(build_instrument(solo.to_spec()), 86, length=1.2))
+    assert not np.array_equal(y, wave(replace(solo, bow_fluctuation=0.), 86, length=1.2))
+
+
 @pytest.mark.parametrize("rate", [16000, 44100, 96000])
 def test_pressure_rise_has_one_entry_and_preserves_sustain(rate):
     base = Violin.concert(bow_capture=1.)

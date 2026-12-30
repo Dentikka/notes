@@ -1417,6 +1417,17 @@ class Violin(BowedString):
         """
         return cls(violin_model="concert", **{"release": .50, "level": .21, **overrides})
 
+    @classmethod
+    def chamber(cls, **overrides):
+        """Restrained finger vibrato and a gradual pressure rise for sustained lines."""
+        settings = dict(
+            pressure=.47, bow_noise=.016, release=.39, bow_capture=1., soft_entry=1.,
+            pressure_rise=.25, bow_texture=.83, bow_swell=.45, bow_fluctuation=.60,
+            vibrato=.058, vibrato_wander=.85, vibrato_colour=.75,
+            vibrato_profile=((0., .1, .9), (.32, .97, 1.), (.74, 1.1, 1.03), (1., .51, .94)),
+        )
+        return cls.concert(**{**settings, **overrides})
+
 
 @register_instrument("cello")
 @dataclass(frozen=True, kw_only=True)
