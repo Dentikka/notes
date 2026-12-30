@@ -17,6 +17,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import runpy
 import shutil
 import subprocess
@@ -72,8 +73,20 @@ def _render(args: argparse.Namespace) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = args.name or script.stem
     score = song.compile()
-    result = render_score(score, workers=args.workers)
+    result = render_score(score, workers=args.workers, keep_stems=args.stems)
     written = [result.write(out_dir / f"{stem}.wav", bits=args.bits)]
+    parts = {}
+    if result.stems:
+        from notes.engine.audio import write_wav
+
+        # Destructive interference can leave a stem louder than the master.
+        # A common scale protects PCM while keeping the mix reconstructible.
+        scale = 1. / max(1., max(float(abs(x).max()) for x in result.stems.values()))
+        for i, (name, audio) in enumerate(result.stems.items(), 1):
+            label = re.sub(r"[^\w-]+", "-", name).strip("-")[:48] or "track"
+            path = out_dir / f"{stem}.stems" / f"{i:02d}-{label}.wav"
+            written.append(write_wav(path, audio*scale, result.sample_rate, bits=24))
+            parts[name] = path.relative_to(out_dir).as_posix()
     if not args.no_ir:
         score.to_json(out_dir / f"{stem}.ir.json")
         written.append(out_dir / f"{stem}.ir.json")
@@ -109,6 +122,8 @@ def _render(args: argparse.Namespace) -> int:
         "summary": score.summary(),
         **result.stats,
     }
+    if parts:
+        meta["stems"] = {"files": parts, "scale": scale}
     written.append(_write_json(out_dir / f"{stem}.meta.json", meta))
 
     s = result.stats
@@ -536,6 +551,8 @@ def main(argv: list[str] | None = None) -> int:
     render.add_argument("--no-ir", action="store_true", help="skip the IR JSON")
     render.add_argument("--no-midi", action="store_true", help="skip the MIDI file")
     render.add_argument("--no-roll", action="store_true", help="skip the piano-roll PNG")
+    render.add_argument("--stems", action="store_true",
+                        help="also save aligned 24-bit stereo tracks, with shared scale in metadata")
     render.add_argument("--spectrogram", action="store_true", help="also draw a spectrogram PNG")
     render.add_argument("--listen", action="store_true", help="also tag the render with CLAP (needs notes[ears])")
     render.set_defaults(func=_render)
