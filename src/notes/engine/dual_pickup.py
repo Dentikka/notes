@@ -226,7 +226,7 @@ def fret_tap(wire, sr, length, descending):
     """Short damped wire impact at the new stop, before the pickup filter."""
     t = np.arange(min(round(.013*sr), length))/sr
     wave = np.zeros_like(t)
-    for hz, strength in ((1620., .4), (2530., 1.), (3460., .66), (4970., .24)):
+    for hz, strength in ((2790., 1.), (3460., .66), (4970., .24)):
         if hz < .43*sr:
             wave += strength*np.sin(2.*np.pi*hz*t)
     gain = (.021, .025, .017, .011, .009, .008)[wire]

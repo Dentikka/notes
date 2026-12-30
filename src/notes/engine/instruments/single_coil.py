@@ -845,7 +845,7 @@ class SingleCoilGuitar(Instrument):
             u = np.clip(np.arange(lead+outgoing.length)/max(1, lead), 0., 1.)
             leaving = self.fret_contact*u*u*(3.-2.*u)
             release_db = np.interp(mode*v.freq, (480., 900., 1600., 2700., 6000.),
-                                   (0., -1., -4., -3., 0.))
+                                   (0., -.4, -1.2, -3., 0.))
         if self.fret_contact and incoming is not None:
             descending = v.pitch < incoming.previous_pitch
             change_db = dual_pickup.fret_damping(i, mode*v.freq, descending)
