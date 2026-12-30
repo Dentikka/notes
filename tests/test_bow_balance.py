@@ -3,7 +3,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from notes import Cello, Violin
-from notes.ears import fit_bow_balance, fit_bow_body
+from notes.ears import fit_bow_balance, fit_bow_body, select_bow_body
 from notes.engine import RenderContext, Voice, build_instrument
 
 
@@ -20,6 +20,31 @@ def test_balance_independent_levels_and_repeats():
         fit_bow_balance([57]*5, target, [dry]*5)
     with pytest.raises(ValueError):
         fit_bow_balance(keys, target, [dry*np.nan]*5)
+
+
+def test_body_selection_excludes_repeated_pitches(monkeypatch):
+    from notes.ears import vibrato
+
+    calls = []
+
+    def observe(keys, ref, dry):
+        calls.append(tuple(keys))
+        return fit_bow_body(keys, ref, dry)
+
+    monkeypatch.setattr(vibrato, "fit_bow_body", observe)
+    keys = np.repeat(np.arange(45, 70), 2)
+    hz = 440*np.exp2((keys[:, None]-69)/12.)*np.arange(1, 13)
+    target = 8.*np.exp(-np.log2(hz/880.)**2/.09)
+    dry = np.zeros_like(target)
+    result = select_bow_body(keys, target, dry)
+    assert result.pitches == 25 and result.strength > 0.
+    assert result.errors_db[-1] < result.errors_db[0]
+    assert calls[1:] == [tuple(keys[keys != pitch]) for pitch in np.unique(keys)]
+    assert Violin.chamber(body_curve=result.body_curve).body_curve
+    none = select_bow_body(keys, dry, dry)
+    assert not none.body_curve and none.strength == 0.
+    with pytest.raises(ValueError, match="four distinct"):
+        select_bow_body(keys[:6], target[:6], dry[:6])
 
 
 def test_body_curve_pools_frequencies_and_ignores_recording_gain():
