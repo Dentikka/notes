@@ -27,16 +27,16 @@ def phase_motion(t, amount, rng):
     # Part of the motion is common to the radiating surface. Keep
     # excursions bounded and independent of the duration of a slur.
     def path():
-        rates = np.r_[source.uniform(1.2, 4.2, 6), source.uniform(8., 17., 4)]
+        rates = np.r_[source.uniform(2.2, 6.3, 6), source.uniform(10., 23., 4)]
         phase = source.uniform(-np.pi, np.pi, len(rates))
         waves = np.sin(2.*np.pi*clock[:, None]*rates + phase)
-        return waves[:, :6].sum(axis=1)/np.sqrt(3.) + .18*waves[:, 6:].sum(axis=1)/np.sqrt(2.)
+        return waves[:, :6].sum(axis=1)/np.sqrt(3.) + .33*waves[:, 6:].sum(axis=1)/np.sqrt(2.)
 
     shared = path()
     u = np.clip(clock/.12, 0., 1.)
     fade = amount*u*u*(3.-2.*u)
     offsets = []
-    for spread in (.21, .26, .36, .44):
+    for spread in (.105, .135, .18, .22):
         excursion = spread*(.6*shared + .8*path())
         offsets.append(fade*np.clip(excursion, -1.15, 1.15))
     return clock, offsets
