@@ -19,7 +19,18 @@ def stroke(name, *, kit=STUDIO, sr=24000, vel=0.7, seed=423, **params):
 
 
 CONTACTS = [("kick", "kick_rebound"), ("tom_floor", "floor_contact"), ("tom_floor", "floor_strike"),
-            ("tom_floor", "floor_rebound"), ("tom_floor", "floor_ring")]
+            ("tom_floor", "floor_rebound"), ("tom_floor", "floor_ring"), ("tom_floor", "floor_impact")]
+
+
+def test_floor_impact_delays_the_loud_peak_and_preserves_ring_shape():
+    kit = RockKit.acoustic(floor_contact=1., floor_strike=1., floor_rebound=1., floor_ring=1.)
+    peaks = []
+    for vel in (.28, .9):
+        hits = [stroke("tom_floor", kit=kit, vel=vel, seed=i, floor_impact=1.) for i in range(6)]
+        peaks.append(np.median([np.argmax(np.abs(y[:2400])) for y in hits]))
+        original = stroke("tom_floor", kit=kit, vel=vel, seed=0)
+        assert np.corrcoef(hits[0][6000:], original[6000:])[0, 1] > .99999
+    assert peaks[1] > peaks[0] + 24
 
 
 @pytest.mark.parametrize("decay", [.5, 1., 1.4])

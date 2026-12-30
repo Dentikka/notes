@@ -5,9 +5,9 @@ import os
 from notes import RockKit, Song, Track, hit, place
 
 
-def build(strike, rebound=0., ring=0.):
+def build(strike, rebound=0., ring=0., impact=0.):
     kit = RockKit.acoustic(kick_rebound=0.5, floor_contact=1.0, floor_strike=strike,
-                           floor_rebound=rebound, floor_ring=ring)
+                           floor_rebound=rebound, floor_ring=ring, floor_impact=impact)
     hits = []
     figures = [
         [(0, 0.86), (4, 0.32), (6, 0.72), (10, 0.62), (13, 0.37)],
@@ -41,4 +41,5 @@ def build(strike, rebound=0., ring=0.):
 
 
 song = build({"before": 0.0, "after": 1.0}[os.getenv("NOTES_FLOOR", "after")],
-             float(os.getenv("NOTES_FLOOR_REBOUND", "0")), float(os.getenv("NOTES_FLOOR_RING", "0")))
+             float(os.getenv("NOTES_FLOOR_REBOUND", "0")), float(os.getenv("NOTES_FLOOR_RING", "0")),
+             float(os.getenv("NOTES_FLOOR_IMPACT", "0")))

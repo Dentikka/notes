@@ -250,12 +250,20 @@ def _tom(kit, name, sr, rng, v, k, d, position):
     ring_db = contact * np.interp(x, (0., .18, .52, 1.), (-2., 2.5, 5.5, 6.))
     _late_shell(y, name, sr, t, u, rng, k, d, kit.tom_damping, position, ring_db)
     y *= -np.expm1(-t / 0.0017)
+    impact = kit.floor_impact if bottom else 0.
+    if impact:
+        # Let the pressure pulse lead the incoherent head modes.
+        n = min(len(y), round(.016*sr/k))
+        y[:n] *= 1.-.78*impact*np.exp(-(t[:n]*k/.0065)**2)
     # Skin contact, stick and a short burst of air inside the shell.
     # Contact sends a compression wave through the head before its lowest
     # mode dominates. Vary the width of the impulse with tension.
     push = {"tom_hi": 0.73, "tom_mid": 1.37, "tom_lo": 1.15, "tom_floor": 1.75}[name]
     push *= 1. + contact * np.interp(x, (.65, 1.), (.65, .35))
     strike = (201.0 if bottom else 292.0) * rng.uniform(0.91, 1.09) * k * (0.84 + 0.24 * v)
+    if impact:
+        # The tip drives a shorter first cycle as the strike hardens.
+        strike += impact*.85*(k*(215.+10.*x)-strike)
     m = min(len(t), max(1, round(0.04 * sr * d)))
     life = .0049 + .003 * contact
     pulse = -np.sin(2.0 * np.pi * strike * t[:m]) * np.exp(-u[:m] / life)
@@ -263,6 +271,15 @@ def _tom(kit, name, sr, rng, v, k, d, position):
         # A second pressure maximum follows the tip impact in the close mic.
         echo = np.interp(u[:m], (0., .003, .006, .012, .018, .028), (0., 0., 4., 4., 1., 0.))
         pulse *= 10.**(kit.floor_rebound*echo/20.)
+    if impact:
+        clock = t[:m]*k
+        # The compression and release lobes respond differently to touch.
+        rise = -np.expm1(-(clock/.0016)**2)
+        first = np.exp(-((clock-.0034)/.00115)**2)
+        second = np.exp(-((clock-.0056)/.00125)**2)
+        load = np.interp(x, (.15, .55, 1.), (0., .85, 1.))
+        force = rise*(1.+(.61-.85*load)*first+(.65*load-.25)*second)
+        pulse *= 1.+impact*(force-1.)
     y[:m] += push * pulse * _alias(strike, sr)
     hardness = (0.84 + 0.48 * position) * (1.22 if bottom else 1.0)
     hardness *= strike_gain
@@ -289,6 +306,16 @@ def _tom(kit, name, sr, rng, v, k, d, position):
         y *= 10.**(.95*depth*recovery**2*(3.-2.*recovery)/20.)
     _add(y, middle)
     _add(y, top)
+    if impact:
+        # Compliance limits the initial pressure more on the return
+        # stroke of a hard hit. Scale the knee with local head energy.
+        n = min(len(y), max(1, round(.1*sr*min(d, 1.))))
+        rms = np.sqrt(np.mean(y[:n]**2)+1.e-16)
+        ceiling = np.where(y[:n] > 0., 4.9-2.0*load, 3.45+.45*load)
+        span = rms*(ceiling-1.8)
+        excess = np.maximum(0., np.abs(y[:n])-1.8*rms)
+        depth = impact*np.clip((.05-u[:n])/.02, 0., 1.)
+        y[:n] -= depth*np.sign(y[:n])*(excess-span*np.tanh(excess/span))
     y = filt(y, "highpass", 34.0 * k, sr, 0.64)
     return y
 
