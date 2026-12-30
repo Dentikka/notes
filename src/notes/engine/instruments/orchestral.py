@@ -1111,7 +1111,8 @@ class BowedString(Instrument):
         if tilt_curve is not None:
             tilt_curve = tilt_curve + db*tilt if use_tilt else tilt_curve
             use_tilt = True
-        shape = use_tilt or string_gain is not None or bool(self.bow_balance or self.body_curve)
+        presence = self.bridge_presence if isinstance(self, Cello) else 0.
+        shape = use_tilt or string_gain is not None or bool(self.bow_balance or self.body_curve or presence)
         if shape:
             original_power = np.zeros(n)
             tilted_power = np.zeros(n)
@@ -1289,11 +1290,17 @@ class BowedString(Instrument):
         else:
             bound = max(v.freq, float(np.max(freq, initial=v.freq)))
         count = bridge.gain.shape[1] if bridge is not None else min(80, int(ctx.sr * 0.47 / bound))
-        if self.body_curve and n:
-            body_hz, body_db = np.asarray(self.body_curve).T
-            body_axis = np.log2(body_hz)
+        if (self.body_curve or presence) and n:
+            if self.body_curve:
+                body_hz, body_db = np.asarray(self.body_curve).T
+                body_axis = np.log2(body_hz)
             body_grid = np.unique(np.r_[np.arange(0, n, max(1, ctx.samples(.001))), n-1])
             log_pitch = np.log2(freq[body_grid])
+            if presence:
+                # The same harmonic crosses the bridge band at different
+                # stops. Follow the bowed pitch continuously through slurs.
+                register = np.interp(freq[body_grid], (110., 150., 200., 310., 380.), (7., 7., 4., 4., 0.))
+                bridge_axis = np.log2((950., 1600., 2400., 3150., 4200., 5000.))
         amount = bow_sensitivity('bow_fluctuation', v.params.get('bow_fluctuation', self.bow_fluctuation))
         if amount and n:
             clock, levels = bow_fluctuations(t, min(count, 24), amount, rng)
@@ -1388,8 +1395,12 @@ class BowedString(Instrument):
                     factor = factor * string_gain(k)
                 if k <= len(self.bow_balance):
                     factor = factor * 10.**(self.bow_balance[k-1]/20.)
-                if self.body_curve and n:
-                    correction = np.interp(log_pitch + np.log2(k), body_axis, body_db)
+                if (self.body_curve or presence) and n:
+                    log_mode = log_pitch + np.log2(k)
+                    correction = np.interp(log_mode, body_axis, body_db) if self.body_curve else 0.
+                    if presence:
+                        band = np.interp(log_mode, bridge_axis, (0., .14, .8, 1., .85, 0.))
+                        correction = correction + presence*register*band
                     if correction.any():
                         factor = factor * np.interp(t, t[body_grid], 10.**(correction/20.))
                 original_power += np.square(amp)
@@ -1731,6 +1742,7 @@ class Cello(BowedString):
     bow_detail: float = 0.
     bow_asymmetry: float = 0.
     bow_build: float = 0.
+    bridge_presence: float = 0.
 
     def release_time_for(self, params):
         from notes.engine.cello_release import ending
@@ -1747,6 +1759,7 @@ class Cello(BowedString):
         bow_sensitivity('bow_detail', self.bow_detail)
         bow_sensitivity('bow_asymmetry', self.bow_asymmetry)
         bow_sensitivity('bow_build', self.bow_build)
+        bow_sensitivity('bridge_presence', self.bridge_presence)
         if self.bow_build and not self.bow_onset:
             raise ValueError('bow_build requires bow_onset')
         cello_contact.check_string(self.cello_string)
@@ -1771,6 +1784,8 @@ class Cello(BowedString):
             spec.pop('bow_asymmetry')
         if not self.bow_build:
             spec.pop('bow_build')
+        if not self.bridge_presence:
+            spec.pop('bridge_presence')
         if self.cello_string == 'neutral':
             spec.pop('cello_string')
         if not self.string_responses:
@@ -1804,6 +1819,8 @@ class Cello(BowedString):
         0.25 radians to shape peaks without changing modal frequencies.
         bow_build (0..1, also per note) eases in pressure once per bow,
         with a shorter rise on stronger and shorter notes.
+        bridge_presence (0..1) redistributes harmonic power towards 2.4–4.2 kHz,
+        tapering the adjustment in the upper register. Friction stays separate.
         """
         options = dict(bow_texture=1., bow_detail=1., bow_onset=1.,
                        pressure=.49, bow_noise=.016, bow_noise_lowpass=4200.)

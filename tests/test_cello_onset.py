@@ -18,6 +18,29 @@ def test_bow_rise_level_and_leading_silence(sr):
             bow_rise(bad, sr)
 
 
+def test_bridge_presence_tracks_register_and_preserves_level():
+    from dataclasses import replace
+
+    from notes.engine import build_instrument
+
+    base = Cello.sostenuto(vibrato=0., bow_noise=0.)
+    tuned = replace(base, bridge_presence=1.)
+    assert 'bridge_presence' not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    for bad in (True, np.nan, -.1, 1.1):
+        with pytest.raises(ValueError, match='bridge_presence'):
+            replace(base, bridge_presence=bad)
+    for pitch in (48, 69):
+        v = Voice(440*2**((pitch-69)/12), pitch, 1., .65, {})
+        x, y = [m.voice(v, RenderContext(24000, 60.), np.random.default_rng(42)) for m in (base, tuned)]
+        if pitch == 69:
+            np.testing.assert_array_equal(x, y)
+        else:
+            assert .9 < np.std(y)/np.std(x) < 1.1
+            a, b = [abs(np.fft.rfft(z[:24000]*np.hanning(24000))) for z in (x, y)]
+            assert np.linalg.norm(b[2400:4200]) > 1.6*np.linalg.norm(a[2400:4200])
+
+
 def test_bow_build_respects_legato_and_release():
     def sound(amount, **params):
         v = Voice(130.81, 48, 1.3, .65, params)
