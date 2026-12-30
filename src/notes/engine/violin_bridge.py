@@ -156,15 +156,28 @@ def crossings(voice, default, t, seconds, *, contact=False):
         mix = u*u*(3.-2.*u)
         if contact:
             opened = OPEN[wires[i]] in (voice.pitch+left[1], voice.pitch+right[1])
-            windows.append((a, b, mix, opened))
+            key = voice.pitch+left[1]
+            free = any(j != wires[i] and key >= base and (key-base) % 12 == 0
+                       for j, base in enumerate(OPEN))
+            # A downward change can uncover the full vibrating length.
+            # An unused string tuned to the outgoing note or its octave
+            # can continue to radiate after the finger is raised.
+            ring = 0.
+            if left[1] > right[1]:
+                if opened:
+                    ring = 1. if free else .38
+                elif key-OPEN[wires[i]] == 12 or (free and key >= OPEN[wires[i]]+12):
+                    ring = .82
+            limit = min(len(t), int(np.searchsorted(t, min(upper, center+.24))))
+            windows.append((a, b, mix, opened, ring, center, limit))
         else:
             windows.append((a, b, mix))
     return windows
 
 
-def contact_partial(partial, amplitude, phase, frequency, sr, windows, order):
+def contact_partial(partial, amplitude, phase, frequency, sr, windows, order, finger_ring=0.):
     """Damp the old standing wave as the finger changes the vibrating length."""
-    for a, b, mix, opened in windows:
+    for a, b, mix, opened, ring, center, limit in windows:
         elapsed = np.arange(b-a+1)/sr
         old = amplitude[a]*np.sin(phase[a]+2.*np.pi*frequency[a]*elapsed)
         new = amplitude[b]*np.sin(phase[b]+2.*np.pi*frequency[b]*(elapsed-elapsed[-1]))
@@ -173,6 +186,18 @@ def contact_partial(partial, amplitude, phase, frequency, sr, windows, order):
         exponent = (1.95 if opened else 2.45) - .55*min(1., (order-1)/5.)
         residual = .15*4.*mix*(1.-mix)
         partial[a:b+1] = old*(1.-mix)**exponent + new*mix**exponent + partial[a:b+1]*residual
+        if finger_ring and ring and order <= 3:
+            # Match the outgoing phase, then let the bridge ring independently
+            # of the new finger. Taper before the next change, even in runs.
+            start = max(a, round((center-.022)*sr))
+            samples = np.arange(start, limit)
+            age = samples/sr-center
+            onset = np.clip((age+.022)/.042, 0., 1.)
+            fade = np.clip((limit-1-samples)/(.032*sr), 0., 1.)
+            gain = onset**2*(3.-2.*onset)*fade**2*(3.-2.*fade)
+            gain *= np.exp(-np.maximum(age, 0.)*(6.+5.*(order-1)))
+            wave = np.sin(phase[a]+2.*np.pi*frequency[a]*(samples-a)/sr)
+            partial[start:limit] += .35*finger_ring*ring*amplitude[a]*gain*wave/order
 
 
 def crossing_pressure(value):

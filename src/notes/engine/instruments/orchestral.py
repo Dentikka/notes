@@ -1358,7 +1358,7 @@ class BowedString(Instrument):
             if crossings:
                 violin_bridge.cross_partial(partial, amp, angle, hz, ctx.sr, crossings, pressure, k)
             if contacts:
-                violin_bridge.contact_partial(partial, amp, angle, hz, ctx.sr, contacts, k)
+                violin_bridge.contact_partial(partial, amp, angle, hz, ctx.sr, contacts, k, self.finger_ring)
             if onset:
                 # The bright slip precedes the stable low-frequency motion.
                 partial *= 1. + bite * np.interp(hz, (480., 1250., 2700.), (0., .24, 1.46))
@@ -1546,6 +1546,7 @@ class Violin(BowedString):
     crossing_time: float = 0.
     crossing_pressure: float = 0.
     contact_time: float = 0.
+    finger_ring: float = 0.
 
     def __post_init__(self):
         super().__post_init__()
@@ -1555,6 +1556,9 @@ class Violin(BowedString):
         if (type(self.contact_time) not in (int, float) or not 0 <= self.contact_time <= .4
                 or (self.contact_time and self.violin_model != 'concert')):
             raise ValueError('contact_time needs a concert violin and 0..0.4 seconds')
+        bow_sensitivity('finger_ring', self.finger_ring)
+        if self.finger_ring and not self.contact_time:
+            raise ValueError('finger_ring requires contact_time')
         if (type(self.crossing_time) not in (int, float) or not 0 <= self.crossing_time <= .4
                 or (self.crossing_time and self.violin_model != 'concert')):
             raise ValueError('crossing_time needs a concert violin and 0..0.4 seconds')
@@ -1613,6 +1617,8 @@ class Violin(BowedString):
             spec.pop('crossing_time')
         if not self.contact_time:
             spec.pop('contact_time')
+        if not self.finger_ring:
+            spec.pop('finger_ring')
         if not self.crossing_pressure:
             spec.pop('crossing_pressure')
         if not self.soft_entry:
@@ -1644,6 +1650,8 @@ class Violin(BowedString):
         velocities .35 and .9, respectively. Empty keeps the broad band.
         contact_time (0..0.4 seconds) damps and restarts same-string notes
         at intervals of two semitones or more on quick shifts (<=100 ms).
+        finger_ring (0..1) adds residual low modes when lifting a finger
+        onto an open string or releasing a high octave. Requires contact_time.
         crossing_time (0..0.4 seconds) overlaps two sounding strings for
         quick string changes within a slur. Zero keeps the pitch glide.
         crossing_pressure (-1..1, also per slur) ranges from a light

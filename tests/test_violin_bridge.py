@@ -44,6 +44,33 @@ def test_string_crossing_preserves_both_pitches_and_leaves_slides_alone(rate):
     assert np.isfinite(y).all()
 
 
+def test_finger_ring_follows_the_released_pitch_on_descending_open_changes():
+    base = Violin.chamber(vibrato=0., bow_grain=0., bow_noise=0., contact_time=.14)
+    tuned = replace(base, finger_ring=1.)
+    assert 'finger_ring' not in base.to_spec()
+    assert build_instrument(tuned.to_spec()) == tuned
+    for bad in (True, np.nan, -.1, 1.01):
+        with pytest.raises(ValueError, match='finger_ring'):
+            replace(base, finger_ring=bad)
+    with pytest.raises(ValueError, match='contact_time'):
+        Violin.chamber(finger_ring=.5)
+
+    def render(model, key, step):
+        params = dict(bow_points=((.48, 0., .7), (.52, step, .7)), violin_string='D')
+        v = Voice(440.*np.exp2((key-69)/12.), key, 1., .7, params)
+        return model.voice(v, RenderContext(24000, 90), np.random.default_rng(42))
+
+    for args in [(62, 7.), (69, -5.)]:
+        np.testing.assert_array_equal(render(base, *args), render(tuned, *args))
+    x, y = render(base, 69, -7.), render(tuned, 69, -7.)
+    np.testing.assert_array_equal(x[:11000], y[:11000])
+    diff = (y-x)[13200:15600]
+    power = abs(np.fft.rfft(diff*np.hanning(len(diff)), 24000))**2
+    assert abs(np.argmax(power)-440) < 6
+    assert np.std(diff) > .01*np.std(x)
+    np.testing.assert_array_equal(x[22000:], y[22000:])
+
+
 def test_finger_contact_damps_fast_same_string_changes_only():
     base = Violin.chamber(vibrato=0., bow_grain=0., bow_noise=0., crossing_time=.12)
     tuned = replace(base, contact_time=.14)
